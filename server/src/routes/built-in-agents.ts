@@ -1,6 +1,11 @@
 import { Router, type Request } from "express";
 import type { Db } from "@paperclipai/db";
-import { builtInAgentEmptyMutationSchema, builtInAgentProvisionSchema, builtInAgentResetSchema } from "@paperclipai/shared";
+import {
+  builtInAgentEmptyMutationSchema,
+  builtInAgentProvisionSchema,
+  builtInAgentResetSchema,
+  FEATURE_GATED_BUILT_IN_AGENT_KEYS,
+} from "@paperclipai/shared";
 import { validate } from "../middleware/validate.js";
 import { forbidden, notFound } from "../errors.js";
 import { accessService, instanceSettingsService, logActivity } from "../services/index.js";
@@ -75,11 +80,19 @@ export function builtInAgentRoutes(db: Db) {
   const svc = builtInAgentService(db);
   const settings = instanceSettingsService(db);
 
-  async function assertBuiltInAgentsEnabled() {
+  async function assertBuiltInAgentsEnabled(scope?: { req: Request; companyId: string; key: string }) {
     const experimental = await settings.getExperimental();
     if (experimental.enableBuiltInAgents !== true) {
       throw notFound("Built-in agents are not enabled");
     }
+    if (!scope) return;
+    // A feature-gated built-in (the missions Strategist) stays hidden until its
+    // feature is on, unless the company already has one to manage.
+    const flag = FEATURE_GATED_BUILT_IN_AGENT_KEYS[scope.key];
+    if (!flag || experimental[flag] === true) return;
+    assertCompanyAccess(scope.req, scope.companyId);
+    const state = await svc.get(scope.companyId, scope.key);
+    if (!state.agentId) throw notFound("Built-in agent not found");
   }
 
   async function assertCanProvisionBuiltInAgents(req: Request, companyId: string) {
@@ -149,7 +162,11 @@ export function builtInAgentRoutes(db: Db) {
     const companyId = req.params.companyId as string;
     assertCompanyAccess(req, companyId);
     await assertBuiltInAgentsEnabled();
-    const states = await svc.list(companyId);
+    const experimental = await settings.getExperimental();
+    const states = (await svc.list(companyId)).filter((state) => {
+      const flag = FEATURE_GATED_BUILT_IN_AGENT_KEYS[state.definition.key];
+      return !flag || experimental[flag] === true || state.agentId !== null;
+    });
     res.json(states.map(redactBuiltInAgentListState));
   });
 
@@ -157,14 +174,14 @@ export function builtInAgentRoutes(db: Db) {
     const companyId = req.params.companyId as string;
     const key = req.params.key as string;
     assertCompanyAccess(req, companyId);
-    await assertBuiltInAgentsEnabled();
+    await assertBuiltInAgentsEnabled({ req, companyId, key });
     res.json(redactBuiltInAgentListState(await svc.get(companyId, key)));
   });
 
   router.post("/companies/:companyId/built-in-agents/:key/reconcile", validate(builtInAgentEmptyMutationSchema), async (req, res) => {
     const companyId = req.params.companyId as string;
     const key = req.params.key as string;
-    await assertBuiltInAgentsEnabled();
+    await assertBuiltInAgentsEnabled({ req, companyId, key });
     await assertCanProvisionBuiltInAgents(req, companyId);
     const state = await svc.ensure(companyId, key);
     await logBuiltInAgentMutation(req, {
@@ -183,7 +200,7 @@ export function builtInAgentRoutes(db: Db) {
     async (req, res) => {
       const companyId = req.params.companyId as string;
       const key = req.params.key as string;
-      await assertBuiltInAgentsEnabled();
+      await assertBuiltInAgentsEnabled({ req, companyId, key });
       await assertCanProvisionBuiltInAgents(req, companyId);
       const actor = getActorInfo(req);
       if (req.body.budgetMonthlyCents !== undefined) assertBoard(req, COMPANY_BUDGETS_PAGE);
@@ -216,7 +233,7 @@ export function builtInAgentRoutes(db: Db) {
   router.post("/companies/:companyId/built-in-agents/:key/reset", validate(builtInAgentResetSchema), async (req, res) => {
     const companyId = req.params.companyId as string;
     const key = req.params.key as string;
-    await assertBuiltInAgentsEnabled();
+    await assertBuiltInAgentsEnabled({ req, companyId, key });
     await assertCanProvisionBuiltInAgents(req, companyId);
     const state = await svc.reset(companyId, key, req.body, req.actor);
     await logBuiltInAgentMutation(req, {
@@ -236,7 +253,7 @@ export function builtInAgentRoutes(db: Db) {
       const companyId = req.params.companyId as string;
       const key = req.params.key as string;
       const routineKey = req.params.routineKey as string;
-      await assertBuiltInAgentsEnabled();
+      await assertBuiltInAgentsEnabled({ req, companyId, key });
       assertCompanyAccess(req, companyId);
       await assertCanControlBuiltInRoutine(req, companyId);
       const actor = getActorInfo(req);
@@ -264,7 +281,7 @@ export function builtInAgentRoutes(db: Db) {
       const companyId = req.params.companyId as string;
       const key = req.params.key as string;
       const routineKey = req.params.routineKey as string;
-      await assertBuiltInAgentsEnabled();
+      await assertBuiltInAgentsEnabled({ req, companyId, key });
       assertCompanyAccess(req, companyId);
       await assertCanControlBuiltInRoutine(req, companyId);
       const actor = getActorInfo(req);
@@ -292,7 +309,7 @@ export function builtInAgentRoutes(db: Db) {
       const companyId = req.params.companyId as string;
       const key = req.params.key as string;
       const routineKey = req.params.routineKey as string;
-      await assertBuiltInAgentsEnabled();
+      await assertBuiltInAgentsEnabled({ req, companyId, key });
       assertCompanyAccess(req, companyId);
       const current = await svc.get(companyId, key);
       await assertCanControlBuiltInRoutine(req, companyId);

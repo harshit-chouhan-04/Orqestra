@@ -1,0 +1,153 @@
+import { sql } from "drizzle-orm";
+import {
+  foreignKey,
+  index,
+  integer,
+  jsonb,
+  pgTable,
+  text,
+  timestamp,
+  unique,
+  uniqueIndex,
+  uuid,
+} from "drizzle-orm/pg-core";
+import { agents } from "./agents.js";
+import { companies } from "./companies.js";
+import { goals } from "./goals.js";
+import { issues } from "./issues.js";
+import { projects } from "./projects.js";
+
+/**
+ * One mission: a prompt carried through brief, workforce proposal, task graph
+ * and estimate to an approved plan. Work items, documents, interactions, runs
+ * and budgets stay in their own tables; this row holds only the lifecycle and
+ * pointers to them. Interaction, revision, approval and run ids are validated
+ * in the owning company by the service.
+ */
+export const missions = pgTable(
+  "missions",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id").notNull().references(() => companies.id),
+    goalId: uuid("goal_id").notNull().references(() => goals.id),
+    projectId: uuid("project_id").notNull(),
+    /** `created`: the project has a lifetime hard stop; `attached`: the cap is checked before each step. */
+    projectMode: text("project_mode").notNull().default("created"),
+    rootIssueId: uuid("root_issue_id").notNull(),
+    title: text("title").notNull(),
+    prompt: text("prompt").notNull(),
+    constraints: jsonb("constraints").$type<string[]>().notNull().default([]),
+
+    phase: text("phase").notNull().default("initializing"),
+    phaseVersion: integer("phase_version").notNull().default(0),
+    phaseEnteredAt: timestamp("phase_entered_at", { withTimezone: true }).notNull().defaultNow(),
+    stopCode: text("stop_code"),
+    resumePhase: text("resume_phase"),
+    requirementCodes: jsonb("requirement_codes").$type<string[]>().notNull().default([]),
+    nextCheckAt: timestamp("next_check_at", { withTimezone: true }),
+
+    strategistAgentId: uuid("strategist_agent_id"),
+    strategistApprovalId: uuid("strategist_approval_id"),
+
+    planningBudgetCents: integer("planning_budget_cents").notNull(),
+    executionBudgetCapCents: integer("execution_budget_cap_cents"),
+    projectBudgetPolicyId: uuid("project_budget_policy_id"),
+    settingsSnapshot: jsonb("settings_snapshot").$type<Record<string, unknown>>().notNull(),
+
+    stepSequence: integer("step_sequence").notNull().default(0),
+    currentStep: text("current_step"),
+    currentStepIssueId: uuid("current_step_issue_id"),
+    currentStepStartedAt: timestamp("current_step_started_at", { withTimezone: true }),
+    currentStepSettledAt: timestamp("current_step_settled_at", { withTimezone: true }),
+    stepAttempts: integer("step_attempts").notNull().default(0),
+    proposalRejections: integer("proposal_rejections").notNull().default(0),
+    planRejections: integer("plan_rejections").notNull().default(0),
+    clarificationRounds: integer("clarification_rounds").notNull().default(0),
+    overCapReplans: integer("over_cap_replans").notNull().default(0),
+
+    briefRevisionId: uuid("brief_revision_id"),
+    briefSha256: text("brief_sha256"),
+    planRevisionId: uuid("plan_revision_id"),
+    planSha256: text("plan_sha256"),
+    capabilitySnapshot: jsonb("capability_snapshot").$type<Record<string, unknown>>(),
+    estimate: jsonb("estimate").$type<Record<string, unknown>>(),
+    clarificationInteractionId: uuid("clarification_interaction_id"),
+    approvalInteractionId: uuid("approval_interaction_id"),
+
+    idempotencyKey: text("idempotency_key").notNull(),
+    requestFingerprint: text("request_fingerprint").notNull(),
+    createdByUserId: text("created_by_user_id"),
+    createdByAgentId: uuid("created_by_agent_id"),
+    approvedAt: timestamp("approved_at", { withTimezone: true }),
+    approvedByUserId: text("approved_by_user_id"),
+    cancelledAt: timestamp("cancelled_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => ({
+    companyIdUq: unique("missions_company_id_uq").on(table.companyId, table.id),
+    companyIdempotencyUq: uniqueIndex("missions_company_idempotency_uq").on(table.companyId, table.idempotencyKey),
+    rootIssueUq: uniqueIndex("missions_root_issue_uq").on(table.rootIssueId),
+    companyPhaseIdx: index("missions_company_phase_idx").on(table.companyId, table.phase, table.createdAt),
+    dueIdx: index("missions_next_check_idx").on(table.nextCheckAt)
+      .where(sql`${table.nextCheckAt} is not null and ${table.phase} not in ('approved', 'cancelled', 'failed')`),
+    stepIssueIdx: index("missions_current_step_issue_idx").on(table.currentStepIssueId)
+      .where(sql`${table.currentStepIssueId} is not null`),
+    projectCompanyFk: foreignKey({
+      columns: [table.companyId, table.projectId],
+      foreignColumns: [projects.companyId, projects.id],
+      name: "missions_project_company_fk",
+    }),
+    rootIssueCompanyFk: foreignKey({
+      columns: [table.companyId, table.rootIssueId],
+      foreignColumns: [issues.companyId, issues.id],
+      name: "missions_root_issue_company_fk",
+    }),
+    stepIssueCompanyFk: foreignKey({
+      columns: [table.companyId, table.currentStepIssueId],
+      foreignColumns: [issues.companyId, issues.id],
+      name: "missions_step_issue_company_fk",
+    }),
+    strategistCompanyFk: foreignKey({
+      columns: [table.companyId, table.strategistAgentId],
+      foreignColumns: [agents.companyId, agents.id],
+      name: "missions_strategist_company_fk",
+    }),
+  }),
+);
+
+/**
+ * Every brief or plan proposal a Strategist run submitted, accepted or not.
+ * Rejected proposals keep their validation issues so the next attempt (and a
+ * person) can see why. At most one accepted proposal per step sequence.
+ */
+export const missionProposals = pgTable(
+  "mission_proposals",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id").notNull().references(() => companies.id),
+    missionId: uuid("mission_id").notNull(),
+    step: text("step").notNull(),
+    stepSequence: integer("step_sequence").notNull(),
+    runId: uuid("run_id").notNull(),
+    agentId: uuid("agent_id").notNull(),
+    status: text("status").notNull(),
+    payloadSha256: text("payload_sha256").notNull(),
+    payload: jsonb("payload").$type<Record<string, unknown>>(),
+    validationIssues: jsonb("validation_issues").$type<Array<{ code: string; path: string; message: string }>>().notNull().default([]),
+    documentRevisionId: uuid("document_revision_id"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => ({
+    missionCompanyFk: foreignKey({
+      columns: [table.companyId, table.missionId],
+      foreignColumns: [missions.companyId, missions.id],
+      name: "mission_proposals_mission_company_fk",
+    }),
+    missionCreatedIdx: index("mission_proposals_mission_created_idx").on(table.missionId, table.createdAt),
+    acceptedPerStepUq: uniqueIndex("mission_proposals_accepted_step_uq")
+      .on(table.missionId, table.stepSequence)
+      .where(sql`${table.status} = 'accepted'`),
+    runPayloadUq: uniqueIndex("mission_proposals_run_payload_uq").on(table.missionId, table.runId, table.payloadSha256),
+  }),
+);

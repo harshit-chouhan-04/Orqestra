@@ -1,0 +1,62 @@
+import type { Db } from "@paperclipai/db";
+import type { CreateMission, MissionSettingsOverride } from "@paperclipai/shared";
+import type { createDeliveryWorkCoordinator } from "../../services/delivery-work-coordinator.js";
+import { createMissionUnitOfWork } from "./adapters/platform.js";
+import { registerMissionWork } from "./adapters/worker.js";
+import { cancelMission, resumeMission, retryMission } from "./application/commands.js";
+import { createMission } from "./application/create-mission.js";
+import { MissionError } from "./application/ports.js";
+import { missionContext, submitBriefProposal, submitPlanProposal, type StepActor } from "./application/proposals.js";
+import { reconcileMission } from "./application/reconcile.js";
+import { missionSettingsView, updateMissionSettings } from "./application/settings.js";
+import { missionSummary, missionView } from "./application/views.js";
+
+export { MissionError } from "./application/ports.js";
+export type { MissionErrorKind } from "./application/ports.js";
+export type { StepActor } from "./application/proposals.js";
+
+/** The missions module: planning-only missions (M1). Routes and the worker use only this factory. */
+export function createMissions(db: Db) {
+  const uow = createMissionUnitOfWork(db);
+  const now = () => new Date();
+  const requireMission = async (companyId: string, missionId: string) => {
+    const mission = await uow.root.getMission(companyId, missionId);
+    if (!mission) throw new MissionError("not_found", "mission_not_found", "Mission not found");
+    return mission;
+  };
+  return {
+    missionsEnabled: () => uow.root.missionsEnabled(),
+    settings: (companyId: string) => missionSettingsView(uow.root, companyId),
+    updateSettings: (input: { companyId: string; settings: MissionSettingsOverride; expectedVersion: number; userId: string | null; canManageBudgets: boolean }) =>
+      updateMissionSettings(uow.root, { ...input, now: now() }),
+    async create(input: { companyId: string; body: CreateMission; userId: string | null; canProvisionAgents: boolean }) {
+      const { mission, replayed } = await createMission(uow, { ...input, now: now() });
+      return { mission: await missionView(uow.root, mission), replayed };
+    },
+    async list(companyId: string) {
+      return (await uow.root.listMissions(companyId, 100)).map(missionSummary);
+    },
+    async get(companyId: string, missionId: string) {
+      return missionView(uow.root, await requireMission(companyId, missionId));
+    },
+    async cancel(input: { companyId: string; missionId: string; expectedPhaseVersion: number; userId: string | null }) {
+      return missionView(uow.root, await cancelMission(uow, { ...input, now: now() }));
+    },
+    async retry(input: { companyId: string; missionId: string; expectedPhaseVersion: number; userId: string | null }) {
+      return missionView(uow.root, await retryMission(uow, { ...input, now: now() }));
+    },
+    async resume(input: { companyId: string; missionId: string; expectedPhaseVersion: number; userId: string | null; planningBudgetCents?: number; canManageBudgets: boolean }) {
+      return missionView(uow.root, await resumeMission(uow, { ...input, now: now() }));
+    },
+    context: (actor: StepActor, missionId: string) => missionContext(uow, actor, missionId),
+    submitBrief: (actor: StepActor, missionId: string, body: { stepSequence: number; brief: unknown }) =>
+      submitBriefProposal(uow, actor, missionId, body, now()),
+    submitPlan: (actor: StepActor, missionId: string, body: { stepSequence: number; workforce: unknown; graph: unknown; narrativeMarkdown?: string }) =>
+      submitPlanProposal(uow, actor, missionId, body, now()),
+    reconcile: (missionId: string) => reconcileMission(uow, missionId, now()),
+    registerWorker: (coordinator: ReturnType<typeof createDeliveryWorkCoordinator>, canRun: () => boolean) =>
+      registerMissionWork(coordinator, uow, canRun),
+  };
+}
+
+export type Missions = ReturnType<typeof createMissions>;

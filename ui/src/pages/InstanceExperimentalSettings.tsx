@@ -430,6 +430,18 @@ export function InstanceExperimentalSettings() {
         />
 
         <ExperimentalToggleCard
+          title="Missions"
+          description="Turn one prompt into a mission brief, a proposed workforce, a validated task graph and a cost estimate for you to approve. Planning only: nothing is hired and no work is started."
+          footnote="Adds Missions to the sidebar. The Strategist built-in agent plans each mission."
+          checked={experimentalQuery.data?.enableMissions === true}
+          onCheckedChange={(checked) => toggleMutation.mutate({ enableMissions: checked })}
+          disabled={toggleMutation.isPending}
+          settingKey="enableMissions"
+          managed={managedKeys.enableMissions}
+          ariaLabel="Toggle missions experimental setting"
+        />
+
+        <ExperimentalToggleCard
           title="Durable app actions (MCP Tasks)"
           description="Let connected apps run long actions, such as CI runs or deploys, as tasks Paperclip keeps track of. If an action outlasts a call, a restart, or a deploy, the agent collects the result later and the work is never started twice."
           footnote="Applies to apps that support MCP Tasks. Turning this off stops new tasks; apps then answer as before."

@@ -1,0 +1,210 @@
+import type {
+  MissionContext,
+  MissionPlanRoleView,
+  MissionResolvedModel,
+  MissionStep,
+  MissionValidationIssue,
+} from "@paperclipai/shared";
+import { validateMissionBrief } from "../domain/brief-rules.js";
+import { estimateMission, type RoleResolution } from "../domain/estimator.js";
+import { resolveModelForRole } from "../domain/model-resolver.js";
+import { validateMissionPlan } from "../domain/plan-validator.js";
+import { canonicalJson, renderBriefDocument, renderPlanDocument } from "../domain/render.js";
+import { MissionError, type CapabilitySnapshot, type MissionPorts, type MissionRecord, type MissionUnitOfWork } from "./ports.js";
+import { briefOf, missionSettingsOf } from "./reconcile.js";
+
+export interface StepActor {
+  companyId: string;
+  agentId: string;
+  runId: string | null;
+  /** Only a run-scoped agent JWT carries a signed run id. */
+  source: string;
+}
+
+const STEP_PHASE: Record<MissionStep, string> = { brief: "understanding", plan: "planning" };
+
+/** The caller must be this mission's Strategist, inside a live run on the current step task. */
+async function authorizeStep(ports: MissionPorts, actor: StepActor, missionId: string): Promise<{ mission: MissionRecord; runId: string }> {
+  const mission = await ports.getMissionById(missionId);
+  if (!mission || mission.companyId !== actor.companyId) throw new MissionError("not_found", "mission_not_found", "Mission not found");
+  if (actor.source !== "agent_jwt" || !actor.runId) {
+    throw new MissionError("forbidden", "mission_step_requires_run", "Mission steps accept only a run-scoped agent token");
+  }
+  if (mission.strategistAgentId !== actor.agentId) {
+    throw new MissionError("forbidden", "mission_step_not_strategist", "Only the mission's Strategist can work on its steps");
+  }
+  if (!mission.currentStepIssueId) throw new MissionError("conflict", "mission_no_active_step", "The mission has no active step");
+  const issueId = await ports.liveRunIssue(mission.companyId, actor.agentId, actor.runId);
+  if (issueId !== mission.currentStepIssueId) {
+    throw new MissionError("forbidden", "mission_run_not_on_step", "This run is not working on the mission's current step");
+  }
+  return { mission, runId: actor.runId };
+}
+
+export async function missionContext(uow: MissionUnitOfWork, actor: StepActor, missionId: string): Promise<MissionContext> {
+  const ports = uow.root;
+  const { mission } = await authorizeStep(ports, actor, missionId);
+  const [briefProposal, rejection, clarification, approval] = await Promise.all([
+    ports.latestAcceptedProposal(mission.id, "brief"),
+    ports.latestRejectedProposal(mission.id, mission.stepSequence),
+    mission.clarificationInteractionId ? ports.readInteraction(mission.companyId, mission.clarificationInteractionId) : null,
+    mission.approvalInteractionId ? ports.readInteraction(mission.companyId, mission.approvalInteractionId) : null,
+  ]);
+  return {
+    missionId: mission.id,
+    step: mission.currentStep as MissionStep,
+    stepSequence: mission.stepSequence,
+    prompt: mission.prompt,
+    constraints: mission.constraints,
+    brief: briefOf(briefProposal?.payload),
+    clarificationAnswers: clarification?.status === "answered" ? clarification.answers : [],
+    rejectionReasons: approval?.status === "rejected" && approval.rejectionReason ? [approval.rejectionReason] : [],
+    previousErrors: rejection?.validationIssues ?? [],
+    executionBudgetCapCents: mission.executionBudgetCapCents,
+    capabilitySnapshot: mission.capabilitySnapshot,
+  };
+}
+
+export type ProposalResult =
+  | { status: "accepted"; revisionId: string; replayed: boolean }
+  | { status: "rejected"; issues: MissionValidationIssue[] };
+
+/**
+ * Shared proposal flow: lock the mission, recheck that the step is still
+ * current, then record the proposal (accepted with its rendered document, or
+ * rejected with its issues) in one transaction.
+ */
+async function submit(
+  uow: MissionUnitOfWork,
+  actor: StepActor,
+  missionId: string,
+  step: MissionStep,
+  stepSequence: number,
+  payload: Record<string, unknown>,
+  now: Date,
+  accept: (tx: MissionPorts, mission: MissionRecord) => Promise<
+    { ok: false; issues: MissionValidationIssue[] } | { ok: true; document: { title: string; body: string }; patch: (revisionId: string) => Record<string, unknown> }
+  >,
+): Promise<ProposalResult> {
+  const { runId } = await authorizeStep(uow.root, actor, missionId);
+  return uow.transaction(async (tx) => {
+    const mission = await tx.lockMission(missionId);
+    const payloadSha256 = tx.sha256(canonicalJson(payload));
+    // The same run resending the same accepted proposal gets the first answer, even after the mission moved on.
+    const accepted = mission && mission.companyId === actor.companyId ? await tx.acceptedProposal(mission.id, stepSequence) : null;
+    if (accepted && accepted.step === step && accepted.runId === runId && accepted.payloadSha256 === payloadSha256 && accepted.documentRevisionId) {
+      return { status: "accepted", revisionId: accepted.documentRevisionId, replayed: true };
+    }
+    if (!mission || mission.phase !== STEP_PHASE[step] || mission.currentStep !== step || mission.stepSequence !== stepSequence) {
+      throw new MissionError("conflict", "mission_step_stale", "This step is no longer the mission's current step", {
+        currentStep: mission?.currentStep ?? null, stepSequence: mission?.stepSequence ?? null,
+      });
+    }
+    await tx.assertRunWriteAllowed(mission.companyId, actor.agentId, runId);
+    if (accepted) {
+      throw new MissionError("conflict", "mission_step_already_recorded", "A proposal was already accepted for this step");
+    }
+    const base = { companyId: mission.companyId, missionId: mission.id, step, stepSequence, runId, agentId: actor.agentId, payloadSha256 };
+    const outcome = await accept(tx, mission);
+    if (!outcome.ok) {
+      const { replayed } = await tx.insertProposal({ ...base, status: "rejected", payload, validationIssues: outcome.issues, documentRevisionId: null });
+      if (!replayed) {
+        await tx.compareAndSet(mission.id, mission.phaseVersion, { proposalRejections: mission.proposalRejections + 1 }, now);
+        await tx.notify(mission.companyId, mission.id);
+      }
+      return { status: "rejected", issues: outcome.issues };
+    }
+    const document = await tx.upsertRootDocument(mission.companyId, mission.rootIssueId, step, outcome.document.title, outcome.document.body, runId, actor.agentId);
+    await tx.insertProposal({ ...base, status: "accepted", payload, validationIssues: [], documentRevisionId: document.revisionId });
+    await tx.compareAndSet(mission.id, mission.phaseVersion, outcome.patch(document.revisionId), now);
+    await tx.logActivity({
+      companyId: mission.companyId,
+      actor: { type: "agent", id: actor.agentId, agentId: actor.agentId, runId },
+      action: step === "brief" ? "mission.brief_recorded" : "mission.plan_recorded",
+      entity: { type: "mission", id: mission.id },
+      issueId: mission.rootIssueId,
+      details: { stepSequence, revisionId: document.revisionId },
+    });
+    await tx.notify(mission.companyId, mission.id);
+    return { status: "accepted", revisionId: document.revisionId, replayed: false };
+  });
+}
+
+export function submitBriefProposal(uow: MissionUnitOfWork, actor: StepActor, missionId: string, body: { stepSequence: number; brief: unknown }, now: Date) {
+  return submit(uow, actor, missionId, "brief", body.stepSequence, { brief: body.brief }, now, async (tx) => {
+    const result = validateMissionBrief(body.brief);
+    if (!result.ok) return { ok: false, issues: result.issues };
+    return {
+      ok: true,
+      document: { title: "Mission brief", body: renderBriefDocument(result.brief) },
+      patch: (revisionId) => ({ briefRevisionId: revisionId, briefSha256: tx.sha256(canonicalJson(result.brief)) }),
+    };
+  });
+}
+
+export function submitPlanProposal(
+  uow: MissionUnitOfWork,
+  actor: StepActor,
+  missionId: string,
+  body: { stepSequence: number; workforce: unknown; graph: unknown; narrativeMarkdown?: string },
+  now: Date,
+) {
+  return submit(uow, actor, missionId, "plan", body.stepSequence, { workforce: body.workforce, graph: body.graph, narrativeMarkdown: body.narrativeMarkdown ?? "" }, now, async (tx, mission) => {
+    const brief = briefOf((await tx.latestAcceptedProposal(mission.id, "brief"))?.payload);
+    if (!brief) throw new MissionError("conflict", "mission_brief_missing", "The mission has no accepted brief");
+    const snapshot = (mission.capabilitySnapshot ?? { takenAt: "", agents: [], models: [] }) as unknown as CapabilitySnapshot;
+    const result = validateMissionPlan(body.workforce, body.graph, {
+      brief,
+      reusableAgentIds: new Set(snapshot.agents.map((agent) => agent.agentId)),
+      strategistAgentId: mission.strategistAgentId,
+    });
+    if (!result.ok) return { ok: false, issues: result.issues };
+
+    const settings = missionSettingsOf(mission);
+    const agents = new Map(snapshot.agents.map((agent) => [agent.agentId, agent]));
+    const roles: RoleResolution[] = [];
+    const roleViews: MissionPlanRoleView[] = [];
+    for (const role of result.workforce.roles) {
+      let resolved: MissionResolvedModel | null = null;
+      let unresolvedReason: string | null = null;
+      if (role.staffing.mode === "reuse") {
+        const agent = agents.get(role.staffing.agentId);
+        if (agent?.model) resolved = { adapterType: agent.adapterType, model: agent.model, spendingClass: agent.spendingClass };
+        else unresolvedReason = "reused_agent_model_unknown";
+      } else {
+        const resolution = resolveModelForRole({ tier: role.modelTier, requiresTools: role.requiresTools }, snapshot.models, settings);
+        resolved = resolution.resolved;
+        unresolvedReason = resolution.reason;
+      }
+      roles.push({ roleKey: role.roleKey, resolved });
+      roleViews.push({
+        roleKey: role.roleKey,
+        title: role.title,
+        kind: role.kind,
+        staffing: role.staffing.mode,
+        agentId: role.staffing.mode === "reuse" ? role.staffing.agentId : null,
+        modelTier: role.modelTier,
+        resolvedModel: resolved,
+        unresolvedReason,
+        nodeCount: result.stats.nodesPerRole[role.roleKey] ?? 0,
+      });
+    }
+    const estimate = estimateMission({
+      workforce: result.workforce,
+      graph: result.graph,
+      roles,
+      price: tx.pricer,
+      executionBudgetCapCents: mission.executionBudgetCapCents,
+    });
+    const documentBody = renderPlanDocument({ workforce: result.workforce, graph: result.graph, stats: result.stats, estimate, roles });
+    return {
+      ok: true,
+      document: { title: "Mission plan", body: documentBody },
+      patch: (revisionId) => ({
+        planRevisionId: revisionId,
+        planSha256: tx.sha256(canonicalJson({ workforce: result.workforce, graph: result.graph })),
+        estimate: { ...estimate, planRoles: roleViews, planStats: result.stats },
+      }),
+    };
+  });
+}

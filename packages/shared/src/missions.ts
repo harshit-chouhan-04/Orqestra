@@ -1,0 +1,510 @@
+import { z } from "zod";
+
+/**
+ * Orqestra Missions (M1): prompt -> brief -> workforce proposal -> task graph
+ * -> cost estimate -> approved plan. M1 plans only; it never hires workers or
+ * executes tasks. These contracts are shared by the server mission module, the
+ * Strategist's proposal endpoints and the board UI.
+ *
+ * Every schema that validates model output is `.strict()` and bounded, so a
+ * proposal is either fully valid or rejected with a structured error.
+ */
+
+// ---------------------------------------------------------------------------
+// Lifecycle
+// ---------------------------------------------------------------------------
+
+export const MISSION_PHASES = [
+  "initializing",
+  "awaiting_strategist",
+  "understanding",
+  "clarifying",
+  "planning",
+  "awaiting_approval",
+  "approved",
+  "blocked",
+  "paused",
+  "cancelled",
+  "failed",
+] as const;
+export type MissionPhase = (typeof MISSION_PHASES)[number];
+
+export const MISSION_TERMINAL_PHASES = ["approved", "cancelled", "failed"] as const satisfies readonly MissionPhase[];
+export type MissionTerminalPhase = (typeof MISSION_TERMINAL_PHASES)[number];
+
+/** Phases a blocked or paused mission may return to. */
+export const MISSION_RESUME_PHASES = [
+  "awaiting_strategist",
+  "understanding",
+  "planning",
+  "awaiting_approval",
+] as const satisfies readonly MissionPhase[];
+export type MissionResumePhase = (typeof MISSION_RESUME_PHASES)[number];
+
+export function isMissionTerminalPhase(phase: string): phase is MissionTerminalPhase {
+  return (MISSION_TERMINAL_PHASES as readonly string[]).includes(phase);
+}
+
+/** The built-in agent key of the missions planner. */
+export const MISSION_STRATEGIST_BUILT_IN_KEY = "strategist";
+
+/**
+ * Built-in agents that stay hidden until their experimental flag is on (an
+ * agent that already exists is always shown, so it can be managed).
+ */
+export const FEATURE_GATED_BUILT_IN_AGENT_KEYS: Readonly<Record<string, "enableMissions">> = {
+  [MISSION_STRATEGIST_BUILT_IN_KEY]: "enableMissions",
+};
+
+export const MISSION_STEPS = ["brief", "plan"] as const;
+export type MissionStep = (typeof MISSION_STEPS)[number];
+
+/** Why the Strategist cannot run a step yet. Each maps to one UI action. */
+export const MISSION_REQUIREMENT_CODES = [
+  "strategist_not_provisioned",
+  "strategist_requires_admin",
+  "strategist_pending_approval",
+  "strategist_rejected",
+  "strategist_needs_setup",
+  "strategist_preparing",
+  "strategist_model_unpriced",
+  "strategist_budget_missing",
+  "strategist_limits_missing",
+  "strategist_runtime_unsupported",
+  "strategist_paused",
+  "strategist_terminated",
+] as const;
+export type MissionRequirementCode = (typeof MISSION_REQUIREMENT_CODES)[number];
+
+export const MISSION_STOP_CODES = [
+  "root_cancelled",
+  "user_cancelled",
+  "strategist_rejected",
+  "strategist_setup_stalled",
+  "clarification_rounds_exceeded",
+  "clarification_unanswered",
+  "step_attempts_exhausted",
+  "brief_invalid",
+  "plan_invalid",
+  "estimate_over_cap",
+  "plan_rejection_limit",
+  "planning_budget_exhausted",
+  "budget_hard_stop",
+  "project_archived",
+] as const;
+export type MissionStopCode = (typeof MISSION_STOP_CODES)[number];
+
+// ---------------------------------------------------------------------------
+// Spending classes (how a Strategist run's spend can be bounded)
+// ---------------------------------------------------------------------------
+
+/**
+ * - `live_priced`: usage is priced while the run streams; a hard stop cancels it.
+ * - `end_priced`: usage is priced only when the run ends; only the timeout
+ *   bounds one run, the hard stop applies from the next admission.
+ * - `subscription`: billed by a subscription login; no metered spend.
+ * - `unpriced`: metered usage the budget system cannot price.
+ */
+export const MISSION_SPENDING_CLASSES = ["live_priced", "end_priced", "subscription", "unpriced"] as const;
+export type MissionSpendingClass = (typeof MISSION_SPENDING_CLASSES)[number];
+
+export const MISSION_ALLOWED_STRATEGIST_SPENDING_CLASSES: readonly MissionSpendingClass[] = [
+  "live_priced",
+  "end_priced",
+  "subscription",
+];
+
+// ---------------------------------------------------------------------------
+// Brief
+// ---------------------------------------------------------------------------
+
+export const MISSION_WORK_TYPES = [
+  "software", "research", "marketing", "content", "data", "finance", "product", "operations", "mixed",
+] as const;
+export type MissionWorkType = (typeof MISSION_WORK_TYPES)[number];
+
+export const MISSION_COMPLEXITY_TIERS = ["S", "M", "L", "XL"] as const;
+export type MissionComplexityTier = (typeof MISSION_COMPLEXITY_TIERS)[number];
+
+export const MISSION_DELIVERABLE_KINDS = [
+  "code_repository", "pull_request", "deployed_app", "document", "report", "spreadsheet",
+  "presentation", "dataset", "media", "other",
+] as const;
+export const MISSION_CONSTRAINT_KINDS = ["deadline", "budget", "technology", "compliance", "scope", "style", "other"] as const;
+export const MISSION_VERIFICATION_METHODS = ["automated_check", "independent_review", "human_review"] as const;
+export type MissionVerificationMethod = (typeof MISSION_VERIFICATION_METHODS)[number];
+
+const missionKeySchema = z.string().trim().regex(/^[a-z0-9][a-z0-9_-]{0,63}$/, "Use a short lowercase key (a-z, 0-9, _ or -)");
+const shortText = (max: number) => z.string().trim().min(1).max(max);
+
+export const missionDeliverableSchema = z.object({
+  key: missionKeySchema,
+  title: shortText(200),
+  kind: z.enum(MISSION_DELIVERABLE_KINDS),
+  description: shortText(2000),
+  required: z.boolean(),
+}).strict();
+
+export const missionRequirementSchema = z.object({
+  key: missionKeySchema,
+  text: shortText(1000),
+  priority: z.enum(["must", "should", "could"]),
+  source: z.enum(["stated", "inferred"]),
+}).strict();
+
+export const missionConstraintSchema = z.object({
+  key: missionKeySchema,
+  kind: z.enum(MISSION_CONSTRAINT_KINDS),
+  text: shortText(1000),
+}).strict();
+
+export const missionAcceptanceCriterionSchema = z.object({
+  key: missionKeySchema,
+  text: shortText(1000),
+  deliverableKeys: z.array(missionKeySchema).min(1).max(10),
+  verification: z.enum(MISSION_VERIFICATION_METHODS),
+  method: shortText(1000),
+}).strict();
+
+export const missionAmbiguitySchema = z.object({
+  key: missionKeySchema,
+  question: shortText(500),
+  blocking: z.boolean(),
+  options: z.array(shortText(200)).min(2).max(6).optional(),
+  defaultAssumption: shortText(1000).optional(),
+}).strict();
+
+export const missionBriefSchema = z.object({
+  version: z.literal(1),
+  objective: z.string().trim().min(10).max(2000),
+  outcomeSummary: shortText(4000),
+  workType: z.enum(MISSION_WORK_TYPES),
+  secondaryWorkTypes: z.array(z.enum(MISSION_WORK_TYPES)).max(3).default([]),
+  complexityTier: z.enum(MISSION_COMPLEXITY_TIERS),
+  complexityRationale: shortText(2000),
+  deliverables: z.array(missionDeliverableSchema).min(1).max(20),
+  requirements: z.array(missionRequirementSchema).max(60).default([]),
+  constraints: z.array(missionConstraintSchema).max(30).default([]),
+  acceptanceCriteria: z.array(missionAcceptanceCriterionSchema).min(1).max(40),
+  assumptions: z.array(shortText(1000)).max(20).default([]),
+  ambiguities: z.array(missionAmbiguitySchema).max(10).default([]),
+  outOfScope: z.array(shortText(1000)).max(20).default([]),
+}).strict();
+export type MissionBrief = z.infer<typeof missionBriefSchema>;
+
+// ---------------------------------------------------------------------------
+// Workforce proposal
+// ---------------------------------------------------------------------------
+
+export const MISSION_ROLE_KINDS = ["lead", "producer", "verifier", "coordinator"] as const;
+export type MissionRoleKind = (typeof MISSION_ROLE_KINDS)[number];
+export const MISSION_MODEL_TIERS = ["frontier", "strong", "fast"] as const;
+export type MissionModelTier = (typeof MISSION_MODEL_TIERS)[number];
+export const MISSION_TOOL_REQUIREMENTS = ["web_research", "code_execution", "browser", "file_generation", "git"] as const;
+export type MissionToolRequirement = (typeof MISSION_TOOL_REQUIREMENTS)[number];
+
+export const missionRoleStaffingSchema = z.discriminatedUnion("mode", [
+  z.object({ mode: z.literal("reuse"), agentId: z.string().uuid(), rationale: shortText(1000) }).strict(),
+  z.object({ mode: z.literal("hire"), rationale: shortText(1000) }).strict(),
+]);
+
+export const missionRoleSchema = z.object({
+  roleKey: missionKeySchema,
+  title: shortText(120),
+  kind: z.enum(MISSION_ROLE_KINDS),
+  responsibilities: z.array(shortText(500)).min(1).max(10),
+  capabilities: z.array(shortText(120)).min(1).max(15),
+  modelTier: z.enum(MISSION_MODEL_TIERS),
+  requiresTools: z.array(z.enum(MISSION_TOOL_REQUIREMENTS)).max(5).default([]),
+  reportsToRoleKey: missionKeySchema.nullable(),
+  staffing: missionRoleStaffingSchema,
+}).strict();
+export type MissionRole = z.infer<typeof missionRoleSchema>;
+
+export const missionWorkforceProposalSchema = z.object({
+  version: z.literal(1),
+  roles: z.array(missionRoleSchema).min(1).max(13),
+}).strict();
+export type MissionWorkforceProposal = z.infer<typeof missionWorkforceProposalSchema>;
+
+// ---------------------------------------------------------------------------
+// Task graph
+// ---------------------------------------------------------------------------
+
+export const MISSION_NODE_KINDS = ["production", "verification", "coordination"] as const;
+export type MissionNodeKind = (typeof MISSION_NODE_KINDS)[number];
+export const MISSION_EFFORT_SIZES = ["XS", "S", "M", "L", "XL"] as const;
+export type MissionEffortSize = (typeof MISSION_EFFORT_SIZES)[number];
+
+export const missionGraphNodeSchema = z.object({
+  key: missionKeySchema,
+  title: shortText(200),
+  description: shortText(4000),
+  kind: z.enum(MISSION_NODE_KINDS),
+  ownerRoleKey: missionKeySchema,
+  workstream: missionKeySchema,
+  dependsOn: z.array(missionKeySchema).max(10).default([]),
+  producesDeliverableKeys: z.array(missionKeySchema).max(5).default([]),
+  verifiesNodeKeys: z.array(missionKeySchema).max(10).default([]),
+  acceptanceCriteriaKeys: z.array(missionKeySchema).max(10).default([]),
+  effort: z.enum(MISSION_EFFORT_SIZES),
+}).strict();
+export type MissionGraphNode = z.infer<typeof missionGraphNodeSchema>;
+
+export const missionGraphSchema = z.object({
+  version: z.literal(1),
+  nodes: z.array(missionGraphNodeSchema).min(1).max(60),
+}).strict();
+export type MissionGraph = z.infer<typeof missionGraphSchema>;
+
+/** One deterministic rule failure, addressed by a JSON path into the proposal. */
+export interface MissionValidationIssue {
+  code: string;
+  path: string;
+  message: string;
+}
+
+// ---------------------------------------------------------------------------
+// Settings (code defaults < instance < company; request override <= max)
+// ---------------------------------------------------------------------------
+
+export const missionModelPreferenceSchema = z.object({
+  adapterType: z.string().trim().min(1).max(80),
+  model: z.string().trim().min(1).max(200),
+}).strict();
+export type MissionModelPreference = z.infer<typeof missionModelPreferenceSchema>;
+
+const modelPreferenceListSchema = z.array(missionModelPreferenceSchema).max(20);
+export const missionModelPreferencesSchema = z.object({
+  frontier: modelPreferenceListSchema.optional(),
+  strong: modelPreferenceListSchema.optional(),
+  fast: modelPreferenceListSchema.optional(),
+}).strict();
+export type MissionModelPreferences = z.infer<typeof missionModelPreferencesSchema>;
+
+const cents = (max: number) => z.number().int().min(0).max(max);
+
+/** Every key optional: what an instance or company overrides. */
+export const missionSettingsOverrideSchema = z.object({
+  planningBudgetDefaultCents: cents(1_000_000).optional(),
+  planningBudgetMaxCents: cents(1_000_000).optional(),
+  strategistMonthlyBudgetCents: cents(10_000_000).optional(),
+  strategistRunReservationCents: cents(1_000_000).optional(),
+  strategistMaxDailyCostCents: cents(10_000_000).optional(),
+  strategistRunTimeoutSec: z.number().int().min(60).max(7_200).optional(),
+  strategistMaxTurnsPerRun: z.number().int().min(1).max(500).optional(),
+  strategistMaxConcurrentRuns: z.number().int().min(1).max(10).optional(),
+  strategistSetupTimeoutHours: z.number().int().min(1).max(24 * 60).optional(),
+  maxActiveMissionsPerCompany: z.number().int().min(1).max(1_000).optional(),
+  requirePricedModelsForRoles: z.boolean().optional(),
+  modelPreferences: missionModelPreferencesSchema.optional(),
+}).strict();
+export type MissionSettingsOverride = z.infer<typeof missionSettingsOverrideSchema>;
+
+export interface MissionSettings {
+  planningBudgetDefaultCents: number;
+  planningBudgetMaxCents: number;
+  strategistMonthlyBudgetCents: number;
+  strategistRunReservationCents: number;
+  strategistMaxDailyCostCents: number;
+  strategistRunTimeoutSec: number;
+  strategistMaxTurnsPerRun: number;
+  strategistMaxConcurrentRuns: number;
+  strategistSetupTimeoutHours: number;
+  maxActiveMissionsPerCompany: number;
+  requirePricedModelsForRoles: boolean;
+  modelPreferences: Required<{ [K in MissionModelTier]: MissionModelPreference[] }>;
+}
+export type MissionSettingKey = keyof MissionSettings;
+
+export const MISSION_SETTINGS_DEFAULTS: MissionSettings = {
+  planningBudgetDefaultCents: 300,
+  planningBudgetMaxCents: 2_000,
+  strategistMonthlyBudgetCents: 2_000,
+  strategistRunReservationCents: 150,
+  strategistMaxDailyCostCents: 1_000,
+  strategistRunTimeoutSec: 900,
+  strategistMaxTurnsPerRun: 40,
+  strategistMaxConcurrentRuns: 2,
+  strategistSetupTimeoutHours: 168,
+  maxActiveMissionsPerCompany: 10,
+  requirePricedModelsForRoles: false,
+  modelPreferences: { frontier: [], strong: [], fast: [] },
+};
+
+export type MissionSettingSource = "code" | "instance" | "company";
+
+export interface MissionSettingsView {
+  effective: MissionSettings;
+  sources: Record<MissionSettingKey, MissionSettingSource>;
+  company: { settings: MissionSettingsOverride; version: number };
+  instance: MissionSettingsOverride;
+}
+
+export const updateMissionSettingsSchema = z.object({
+  settings: missionSettingsOverrideSchema,
+  expectedVersion: z.number().int().min(0),
+}).strict();
+export type UpdateMissionSettings = z.infer<typeof updateMissionSettingsSchema>;
+
+// ---------------------------------------------------------------------------
+// API inputs
+// ---------------------------------------------------------------------------
+
+export const MISSION_PROMPT_MAX_LENGTH = 20_000;
+
+export const createMissionSchema = z.object({
+  prompt: z.string().trim().min(10).max(MISSION_PROMPT_MAX_LENGTH),
+  idempotencyKey: z.string().trim().min(8).max(200),
+  project: z.discriminatedUnion("mode", [
+    z.object({ mode: z.literal("create"), name: z.string().trim().min(1).max(200).optional() }).strict(),
+    z.object({ mode: z.literal("attach"), projectId: z.string().uuid() }).strict(),
+  ]),
+  planningBudgetCents: cents(1_000_000).optional(),
+  executionBudgetCapCents: cents(100_000_000).optional(),
+  constraints: z.array(shortText(1000)).max(20).optional(),
+}).strict();
+export type CreateMission = z.infer<typeof createMissionSchema>;
+
+export const missionBriefProposalSchema = z.object({
+  stepSequence: z.number().int().min(1),
+  brief: z.unknown(),
+}).strict();
+
+export const missionPlanProposalSchema = z.object({
+  stepSequence: z.number().int().min(1),
+  workforce: z.unknown(),
+  graph: z.unknown(),
+  narrativeMarkdown: z.string().max(20_000).default(""),
+}).strict();
+
+export const missionPhaseCommandSchema = z.object({
+  expectedPhaseVersion: z.number().int().min(0),
+}).strict();
+
+export const resumeMissionSchema = z.object({
+  expectedPhaseVersion: z.number().int().min(0),
+  planningBudgetCents: cents(1_000_000).optional(),
+}).strict();
+
+export const cancelMissionSchema = z.object({
+  expectedPhaseVersion: z.number().int().min(0),
+  reason: z.string().trim().max(1000).optional(),
+}).strict();
+
+// ---------------------------------------------------------------------------
+// Estimates and views
+// ---------------------------------------------------------------------------
+
+export const MISSION_ESTIMATE_COMPLETENESS = ["complete", "partial", "unavailable"] as const;
+export type MissionEstimateCompleteness = (typeof MISSION_ESTIMATE_COMPLETENESS)[number];
+
+export const MISSION_ESTIMATE_EXCLUSION_REASONS = ["unpriced", "subscription", "no_eligible_model"] as const;
+export type MissionEstimateExclusionReason = (typeof MISSION_ESTIMATE_EXCLUSION_REASONS)[number];
+
+export interface MissionCentsRange {
+  lowCents: number;
+  expectedCents: number;
+  highCents: number;
+}
+
+export interface MissionEstimate {
+  currency: "USD";
+  estimatorVersion: string;
+  completeness: MissionEstimateCompleteness;
+  pricedNodeCount: number;
+  totalNodeCount: number;
+  /** Priced nodes only. Never a total unless `completeness` is `complete`. */
+  pricedPortion: MissionCentsRange | null;
+  exclusions: Array<{ roleKey: string; reason: MissionEstimateExclusionReason; nodeKeys: string[]; model: string | null }>;
+  /** Present when the plan was checked against an execution cap. */
+  capCheck: { capCents: number; withinCap: boolean; pricedPortionOnly: boolean } | null;
+}
+
+export interface MissionPlanningSpend {
+  currency: "USD";
+  budgetCents: number;
+  /** Exact ledger value as a decimal string of cents. */
+  spentCents: string;
+  includesUnpricedUsage: boolean;
+  accountingPending: boolean;
+  /** Attach mode: the cap is checked before each step, not enforced mid-run. */
+  softCap: boolean;
+}
+
+export interface MissionResolvedModel {
+  adapterType: string;
+  model: string;
+  spendingClass: MissionSpendingClass;
+}
+
+export interface MissionPlanRoleView {
+  roleKey: string;
+  title: string;
+  kind: MissionRoleKind;
+  staffing: "reuse" | "hire";
+  agentId: string | null;
+  modelTier: MissionModelTier;
+  resolvedModel: MissionResolvedModel | null;
+  unresolvedReason: string | null;
+  nodeCount: number;
+}
+
+export interface MissionRequirementView {
+  code: MissionRequirementCode;
+  approvalId?: string | null;
+  agentId?: string | null;
+}
+
+export interface MissionSummary {
+  id: string;
+  companyId: string;
+  title: string;
+  phase: MissionPhase;
+  phaseVersion: number;
+  rootIssueId: string;
+  projectId: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface MissionView extends MissionSummary {
+  prompt: string;
+  goalId: string;
+  projectMode: "created" | "attached";
+  resumePhase: MissionResumePhase | null;
+  stop: { code: MissionStopCode; detail: Record<string, unknown> | null } | null;
+  requirements: MissionRequirementView[];
+  strategist: { agentId: string | null; status: string | null; spendingClass: MissionSpendingClass | null };
+  step: { name: MissionStep | null; sequence: number; attempts: number; issueId: string | null };
+  brief: { revisionId: string; workType: MissionWorkType; complexityTier: MissionComplexityTier } | null;
+  plan: {
+    revisionId: string;
+    roles: MissionPlanRoleView[];
+    newHireCount: number;
+    nodeCount: number;
+    criticalPathEffort: number;
+    maxParallel: number;
+  } | null;
+  estimate: MissionEstimate | null;
+  planning: MissionPlanningSpend;
+  executionBudgetCapCents: number | null;
+  openInteraction: { id: string; kind: string } | null;
+  currency: "USD";
+  approvedAt: string | null;
+  terminalAt: string | null;
+}
+
+export interface MissionContext {
+  missionId: string;
+  step: MissionStep;
+  stepSequence: number;
+  prompt: string;
+  constraints: string[];
+  brief: MissionBrief | null;
+  clarificationAnswers: Array<{ question: string; answer: string }>;
+  rejectionReasons: string[];
+  previousErrors: MissionValidationIssue[];
+  executionBudgetCapCents: number | null;
+  capabilitySnapshot: unknown;
+}

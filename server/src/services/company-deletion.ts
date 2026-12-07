@@ -25,6 +25,7 @@ import { requestCompanyStoredObjectDeletion } from "./tool-access/connections/st
 import { queueCompanyGoogleRevocations } from "./tool-access/connections/google-pending-revocation.js";
 import { agentLifecycleCompanyDeletion } from "../modules/agent-lifecycle/company-deletion.js";
 import { executionAdmissionCompanyDeletion } from "../modules/execution-admission/company-deletion.js";
+import { missionsCompanyDeletion } from "../modules/missions/company-deletion.js";
 import {
   companies,
   agents,
@@ -155,6 +156,8 @@ export async function deleteCompany(db: Db, id: string) {
         await notifyCancelledWorkspacePreservation(tx, { companyId: id });
         await notifyUnsafeWorkspaceExportRecovery(tx, { companyId: id });
         await executionAdmissionCompanyDeletion.deleteCompanyData(tx, id);
+        // Missions point at issues, projects, goals and agents deleted below.
+        await missionsCompanyDeletion.deleteCompanyData(tx, id);
         await lockRunsAndSweepLateActivity(tx, id);
         await tx.delete(heartbeatRuns).where(eq(heartbeatRuns.companyId, id));
         await tx.delete(agentWakeupRequests).where(eq(agentWakeupRequests.companyId, id));

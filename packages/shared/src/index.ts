@@ -472,6 +472,8 @@ export {
   ISSUE_ORIGIN_KINDS,
   TASK_WATCHDOG_PRODUCT_BUG_ORIGIN_KIND,
   ONBOARDING_FIRST_TASK_ORIGIN_KIND,
+  MISSION_ROOT_ORIGIN_KIND,
+  MISSION_STEP_ORIGIN_KIND,
   RESPONSIBILITY_BAR_ORIGIN_KIND,
   AUTOMATION_CONVERSATION_ORIGIN_KIND,
   RESPONSIBILITY_STATUS_UPDATE_ORIGIN_KIND,
@@ -3074,6 +3076,7 @@ export * from "./validators/voice-sessions.js";
 export * from "./agent-appearance.js";
 export * from "./attention-audience.js";
 export * from "./ai-connections.js";
+export * from "./missions.js";
 export * from "./ai-connection-router.js";
 export * from "./ai-connection-usage.js";
 export * from "./subscriptions.js";

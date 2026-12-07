@@ -2096,6 +2096,12 @@ function invalidateActivityQueries(
     return;
   }
 
+  if (entityType === "mission") {
+    // Missions and their settings live under one prefix; a phase change also moves the list.
+    queryClient.invalidateQueries({ queryKey: queryKeys.missions.list(companyId) });
+    return;
+  }
+
   if (entityType === "goal") {
     queryClient.invalidateQueries({
       queryKey: queryKeys.goals.list(companyId),

@@ -32,6 +32,7 @@ import { recordDeclinedInteractionRead } from "../services/chat-interaction-outc
 import { runRetainsIssueIdentity } from "../services/task-repository-acquisition.js";
 import { withConversationReadState } from "../services/agent-chat-read-state.js";
 import { markIssueReadSchema } from "@paperclipai/shared";
+import { MISSION_ROOT_ORIGIN_KIND } from "@paperclipai/shared";
 import { enqueueFastResponse } from "../services/fast-responses.js";
 import { hasRequiredWorkspaceRecovery, LEGACY_WORKSPACE_RECOVERY_SCHEMA } from "../services/workspace-restore-recovery-state.js";
 import { hasUnverifiedNativeWorkspaceFinalizationOwner } from "../services/native-runtime/native-workspace-finalization-recovery-state.js";
@@ -14531,6 +14532,12 @@ export function issueRoutes(
         "Issue not found",
       );
       if (!sourceIssue) return;
+      // A mission's root task holds its approved plan; the missions module owns turning that plan into work.
+      if (sourceIssue.originKind === MISSION_ROOT_ORIGIN_KIND) {
+        throw conflict("This task's plan belongs to a mission and is not decomposed here", {
+          code: "mission_plan_decomposition_managed",
+        });
+      }
       if (!(await assertAgentIssueMutationAllowed(req, res, sourceIssue)))
         return;
 

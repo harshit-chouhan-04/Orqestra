@@ -1,0 +1,96 @@
+import { isMissionTerminalPhase, type MissionPhase } from "@paperclipai/shared";
+import { resumeTarget, retryTarget } from "../domain/state-machine.js";
+import { MissionError, type MissionPatch, type MissionRecord, type MissionUnitOfWork } from "./ports.js";
+import { missionSettingsOf } from "./reconcile.js";
+
+interface CommandInput {
+  companyId: string;
+  missionId: string;
+  expectedPhaseVersion: number;
+  userId: string | null;
+  now: Date;
+}
+
+async function command(
+  uow: MissionUnitOfWork,
+  input: CommandInput,
+  action: string,
+  build: (mission: MissionRecord) => Promise<MissionPatch> | MissionPatch,
+): Promise<MissionRecord> {
+  const result = await uow.transaction(async (tx) => {
+    const found = await tx.getMission(input.companyId, input.missionId);
+    if (!found) throw new MissionError("not_found", "mission_not_found", "Mission not found");
+    const mission = (await tx.lockMission(found.id))!;
+    if (mission.phaseVersion !== input.expectedPhaseVersion) {
+      throw new MissionError("conflict", "mission_version_conflict", "The mission changed since it was read", { phaseVersion: mission.phaseVersion, phase: mission.phase });
+    }
+    const patch = await build(mission);
+    const next = await tx.compareAndSet(mission.id, mission.phaseVersion, { ...patch, phaseEnteredAt: input.now, nextCheckAt: input.now }, input.now);
+    if (!next) throw new MissionError("conflict", "mission_version_conflict", "The mission changed since it was read");
+    if (patch.phase === "cancelled") {
+      if (mission.currentStepIssueId) await tx.setIssueStatus(mission.companyId, mission.currentStepIssueId, "cancelled");
+      await tx.setIssueStatus(mission.companyId, mission.rootIssueId, "cancelled");
+    }
+    await tx.logActivity({
+      companyId: mission.companyId,
+      actor: { type: "user", id: input.userId ?? "board" },
+      action,
+      entity: { type: "mission", id: mission.id },
+      issueId: mission.rootIssueId,
+      details: { from: mission.phase, to: next.phase },
+    });
+    await tx.notify(mission.companyId, mission.id);
+    return { previous: mission, next };
+  });
+  if (result.next.phase === "cancelled") {
+    for (const id of [result.previous.clarificationInteractionId, result.previous.approvalInteractionId]) {
+      if (id) await uow.root.withdrawInteraction(result.next.companyId, result.next.rootIssueId, id, "Mission cancelled");
+    }
+  }
+  return result.next;
+}
+
+const clearedStep: MissionPatch = { currentStep: null, currentStepIssueId: null, currentStepStartedAt: null, currentStepSettledAt: null };
+
+export function cancelMission(uow: MissionUnitOfWork, input: CommandInput) {
+  return command(uow, input, "mission.cancelled", (mission) => {
+    if (isMissionTerminalPhase(mission.phase as MissionPhase)) {
+      throw new MissionError("conflict", "mission_terminal", `The mission is already ${mission.phase}`);
+    }
+    return { phase: "cancelled", stopCode: "user_cancelled", resumePhase: null, cancelledAt: input.now, ...clearedStep };
+  });
+}
+
+/** A blocked mission restarts from its resume phase with fresh attempt counters. */
+export function retryMission(uow: MissionUnitOfWork, input: CommandInput) {
+  return command(uow, input, "mission.retried", (mission) => {
+    const target = retryTarget(mission.phase as MissionPhase, mission.resumePhase as never);
+    if (!target) throw new MissionError("conflict", "mission_not_blocked", "Only a blocked mission can be retried");
+    const patch: MissionPatch = { phase: target, stopCode: null, resumePhase: null, stepAttempts: 0, proposalRejections: 0, ...clearedStep };
+    if (mission.stopCode === "clarification_rounds_exceeded" || mission.stopCode === "clarification_unanswered") patch.clarificationRounds = 0;
+    if (mission.stopCode === "plan_rejection_limit") patch.planRejections = 0;
+    if (mission.stopCode === "estimate_over_cap") patch.overCapReplans = 0;
+    return patch;
+  });
+}
+
+/** A paused mission resumes; the requester may raise the planning budget up to the configured maximum. */
+export function resumeMission(uow: MissionUnitOfWork, input: CommandInput & { planningBudgetCents?: number; canManageBudgets: boolean }) {
+  return command(uow, input, "mission.resumed", async (mission) => {
+    const target = resumeTarget(mission.phase as MissionPhase, mission.resumePhase as never);
+    if (!target) throw new MissionError("conflict", "mission_not_paused", "Only a paused mission can be resumed");
+    const patch: MissionPatch = { phase: target, stopCode: null, resumePhase: null, ...clearedStep };
+    if (input.planningBudgetCents !== undefined && input.planningBudgetCents !== mission.planningBudgetCents) {
+      if (!input.canManageBudgets) throw new MissionError("forbidden", "mission_budget_permission", "Changing the planning budget needs budget permission");
+      const settings = missionSettingsOf(mission);
+      if (input.planningBudgetCents > settings.planningBudgetMaxCents) {
+        throw new MissionError("invalid", "planning_budget_exceeds_max", `The planning budget can be at most ${settings.planningBudgetMaxCents} cents`);
+      }
+      patch.planningBudgetCents = input.planningBudgetCents;
+      if (mission.projectMode === "created") {
+        await uow.root.updateProjectBudget(mission.companyId, mission.projectId, input.planningBudgetCents, settings.strategistRunReservationCents, input.userId);
+      }
+    }
+    return patch;
+  });
+}

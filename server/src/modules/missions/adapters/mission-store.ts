@@ -1,0 +1,159 @@
+import { and, asc, desc, eq, inArray, isNotNull, lte, notInArray, sql } from "drizzle-orm";
+import { companyMissionSettings, missionProposals, missions, type Db } from "@paperclipai/db";
+import { MISSION_TERMINAL_PHASES } from "@paperclipai/shared";
+
+export type MissionRow = typeof missions.$inferSelect;
+export type MissionInsert = typeof missions.$inferInsert;
+export type MissionPatch = Partial<Omit<MissionInsert, "id" | "companyId" | "createdAt">>;
+export type MissionProposalRow = typeof missionProposals.$inferSelect;
+type Client = Pick<Db, "select" | "insert" | "update" | "execute">;
+
+const terminal = [...MISSION_TERMINAL_PHASES];
+
+/** SQL for mission rows. Every read is company-scoped unless it is the worker's due scan. */
+export function missionStore(db: Client) {
+  return {
+    async insert(values: MissionInsert): Promise<MissionRow> {
+      const [row] = await db.insert(missions).values(values).returning();
+      return row!;
+    },
+
+    async findByIdempotencyKey(companyId: string, key: string): Promise<MissionRow | null> {
+      const [row] = await db.select().from(missions)
+        .where(and(eq(missions.companyId, companyId), eq(missions.idempotencyKey, key)));
+      return row ?? null;
+    },
+
+    async get(companyId: string, id: string): Promise<MissionRow | null> {
+      const [row] = await db.select().from(missions).where(and(eq(missions.companyId, companyId), eq(missions.id, id)));
+      return row ?? null;
+    },
+
+    /** Unscoped read for agent requests; the caller checks the company against the actor. */
+    async getById(id: string): Promise<MissionRow | null> {
+      const [row] = await db.select().from(missions).where(eq(missions.id, id));
+      return row ?? null;
+    },
+
+    /** Row lock that serializes the reconciler, proposals and commands for one mission. */
+    async lock(id: string): Promise<MissionRow | null> {
+      const [row] = await db.select().from(missions).where(eq(missions.id, id)).for("update");
+      return row ?? null;
+    },
+
+    async list(companyId: string, limit: number): Promise<MissionRow[]> {
+      return db.select().from(missions).where(eq(missions.companyId, companyId))
+        .orderBy(desc(missions.createdAt)).limit(limit);
+    },
+
+    async countActive(companyId: string): Promise<number> {
+      const [row] = await db.select({ count: sql<number>`count(*)::integer` }).from(missions)
+        .where(and(eq(missions.companyId, companyId), notInArray(missions.phase, terminal)));
+      return Number(row?.count ?? 0);
+    },
+
+    /**
+     * Writes `patch` only if the row is still at `expectedVersion`, and bumps
+     * the version. Returns null when another writer moved first.
+     */
+    async compareAndSet(id: string, expectedVersion: number, patch: MissionPatch, now: Date): Promise<MissionRow | null> {
+      const [row] = await db.update(missions)
+        .set({ ...patch, phaseVersion: expectedVersion + 1, updatedAt: now })
+        .where(and(eq(missions.id, id), eq(missions.phaseVersion, expectedVersion)))
+        .returning();
+      return row ?? null;
+    },
+
+    async byStepIssueIds(issueIds: string[]): Promise<Array<Pick<MissionRow, "id" | "companyId">>> {
+      if (!issueIds.length) return [];
+      return db.select({ id: missions.id, companyId: missions.companyId }).from(missions)
+        .where(and(inArray(missions.currentStepIssueId, issueIds), notInArray(missions.phase, terminal)));
+    },
+
+    async byRootIssueIds(issueIds: string[]): Promise<Array<Pick<MissionRow, "id" | "companyId" | "rootIssueId">>> {
+      if (!issueIds.length) return [];
+      return db.select({ id: missions.id, companyId: missions.companyId, rootIssueId: missions.rootIssueId }).from(missions)
+        .where(inArray(missions.rootIssueId, issueIds));
+    },
+
+    /** Non-terminal missions with a deadline at or before `now` (the worker's scan). */
+    async due(now: Date, limit: number): Promise<Array<Pick<MissionRow, "id" | "companyId">>> {
+      return db.select({ id: missions.id, companyId: missions.companyId }).from(missions)
+        .where(and(isNotNull(missions.nextCheckAt), lte(missions.nextCheckAt, now), notInArray(missions.phase, terminal)))
+        .orderBy(asc(missions.nextCheckAt)).limit(limit);
+    },
+
+    async nextDeadline(): Promise<Date | null> {
+      const [row] = await db.select({ at: sql<Date | null>`min(${missions.nextCheckAt})` }).from(missions)
+        .where(and(isNotNull(missions.nextCheckAt), notInArray(missions.phase, terminal)));
+      return row?.at ? new Date(row.at) : null;
+    },
+
+    async activeIds(companyId: string | null, limit: number): Promise<Array<Pick<MissionRow, "id" | "companyId">>> {
+      return db.select({ id: missions.id, companyId: missions.companyId }).from(missions)
+        .where(and(companyId ? eq(missions.companyId, companyId) : undefined, notInArray(missions.phase, terminal)))
+        .orderBy(asc(missions.updatedAt)).limit(limit);
+    },
+
+    /** Records a proposal once per (mission, run, payload); a replay returns the first row. */
+    async insertProposal(values: typeof missionProposals.$inferInsert): Promise<{ row: MissionProposalRow; replayed: boolean }> {
+      const [row] = await db.insert(missionProposals).values(values).onConflictDoNothing().returning();
+      if (row) return { row, replayed: false };
+      const [existing] = await db.select().from(missionProposals).where(and(
+        eq(missionProposals.missionId, values.missionId),
+        eq(missionProposals.runId, values.runId),
+        eq(missionProposals.payloadSha256, values.payloadSha256),
+      ));
+      return { row: existing!, replayed: true };
+    },
+
+    async acceptedProposal(missionId: string, stepSequence: number): Promise<MissionProposalRow | null> {
+      const [row] = await db.select().from(missionProposals).where(and(
+        eq(missionProposals.missionId, missionId),
+        eq(missionProposals.stepSequence, stepSequence),
+        eq(missionProposals.status, "accepted"),
+      ));
+      return row ?? null;
+    },
+
+    async latestAccepted(missionId: string, step: string): Promise<MissionProposalRow | null> {
+      const [row] = await db.select().from(missionProposals).where(and(
+        eq(missionProposals.missionId, missionId),
+        eq(missionProposals.step, step),
+        eq(missionProposals.status, "accepted"),
+      )).orderBy(desc(missionProposals.createdAt)).limit(1);
+      return row ?? null;
+    },
+
+    async latestRejection(missionId: string, stepSequence: number): Promise<MissionProposalRow | null> {
+      const [row] = await db.select().from(missionProposals).where(and(
+        eq(missionProposals.missionId, missionId),
+        eq(missionProposals.stepSequence, stepSequence),
+        eq(missionProposals.status, "rejected"),
+      )).orderBy(desc(missionProposals.createdAt)).limit(1);
+      return row ?? null;
+    },
+
+    async companySettings(companyId: string): Promise<{ settings: Record<string, unknown>; version: number }> {
+      const [row] = await db.select().from(companyMissionSettings).where(eq(companyMissionSettings.companyId, companyId));
+      return row ? { settings: row.settings, version: row.version } : { settings: {}, version: 0 };
+    },
+
+    /** Writes company settings if still at `expectedVersion`; returns the new version or null. */
+    async putCompanySettings(companyId: string, settings: Record<string, unknown>, expectedVersion: number, userId: string | null, now: Date): Promise<number | null> {
+      if (expectedVersion === 0) {
+        const [inserted] = await db.insert(companyMissionSettings)
+          .values({ companyId, settings, version: 1, updatedByUserId: userId, createdAt: now, updatedAt: now })
+          .onConflictDoNothing().returning({ version: companyMissionSettings.version });
+        return inserted?.version ?? null;
+      }
+      const [updated] = await db.update(companyMissionSettings)
+        .set({ settings, version: expectedVersion + 1, updatedByUserId: userId, updatedAt: now })
+        .where(and(eq(companyMissionSettings.companyId, companyId), eq(companyMissionSettings.version, expectedVersion)))
+        .returning({ version: companyMissionSettings.version });
+      return updated?.version ?? null;
+    },
+  };
+}
+
+export type MissionStore = ReturnType<typeof missionStore>;
