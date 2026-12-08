@@ -1,3 +1,4 @@
+-- paperclip:migration-compat online_compatible: missions is created by 0521 on the same unreleased branch and is only used behind the enableMissions experimental flag, so no running release relies on missions_next_check_idx for upserts; the table is empty or tiny, so rebuilding that partial index without CONCURRENTLY holds its lock only briefly. Every other statement creates mission_roles and mission_nodes or adds nullable columns.
 CREATE TABLE "mission_nodes" (
 	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
 	"company_id" uuid NOT NULL,
