@@ -18,8 +18,8 @@ const DURATIONS_MANIFEST = path.join(HERE, "e2e-shard-durations.json");
 // test in scripts/__tests__/e2e-shard.test.mjs fails if the two ever drift.
 export const IGNORED_SPECS = ["in-feed-native/**", "multi-user.spec.ts", "multi-user-authenticated.spec.ts"];
 
-// Specs that mutate instance-wide state on the shared throwaway server or
-// assert strict real-time latency / focus restoration sensitive to concurrent
+// Specs that mutate instance-wide state other specs read on the shared
+// throwaway server or assert strict real-time latency / focus restoration sensitive to concurrent
 // Chromium contention, and therefore must run with `workers: 1`. Keep in sync
 // with `SERIAL_SPECS` in tests/e2e/playwright.config.ts —
 // `scripts/__tests__/e2e-shard.test.mjs` fails if the two ever drift.
