@@ -317,4 +317,5 @@ export { channels, channelAccessMembers } from "./channels.js";
 export { companySchemas } from "./company_schemas.js";
 export { boardEvents, scheduledBoardPosts, issueBatchIdempotencyKeys } from "./headless_board.js";
 export { missions, missionProposals, missionRoles, missionNodes } from "./missions.js";
+export { modelPriceSnapshots } from "./model_price_snapshots.js";
 export { companyMissionSettings } from "./company_mission_settings.js";

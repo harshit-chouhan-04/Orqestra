@@ -1,6 +1,6 @@
 ---
-description: The known instance-wide data is announcement dismissals, the announcement publication-ID registry, personal workspace presentation preferences, the per-user sidebar company order, and the instance-admin server metrics snapshot; these grant no authority, and a new exception must be added to this list.
-globs: "packages/db/src/schema/announcement_dismissals.ts,packages/shared/src/announcements.ts,server/src/routes/announcements.ts,server/src/services/announcements.ts,server/src/services/announcement-feed.ts,packages/db/src/schema/user_workspace_preferences.ts,packages/shared/src/workspace-preferences.ts,server/src/routes/workspace-preferences.ts,server/src/services/workspace-preferences.ts,packages/db/src/schema/user_sidebar_preferences.ts,packages/shared/src/types/sidebar-preferences.ts,server/src/routes/sidebar-preferences.ts,server/src/services/sidebar-preferences.ts,server/src/routes/instance-server-metrics.ts,server/src/services/server-metrics.ts"
+description: The known instance-wide data is announcement dismissals, the announcement publication-ID registry, personal workspace presentation preferences, the per-user sidebar company order, the instance-admin server metrics snapshot, and public model price list snapshots; these grant no authority, and a new exception must be added to this list.
+globs: "packages/db/src/schema/announcement_dismissals.ts,packages/shared/src/announcements.ts,server/src/routes/announcements.ts,server/src/services/announcements.ts,server/src/services/announcement-feed.ts,packages/db/src/schema/user_workspace_preferences.ts,packages/shared/src/workspace-preferences.ts,server/src/routes/workspace-preferences.ts,server/src/services/workspace-preferences.ts,packages/db/src/schema/user_sidebar_preferences.ts,packages/shared/src/types/sidebar-preferences.ts,server/src/routes/sidebar-preferences.ts,server/src/services/sidebar-preferences.ts,server/src/routes/instance-server-metrics.ts,server/src/services/server-metrics.ts,packages/db/src/schema/model_price_snapshots.ts,packages/shared/src/model-prices.ts,server/src/services/openrouter-prices.ts,server/src/routes/instance-model-prices.ts"
 alwaysApply: false
 ---
 
@@ -36,6 +36,14 @@ company scope here.
   an instance admin can read it, it is off unless `PAPERCLIP_SERVER_METRICS` is
   set, and it returns numbers and a build revision only: no SQL, names, IDs or
   hostnames. It persists nothing and changes nothing.
+- **Model price list snapshots** in `model_price_snapshots` are copies of a
+  public price list (today OpenRouter's `/api/v1/models`). Company scope does
+  not fit, because the prices are the same for every company and the list is
+  read once for the instance. A snapshot holds model ids and prices only: no
+  company, user or account data, and the read sends none. Only an instance
+  admin can read the list's status or ask for a refresh, and each refresh is
+  logged to every company's activity. The prices change what a run is
+  recorded to cost, never what an actor may do.
 
 ## Requirements
 

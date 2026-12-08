@@ -2,6 +2,7 @@ import type {
   InstanceExperimentalSettingsWithManaged,
   InstanceGeneralSettings,
   InstanceSettings,
+  ModelPriceListStatus,
   PatchInstanceSettings,
   PatchInstanceGeneralSettings,
   PatchInstanceExperimentalSettings,
@@ -21,4 +22,8 @@ export const instanceSettingsApi = {
     api.get<InstanceExperimentalSettingsWithManaged>("/instance/settings/experimental"),
   updateExperimental: (patch: PatchInstanceExperimentalSettings) =>
     api.patch<InstanceExperimentalSettingsWithManaged>("/instance/settings/experimental", patch),
+  getOpenRouterPrices: () =>
+    api.get<ModelPriceListStatus>("/instance/model-prices/openrouter"),
+  refreshOpenRouterPrices: () =>
+    api.post<ModelPriceListStatus>("/instance/model-prices/openrouter/refresh", {}),
 };

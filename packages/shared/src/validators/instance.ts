@@ -9,6 +9,7 @@ import {
 import { feedbackDataSharingPreferenceSchema } from "./feedback.js";
 import { shapeWithoutDefaults } from "./partial.js";
 import { missionSettingsOverrideSchema } from "../missions.js";
+import { openRouterPricingSettingsOverrideSchema } from "../model-prices.js";
 
 function presetSchema<T extends readonly number[]>(presets: T, label: string) {
   return z.number().refine(
@@ -34,6 +35,8 @@ export const instanceGeneralSettingsSchema = z.object({
   executionMode: z.enum(["kubernetes", "any"]).optional(),
   // Instance defaults for Missions; companies override them. See missions.ts.
   missions: missionSettingsOverrideSchema.optional(),
+  // How OpenRouter usage is priced from its public price list. See model-prices.ts.
+  openRouterPricing: openRouterPricingSettingsOverrideSchema.optional(),
 }).strict();
 
 export const patchInstanceGeneralSettingsSchema = z

@@ -7,6 +7,7 @@ import {
   patchInstanceSettingsSchema,
   patchInstanceExperimentalSettingsSchema,
   patchInstanceGeneralSettingsSchema,
+  resolveOpenRouterPricingSettings,
   startTaskDrainRequestSchema,
 } from "@paperclipai/shared";
 import { conflict, forbidden } from "../errors.js";
@@ -31,6 +32,7 @@ import {
   type ActivityPublication,
 } from "../services/index.js";
 import { environmentService } from "../services/environments.js";
+import { applyOpenRouterPricingSettings } from "../services/openrouter-prices.js";
 import { assertEnvironmentSelectionForCompany } from "./environment-selection.js";
 import { assertBoard, assertBoardOrgAccess, getActorInfo } from "./authz.js";
 
@@ -232,6 +234,8 @@ export function instanceSettingsRoutes(
         (field) => hidden.has(`instance.general.${field}`),
       );
       const updated = await svc.updateGeneral(req.body);
+      // The rate cards read the pricing settings from memory; apply them now.
+      applyOpenRouterPricingSettings(resolveOpenRouterPricingSettings(updated.general.openRouterPricing));
       const actor = getActorInfo(req);
       const companyIds = await svc.listCompanyIds();
       await Promise.all(

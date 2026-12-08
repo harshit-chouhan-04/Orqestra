@@ -39,6 +39,7 @@ import {
   PAPERCLIP_CLOUD_MANAGED_BY,
   instanceGeneralSettingsSchema,
   missionSettingsOverrideSchema,
+  openRouterPricingSettingsOverrideSchema,
   type InstanceGeneralSettings,
   instanceExperimentalSettingsSchema,
   type InstanceExperimentalSettings,
@@ -64,7 +65,7 @@ import { announceInstanceSettingsChange, readThroughInstanceSettings } from "./i
 
 const DEFAULT_SINGLETON_KEY = "default";
 // `missions` is parsed on its own so an invalid stored value drops only that key.
-const instanceGeneralSettingsStorageSchema = instanceGeneralSettingsSchema.omit({ missions: true }).strip();
+const instanceGeneralSettingsStorageSchema = instanceGeneralSettingsSchema.omit({ missions: true, openRouterPricing: true }).strip();
 const instanceExperimentalSettingsStorageSchema = instanceExperimentalSettingsSchema.strip();
 const TRUTHY_RUNTIME_ENV_VALUES = new Set(["1", "true", "yes", "on"]);
 
@@ -231,6 +232,12 @@ function normalizeGeneralMissionSettings(raw: unknown): Pick<InstanceGeneralSett
   return parsed.success ? { missions: parsed.data } : {};
 }
 
+function normalizeGeneralOpenRouterPricing(raw: unknown): Pick<InstanceGeneralSettings, "openRouterPricing"> {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+  const parsed = openRouterPricingSettingsOverrideSchema.safeParse((raw as Record<string, unknown>).openRouterPricing);
+  return parsed.success && parsed.data ? { openRouterPricing: parsed.data } : {};
+}
+
 function normalizeGeneralSettings(raw: unknown): InstanceGeneralSettings {
   const parsed = instanceGeneralSettingsStorageSchema.safeParse(raw ?? {});
   if (parsed.success) {
@@ -242,6 +249,7 @@ function normalizeGeneralSettings(raw: unknown): InstanceGeneralSettings {
       // Absent => unrestricted; only carry through an explicit policy.
       ...(parsed.data.executionMode ? { executionMode: parsed.data.executionMode } : {}),
       ...normalizeGeneralMissionSettings(raw),
+      ...normalizeGeneralOpenRouterPricing(raw),
     };
   }
   return {

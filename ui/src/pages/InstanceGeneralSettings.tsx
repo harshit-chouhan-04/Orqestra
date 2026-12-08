@@ -13,6 +13,7 @@ import { healthApi } from "@/api/health";
 import { instanceSettingsApi } from "@/api/instanceSettings";
 import { QueryErrorState, useQueryView } from "@/components/QueryView";
 import { ModeBadge } from "@/components/access/ModeBadge";
+import { OpenRouterPriceListSettings } from "@/components/OpenRouterPriceListSettings";
 import { Button } from "../components/ui/button";
 import { useBreadcrumbs } from "../context/BreadcrumbContext";
 import { queryKeys } from "../lib/queryKeys";
@@ -57,6 +58,7 @@ export function InstanceGeneralSettings({ embedded = false }: { embedded?: boole
       setActionError(null);
       signOutMutation.reset();
       await queryClient.invalidateQueries({ queryKey: queryKeys.instance.generalSettings });
+      await queryClient.invalidateQueries({ queryKey: queryKeys.instance.openRouterPrices });
     },
     onError: (error) => {
       setActionError(describeError(error).body);
@@ -88,6 +90,7 @@ export function InstanceGeneralSettings({ embedded = false }: { embedded?: boole
   const showBackupRetention = !hiddenSettings.has("instance.general.backupRetention");
   const showFeedbackDataSharing = !hiddenSettings.has("instance.general.feedbackDataSharingPreference");
   const showSignOut = !hiddenSettings.has("instance.general.signOut");
+  const showOpenRouterPricing = !hiddenSettings.has("instance.general.openRouterPricing");
   const visibleTopics = [
     ...(showCensorUsernameInLogs ? ["log display"] : []),
     ...(showBackupRetention ? ["backup retention"] : []),
@@ -358,6 +361,14 @@ export function InstanceGeneralSettings({ embedded = false }: { embedded?: boole
         </div>
       </section>
 
+      )}
+
+      {showOpenRouterPricing && (
+        <OpenRouterPriceListSettings
+          override={generalQuery.data?.openRouterPricing}
+          onChange={(openRouterPricing) => updateGeneralMutation.mutate({ openRouterPricing })}
+          saving={updateGeneralMutation.isPending}
+        />
       )}
 
       {showSignOut && (
