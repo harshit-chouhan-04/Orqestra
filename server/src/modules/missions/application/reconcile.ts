@@ -1,6 +1,7 @@
 import { canonicalJson } from "../domain/render.js";
 import {
   isMissionTerminalPhase,
+  MISSION_NODE_ORIGIN_KIND,
   MISSION_STEP_ORIGIN_KIND,
   missionBriefSchema,
   type MissionBrief,
@@ -12,10 +13,12 @@ import {
 import { blockingAmbiguities } from "../domain/brief-rules.js";
 import { decideMission, type MissionDecision, type MissionFacts } from "../domain/state-machine.js";
 import { stepIssueDescription, stepIssueTitle } from "../domain/step-instructions.js";
+import { nodeBlockerKeys, nodeIssueDescription, nodeIssueTitle, renderMissionReport } from "../domain/execution.js";
 import { strategistRequirements } from "../domain/strategist-guards.js";
 import { resolveMissionSettings } from "../domain/settings.js";
 import type { MissionPatch, MissionPorts, MissionRecord, MissionUnitOfWork, StrategistSnapshot } from "./ports.js";
 import { parseOverride } from "./settings.js";
+import { advanceStaffing, approvedPlan } from "./staffing.js";
 
 /** Slack beyond the per-run timeout before a step with no live run counts as settled. */
 const STEP_DEADLINE_SLACK_MS = 15 * 60_000;
@@ -85,10 +88,35 @@ async function gatherFacts(ports: MissionPorts, mission: MissionRecord, settings
     if (found) interaction = { kind: "approval", status: found.status, targetsCurrentPlan: found.targetRevisionId === mission.planRevisionId };
   }
 
+  let execution: MissionFacts["execution"] = null;
+  if (mission.launchedAt) {
+    const [roles, nodes, budgetPaused] = await Promise.all([
+      ports.missionRoles(mission.id),
+      ports.listMissionNodes(mission.companyId, mission.id),
+      ports.projectBudgetPaused(mission.companyId, mission.projectId),
+    ]);
+    const changes = nodes.flatMap((node) => node.updatedAt ? [node.updatedAt.getTime()] : []);
+    execution = {
+      roles: roles.map((role) => ({ roleKey: role.roleKey, status: role.status, failureCode: role.failureCode })),
+      nodes: nodes.map((node) => ({
+        nodeKey: node.nodeKey,
+        kind: node.kind,
+        issueStatus: node.issueId ? node.status : null,
+        started: node.startedAt !== null,
+        blockersOpen: node.openBlockers > 0,
+      })),
+      nodesCreated: nodes.length > 0 && nodes.every((node) => node.issueId !== null),
+      budgetPaused,
+      lastChangeAt: new Date(Math.max(mission.phaseEnteredAt.getTime(), ...changes)),
+      stallTimeoutMs: settings.stallTimeoutHours * 3_600_000,
+    };
+  }
+
   const capCheck = (mission.estimate as { capCheck?: { withinCap?: boolean } | null } | null)?.capCheck;
   const facts: MissionFacts = {
     phase: mission.phase as MissionPhase,
     phaseEnteredAt: mission.phaseEnteredAt,
+    stopCode: (mission.stopCode as MissionFacts["stopCode"]) ?? null,
     hasBrief: brief !== null,
     blockingAmbiguities: brief ? blockingAmbiguities(brief).length : 0,
     clarificationRounds: mission.clarificationRounds,
@@ -110,6 +138,7 @@ async function gatherFacts(ports: MissionPorts, mission: MissionRecord, settings
       hardStop: spend.hardStop,
     },
     interaction,
+    execution,
   };
   return { facts, brief, briefProposalId: briefProposal?.id ?? null, observedSettledAt };
 }
@@ -175,10 +204,15 @@ export async function reconcileMission(uow: MissionUnitOfWork, missionId: string
   const mission = await ports.getMissionById(missionId);
   if (!mission || isMissionTerminalPhase(mission.phase as MissionPhase)) return;
   const settings = missionSettingsOf(mission);
-  const { snapshot, requirements } = await strategistState(ports, mission, settings);
+  if (mission.phase === "staffing") await advanceStaffing(ports, mission, settings, now);
+  // Once launched, the Strategist no longer gates the mission.
+  const { snapshot, requirements } = mission.launchedAt
+    ? { snapshot: { agent: null } as Pick<StrategistSnapshot, "agent">, requirements: [] as MissionRequirementCode[] }
+    : await strategistState(ports, mission, settings);
   const { facts, brief, briefProposalId, observedSettledAt } = await gatherFacts(ports, mission, settings, requirements, now);
   const decision = decideMission(facts, now);
 
+  let createdNodes: string[] = [];
   const committed = await uow.transaction(async (tx) => {
     const locked = await tx.lockMission(mission.id);
     if (!locked || locked.phaseVersion !== mission.phaseVersion) {
@@ -201,6 +235,14 @@ export async function reconcileMission(uow: MissionUnitOfWork, missionId: string
     }
     if (decision.to === "cancelled" && facts.rootIssueStatus !== "cancelled") {
       await tx.setIssueStatus(locked.companyId, locked.rootIssueId, "cancelled");
+    }
+    const has = (kind: MissionDecision["effects"][number]["kind"]) => decision.effects.some((effect) => effect.kind === kind);
+    if (has("create_nodes")) createdNodes = await createNodeIssues(tx, locked);
+    if (has("cancel_nodes")) await cancelOpenNodes(tx, locked);
+    if (has("write_report")) {
+      await writeReport(tx, locked);
+      await tx.setIssueStatus(locked.companyId, locked.rootIssueId, "done");
+      patch.completedAt = now;
     }
     const start = decision.effects.find((effect) => effect.kind === "start_step");
     if (start?.step === "plan") {
@@ -228,6 +270,10 @@ export async function reconcileMission(uow: MissionUnitOfWork, missionId: string
     return next;
   });
   if (!committed) return;
+
+  // After commit: wake the assignees of new tasks that can start now.
+  for (const issueId of createdNodes) await ports.wakeAssignee(committed.companyId, issueId);
+  if (decision.effects.some((effect) => effect.kind === "withdraw_hires")) await withdrawOpenHires(ports, committed, "Mission ended");
 
   // After commit: wake the Strategist and open or withdraw interactions.
   if (decision.effects.some((effect) => effect.kind === "start_step") && committed.currentStepIssueId) {
@@ -281,4 +327,102 @@ async function storeInteraction(uow: MissionUnitOfWork, mission: MissionRecord, 
     if (!locked || locked.phase !== mission.phase) return;
     await tx.compareAndSet(locked.id, locked.phaseVersion, patch, now);
   });
+}
+
+/**
+ * Creates the task of every node that has none yet, in topological order so
+ * each blocker exists first. Idempotent: each task has a deterministic
+ * idempotency key, and the node row records it. Returns the tasks that can
+ * start now (no blockers), whose assignees are woken after commit.
+ */
+async function createNodeIssues(ports: MissionPorts, mission: MissionRecord): Promise<string[]> {
+  const plan = await approvedPlan(ports, mission);
+  if (!plan) return [];
+  const [nodes, roles] = await Promise.all([ports.listMissionNodes(mission.companyId, mission.id), ports.missionRoles(mission.id)]);
+  const agentByRole = new Map(roles.map((role) => [role.roleKey, role.agentId]));
+  const roleByKey = new Map(plan.workforce.roles.map((role) => [role.roleKey, role]));
+  const graphNodes = new Map(plan.graph.nodes.map((node) => [node.key, node]));
+  const issueByKey = new Map(nodes.flatMap((node) => node.issueId ? [[node.nodeKey, node.issueId] as const] : []));
+  const ready: string[] = [];
+  for (const row of [...nodes].sort((left, right) => left.position - right.position)) {
+    if (row.issueId) continue;
+    const node = graphNodes.get(row.nodeKey);
+    if (!node) continue;
+    const blockedBy = nodeBlockerKeys(node).map((key) => issueByKey.get(key)).filter((id): id is string => Boolean(id));
+    const issue = await ports.createIssue(mission.companyId, {
+      title: nodeIssueTitle(node),
+      description: nodeIssueDescription({ missionTitle: mission.title, node, brief: plan.brief, role: roleByKey.get(node.ownerRoleKey) ?? null }),
+      status: blockedBy.length ? "blocked" : "todo",
+      blockedByIssueIds: blockedBy,
+      projectId: mission.projectId,
+      goalId: mission.goalId,
+      parentId: mission.rootIssueId,
+      assigneeAgentId: agentByRole.get(node.ownerRoleKey) ?? null,
+      originKind: MISSION_NODE_ORIGIN_KIND,
+      originId: mission.id,
+      createdByUserId: mission.launchedByUserId,
+      idempotencyKey: `mission:${mission.id}:node:${node.key}`,
+    });
+    await ports.setNodeIssue(row.id, issue.id);
+    issueByKey.set(row.nodeKey, issue.id);
+    if (!blockedBy.length) ready.push(issue.id);
+  }
+  return ready;
+}
+
+/** Cancels every node task that is still open. Agents stay; they run only when work wakes them. */
+async function cancelOpenNodes(ports: MissionPorts, mission: MissionRecord): Promise<void> {
+  for (const node of await ports.listMissionNodes(mission.companyId, mission.id)) {
+    if (node.issueId && node.status && node.status !== "done" && node.status !== "cancelled") {
+      await ports.setIssueStatus(mission.companyId, node.issueId, "cancelled");
+    }
+  }
+}
+
+/** Withdraws the hire approvals the mission opened that nobody has decided yet. */
+export async function withdrawOpenHires(ports: MissionPorts, mission: MissionRecord, reason: string, userId: string | null = null): Promise<void> {
+  for (const role of await ports.missionRoles(mission.id)) {
+    if (role.hireApprovalId && (role.status === "awaiting_approval" || role.status === "hiring")) {
+      await ports.cancelApproval(mission.companyId, role.hireApprovalId, reason, userId);
+    }
+  }
+}
+
+async function writeReport(ports: MissionPorts, mission: MissionRecord): Promise<void> {
+  const plan = await approvedPlan(ports, mission);
+  if (!plan) return;
+  const nodes = await ports.listMissionNodes(mission.companyId, mission.id);
+  const issueIds = nodes.flatMap((node) => node.issueId ? [node.issueId] : []);
+  const [documents, spend] = await Promise.all([
+    ports.issueDocuments(mission.companyId, issueIds),
+    ports.planningSpend(mission.companyId, mission.projectId, null),
+  ]);
+  const body = renderMissionReport({
+    missionTitle: mission.title,
+    workforce: plan.workforce,
+    graph: plan.graph,
+    brief: plan.brief,
+    nodes: nodes.map((node) => ({
+      nodeKey: node.nodeKey,
+      title: node.title ?? node.nodeKey,
+      kind: node.kind,
+      identifier: node.identifier,
+      issueId: node.issueId ?? "",
+      status: node.status ?? "missing",
+      documents: node.issueId ? documents.get(node.issueId) ?? [] : [],
+    })),
+    execution: {
+      budgetCents: mission.executionBudgetCents ?? 0,
+      spentCents: executionSpentCents(spend.spentCents, mission.launchSpendBaselineCents),
+      includesUnpricedUsage: spend.includesUnpricedUsage,
+      accountingPending: spend.accountingPending,
+    },
+  });
+  await ports.upsertRootDocument(mission.companyId, mission.rootIssueId, "report", "Mission report", body, null, null);
+}
+
+/** Project spend since launch, as an exact decimal string of cents. */
+export function executionSpentCents(totalCents: string, baselineCents: string | null): string {
+  const value = Number(totalCents) - Number(baselineCents ?? "0");
+  return String(Math.max(0, Math.round(value * 1_000_000) / 1_000_000));
 }

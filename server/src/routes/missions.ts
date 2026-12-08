@@ -3,6 +3,7 @@ import type { Db } from "@paperclipai/db";
 import {
   cancelMissionSchema,
   createMissionSchema,
+  launchMissionSchema,
   missionBriefProposalSchema,
   missionPhaseCommandSchema,
   missionPlanProposalSchema,
@@ -117,6 +118,19 @@ export function missionRoutes(db: Db) {
   router.post("/companies/:companyId/missions/:missionId/retry", validate(missionPhaseCommandSchema), handle(async (req, res) => {
     const companyId = await boardScope(req, { write: true });
     res.json(await missions.retry({ companyId, missionId: req.params.missionId as string, expectedPhaseVersion: req.body.expectedPhaseVersion, userId: boardUserId(req) }));
+  }));
+
+  router.post("/companies/:companyId/missions/:missionId/launch", validate(launchMissionSchema), handle(async (req, res) => {
+    const companyId = await boardScope(req, { write: true });
+    res.json(await missions.launch({
+      companyId,
+      missionId: req.params.missionId as string,
+      expectedPhaseVersion: req.body.expectedPhaseVersion,
+      executionBudgetCents: req.body.executionBudgetCents,
+      acknowledgeUnpricedWork: req.body.acknowledgeUnpricedWork,
+      userId: boardUserId(req),
+      canManageBudgets: canManageBudgets(req),
+    }));
   }));
 
   router.post("/companies/:companyId/missions/:missionId/resume", validate(resumeMissionSchema), handle(async (req, res) => {

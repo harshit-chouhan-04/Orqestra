@@ -5,6 +5,7 @@ import { createMissionUnitOfWork } from "./adapters/platform.js";
 import { registerMissionWork } from "./adapters/worker.js";
 import { cancelMission, resumeMission, retryMission } from "./application/commands.js";
 import { createMission } from "./application/create-mission.js";
+import { launchMission } from "./application/launch.js";
 import { MissionError } from "./application/ports.js";
 import { missionContext, submitBriefProposal, submitPlanProposal, type StepActor } from "./application/proposals.js";
 import { reconcileMission } from "./application/reconcile.js";
@@ -15,7 +16,7 @@ export { MissionError } from "./application/ports.js";
 export type { MissionErrorKind } from "./application/ports.js";
 export type { StepActor } from "./application/proposals.js";
 
-/** The missions module: planning-only missions (M1). Routes and the worker use only this factory. */
+/** The missions module: planning (M1) and execution (M2). Routes and the worker use only this factory. */
 export function createMissions(db: Db) {
   const uow = createMissionUnitOfWork(db);
   const now = () => new Date();
@@ -44,6 +45,9 @@ export function createMissions(db: Db) {
     },
     async retry(input: { companyId: string; missionId: string; expectedPhaseVersion: number; userId: string | null }) {
       return missionView(uow.root, await retryMission(uow, { ...input, now: now() }));
+    },
+    async launch(input: { companyId: string; missionId: string; expectedPhaseVersion: number; executionBudgetCents: number; acknowledgeUnpricedWork: boolean; userId: string | null; canManageBudgets: boolean }) {
+      return missionView(uow.root, await launchMission(uow, { ...input, now: now() }));
     },
     async resume(input: { companyId: string; missionId: string; expectedPhaseVersion: number; userId: string | null; planningBudgetCents?: number; canManageBudgets: boolean }) {
       return missionView(uow.root, await resumeMission(uow, { ...input, now: now() }));

@@ -1,0 +1,195 @@
+import {
+  missionGraphSchema,
+  missionWorkforceProposalSchema,
+  type MissionBrief,
+  type MissionGraph,
+  type MissionPlanRoleView,
+  type MissionRole,
+  type MissionSettings,
+  type MissionWorkforceProposal,
+} from "@paperclipai/shared";
+import { hiredAgentName, roleInstructions } from "../domain/execution.js";
+import type { ModelCandidate } from "../domain/model-resolver.js";
+import type { CapabilitySnapshot, MissionPorts, MissionRecord, MissionRoleRecord } from "./ports.js";
+import { briefOf } from "./reconcile.js";
+
+/** A `hiring` claim older than this with no tagged agent was lost in a crash and may be taken again. */
+const STALE_HIRE_CLAIM_MS = 10 * 60_000;
+
+export interface ApprovedPlan {
+  workforce: MissionWorkforceProposal;
+  graph: MissionGraph;
+  brief: MissionBrief | null;
+  roleViews: MissionPlanRoleView[];
+}
+
+/** The plan the board approved: the accepted plan proposal of the current plan revision. */
+export async function approvedPlan(ports: MissionPorts, mission: MissionRecord): Promise<ApprovedPlan | null> {
+  const [planProposal, briefProposal] = await Promise.all([
+    ports.latestAcceptedProposal(mission.id, "plan"),
+    ports.latestAcceptedProposal(mission.id, "brief"),
+  ]);
+  if (!planProposal || planProposal.documentRevisionId !== mission.planRevisionId) return null;
+  const workforce = missionWorkforceProposalSchema.safeParse(planProposal.payload?.workforce);
+  const graph = missionGraphSchema.safeParse(planProposal.payload?.graph);
+  if (!workforce.success || !graph.success) return null;
+  const roleViews = ((mission.estimate as { planRoles?: MissionPlanRoleView[] } | null)?.planRoles ?? []);
+  return { workforce: workforce.data, graph: graph.data, brief: briefOf(briefProposal?.payload), roleViews };
+}
+
+function agentRoleFor(role: MissionRole): string {
+  if (role.kind === "lead") return "pm";
+  if (role.kind === "verifier") return "qa";
+  return "general";
+}
+
+/** The candidate a hire copies credentials from: the one the plan resolved, as recorded in the snapshot. */
+function sourceCandidate(mission: MissionRecord, adapterType: string, model: string): ModelCandidate | null {
+  const snapshot = mission.capabilitySnapshot as unknown as CapabilitySnapshot | null;
+  return snapshot?.models.find((candidate) => candidate.adapterType === adapterType && candidate.model === model) ?? null;
+}
+
+/**
+ * Moves every role of a staffing mission one step forward. Idempotent: a role
+ * is claimed (`pending` -> `hiring`) before its hire, and a hired agent carries
+ * the mission and role in its metadata, so a retry finds it instead of hiring
+ * again. Failures are recorded on the role; the state machine turns them into
+ * a stop.
+ */
+export async function advanceStaffing(ports: MissionPorts, mission: MissionRecord, settings: MissionSettings, now: Date): Promise<void> {
+  const roles = await ports.missionRoles(mission.id);
+  if (!roles.some((role) => role.status !== "ready" && role.status !== "failed")) return;
+  const plan = await approvedPlan(ports, mission);
+  if (!plan) {
+    for (const role of roles) {
+      if (role.status !== "ready" && role.status !== "failed") {
+        await ports.updateMissionRole(role.id, role.status, { status: "failed", failureCode: "role_hire_failed" }, now);
+      }
+    }
+    return;
+  }
+  const byKey = new Map(plan.workforce.roles.map((role) => [role.roleKey, role]));
+  for (const row of roles) {
+    const role = byKey.get(row.roleKey);
+    if (!role) {
+      await ports.updateMissionRole(row.id, row.status, { status: "failed", failureCode: "role_hire_failed" }, now);
+      continue;
+    }
+    if (row.mode === "reuse") await checkReusedRole(ports, mission, row, settings, now);
+    else await advanceHiredRole(ports, mission, row, role, plan, settings, now);
+  }
+}
+
+async function checkReusedRole(ports: MissionPorts, mission: MissionRecord, row: MissionRoleRecord, settings: MissionSettings, now: Date) {
+  if (row.status === "ready" || row.status === "failed" || !row.agentId) {
+    if (!row.agentId && row.status !== "failed") {
+      await ports.updateMissionRole(row.id, row.status, { status: "failed", failureCode: "role_agent_unavailable" }, now);
+    }
+    return;
+  }
+  const agent = await ports.agentStaffing(mission.companyId, row.agentId);
+  if (!agent || agent.unassignableReason) {
+    await ports.updateMissionRole(row.id, row.status, { status: "failed", failureCode: "role_agent_unavailable" }, now);
+    return;
+  }
+  if (settings.requirePricedModelsForRoles && agent.spendingClass === "unpriced") {
+    await ports.updateMissionRole(row.id, row.status, { status: "failed", failureCode: "role_model_unset" }, now);
+    return;
+  }
+  await ports.updateMissionRole(row.id, row.status, { status: "ready" }, now);
+}
+
+async function advanceHiredRole(
+  ports: MissionPorts,
+  mission: MissionRecord,
+  row: MissionRoleRecord,
+  role: MissionRole,
+  plan: ApprovedPlan,
+  settings: MissionSettings,
+  now: Date,
+) {
+  if (row.status === "awaiting_approval") {
+    await settleApproval(ports, mission, row, now);
+    return;
+  }
+  if (row.status !== "pending" && row.status !== "hiring") return;
+
+  // A crash between the hire and the row update left a tagged agent: adopt it.
+  const existing = await ports.findMissionAgent(mission.companyId, mission.id, row.roleKey);
+  if (existing) {
+    const pending = existing.status === "pending_approval";
+    await ports.updateMissionRole(row.id, row.status, {
+      agentId: existing.id,
+      hireApprovalId: existing.approvalId,
+      status: pending ? "awaiting_approval" : "ready",
+    }, now);
+    return;
+  }
+  // Claim the role. Only the pass that moves it (or takes over a claim lost in a crash) hires.
+  const staleBefore = row.status === "hiring" ? new Date(now.getTime() - STALE_HIRE_CLAIM_MS) : undefined;
+  if (!await ports.updateMissionRole(row.id, row.status, { status: "hiring" }, now, staleBefore)) return;
+
+  const view = plan.roleViews.find((entry) => entry.roleKey === row.roleKey);
+  const resolved = view?.resolvedModel ?? null;
+  if (!resolved || (settings.requirePricedModelsForRoles && resolved.spendingClass === "unpriced")) {
+    await ports.updateMissionRole(row.id, "hiring", { status: "failed", failureCode: "role_model_unset" }, now);
+    return;
+  }
+  const result = await ports.hireMissionAgent({
+    companyId: mission.companyId,
+    missionId: mission.id,
+    roleKey: row.roleKey,
+    name: hiredAgentName(role),
+    title: role.title,
+    agentRole: agentRoleFor(role),
+    capabilities: role.capabilities.join(", ").slice(0, 1000),
+    adapterType: resolved.adapterType,
+    model: resolved.model,
+    sourceAgentId: sourceCandidate(mission, resolved.adapterType, resolved.model)?.sourceAgentId ?? null,
+    expectedSpendingClass: row.expectedSpendingClass ?? resolved.spendingClass,
+    instructions: roleInstructions({ missionTitle: mission.title, role, brief: plan.brief }),
+    settings,
+    requestedByUserId: mission.launchedByUserId,
+  });
+  if (!result.ok) {
+    await ports.updateMissionRole(row.id, "hiring", { status: "failed", failureCode: result.code }, now);
+    await ports.logActivity({
+      companyId: mission.companyId,
+      actor: { type: "system", id: "missions" },
+      action: "mission.role_hire_failed",
+      entity: { type: "mission", id: mission.id },
+      issueId: mission.rootIssueId,
+      details: { roleKey: row.roleKey, code: result.code, detail: result.detail },
+    });
+    return;
+  }
+  await ports.updateMissionRole(row.id, "hiring", {
+    agentId: result.agentId,
+    hireApprovalId: result.approvalId,
+    status: result.pending ? "awaiting_approval" : "ready",
+  }, now);
+  await ports.logActivity({
+    companyId: mission.companyId,
+    actor: { type: "system", id: "missions" },
+    action: "mission.role_hired",
+    entity: { type: "mission", id: mission.id },
+    issueId: mission.rootIssueId,
+    details: { roleKey: row.roleKey, agentId: result.agentId, approvalId: result.approvalId, pending: result.pending },
+  });
+}
+
+async function settleApproval(ports: MissionPorts, mission: MissionRecord, row: MissionRoleRecord, now: Date) {
+  const status = row.hireApprovalId ? await ports.approvalStatus(mission.companyId, row.hireApprovalId) : null;
+  if (status === "rejected" || status === "cancelled") {
+    await ports.updateMissionRole(row.id, "awaiting_approval", { status: "failed", failureCode: "role_hire_rejected" }, now);
+    return;
+  }
+  // Approved (or no approval to wait for): ready once work can be assigned to the agent.
+  if (status !== null && status !== "approved") return;
+  const agent = row.agentId ? await ports.agentStaffing(mission.companyId, row.agentId) : null;
+  if (!agent) {
+    await ports.updateMissionRole(row.id, "awaiting_approval", { status: "failed", failureCode: "role_agent_unavailable" }, now);
+    return;
+  }
+  if (agent.unassignableReason === null) await ports.updateMissionRole(row.id, "awaiting_approval", { status: "ready" }, now);
+}

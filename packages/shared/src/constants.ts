@@ -428,6 +428,8 @@ export const ONBOARDING_WELCOME_CHOICE_KEY_PREFIX = "onboarding-welcome-choice:"
 export const MISSION_ROOT_ORIGIN_KIND = "mission_root" as const;
 /** One Strategist planning step of a mission. */
 export const MISSION_STEP_ORIGIN_KIND = "mission_step" as const;
+/** One task of an approved mission plan (M2). An ordinary visible task. */
+export const MISSION_NODE_ORIGIN_KIND = "mission_node" as const;
 export const ISSUE_ORIGIN_KINDS = [
   "manual",
   "routine_execution",
@@ -447,6 +449,7 @@ export const ISSUE_ORIGIN_KINDS = [
   RESPONSIBILITY_DASHBOARD_ORIGIN_KIND,
   MISSION_ROOT_ORIGIN_KIND,
   MISSION_STEP_ORIGIN_KIND,
+  MISSION_NODE_ORIGIN_KIND,
 ] as const;
 export type BuiltInIssueOriginKind = (typeof ISSUE_ORIGIN_KINDS)[number];
 export type PluginIssueOriginKind = `plugin:${string}`;

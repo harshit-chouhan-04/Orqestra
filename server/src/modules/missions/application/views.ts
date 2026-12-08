@@ -1,4 +1,7 @@
 import type {
+  MissionExecutionView,
+  MissionNodeView,
+  MissionTeamRoleView,
   MissionComplexityTier,
   MissionEstimate,
   MissionPhase,
@@ -13,7 +16,9 @@ import type {
 } from "@paperclipai/shared";
 import type { MissionGraphStats } from "../domain/plan-validator.js";
 import type { MissionPorts, MissionRecord } from "./ports.js";
-import { briefOf } from "./reconcile.js";
+import { briefOf, executionSpentCents, missionSettingsOf } from "./reconcile.js";
+import { launchBlockers } from "./launch.js";
+import { approvedPlan } from "./staffing.js";
 
 export function missionSummary(mission: MissionRecord): MissionSummary {
   return {
@@ -47,7 +52,9 @@ export async function missionView(ports: MissionPorts, mission: MissionRecord): 
     : mission.phase === "awaiting_approval" && mission.approvalInteractionId
       ? { id: mission.approvalInteractionId, kind: "request_confirmation" }
       : null;
-  const terminal = mission.phase === "approved" || mission.phase === "cancelled" || mission.phase === "failed";
+  const terminal = mission.phase === "completed" || mission.phase === "cancelled" || mission.phase === "failed";
+  const plan = mission.phase === "approved" || mission.launchedAt ? await approvedPlan(ports, mission) : null;
+  const launched = await executionView(ports, mission, stored?.planRoles ?? [], plan?.workforce.roles.map((role) => ({ roleKey: role.roleKey, title: role.title })) ?? []);
   return {
     ...missionSummary(mission),
     prompt: mission.prompt,
@@ -93,6 +100,65 @@ export async function missionView(ports: MissionPorts, mission: MissionRecord): 
     openInteraction,
     currency: "USD",
     approvedAt: mission.approvedAt?.toISOString() ?? null,
-    terminalAt: terminal ? (mission.approvedAt ?? mission.cancelledAt ?? mission.phaseEnteredAt).toISOString() : null,
+    terminalAt: terminal ? (mission.completedAt ?? mission.cancelledAt ?? mission.phaseEnteredAt).toISOString() : null,
+    ...launched,
+    report: mission.phase === "completed" ? { documentKey: "report", issueId: mission.rootIssueId } : null,
+    launchBlockers: launchBlockers(mission, plan, missionSettingsOf(mission)),
+  };
+}
+
+async function executionView(
+  ports: MissionPorts,
+  mission: MissionRecord,
+  planRoles: MissionPlanRoleView[],
+  titles: Array<{ roleKey: string; title: string }>,
+): Promise<{ team: MissionTeamRoleView[]; nodes: MissionNodeView[]; execution: MissionExecutionView | null }> {
+  if (!mission.launchedAt) return { team: [], nodes: [], execution: null };
+  const [roles, nodes, spend, budgetPaused] = await Promise.all([
+    ports.missionRoles(mission.id),
+    ports.listMissionNodes(mission.companyId, mission.id),
+    ports.planningSpend(mission.companyId, mission.projectId, null),
+    ports.projectBudgetPaused(mission.companyId, mission.projectId),
+  ]);
+  const order = (roleKey: string) => {
+    const index = titles.findIndex((entry) => entry.roleKey === roleKey);
+    return index === -1 ? Number.MAX_SAFE_INTEGER : index;
+  };
+  const ordered = [...roles].sort((left, right) => order(left.roleKey) - order(right.roleKey));
+  const team = await Promise.all(ordered.map(async (role): Promise<MissionTeamRoleView> => {
+    const agent = role.agentId ? await ports.agentStaffing(mission.companyId, role.agentId) : null;
+    return {
+      roleKey: role.roleKey,
+      title: titles.find((entry) => entry.roleKey === role.roleKey)?.title ?? role.roleKey,
+      mode: role.mode,
+      status: role.status,
+      agentId: role.agentId,
+      agentName: agent?.name ?? null,
+      hireApprovalId: role.hireApprovalId,
+      spendingClass: role.expectedSpendingClass ?? planRoles.find((entry) => entry.roleKey === role.roleKey)?.resolvedModel?.spendingClass ?? null,
+      failureCode: role.failureCode as MissionTeamRoleView["failureCode"],
+    };
+  }));
+  return {
+    team,
+    nodes: nodes.map((node) => ({
+      nodeKey: node.nodeKey,
+      title: node.title ?? node.nodeKey,
+      kind: node.kind,
+      roleKey: node.roleKey,
+      issueId: node.issueId,
+      identifier: node.identifier,
+      status: node.issueId ? node.status : null,
+      assigneeAgentId: node.assigneeAgentId,
+    })),
+    execution: {
+      budgetCents: mission.executionBudgetCents ?? 0,
+      spentCents: executionSpentCents(spend.spentCents, mission.launchSpendBaselineCents),
+      includesUnpricedUsage: spend.includesUnpricedUsage,
+      accountingPending: spend.accountingPending,
+      budgetPaused,
+      launchedAt: mission.launchedAt.toISOString(),
+      completedAt: mission.completedAt?.toISOString() ?? null,
+    },
   };
 }

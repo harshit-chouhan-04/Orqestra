@@ -1,4 +1,4 @@
-import { companyMissionSettings, missionProposals, missions } from "@paperclipai/db";
+import { companyMissionSettings, missionNodes, missionProposals, missionRoles, missions } from "@paperclipai/db";
 import { eq } from "drizzle-orm";
 import type { CompanyDeletionParticipant } from "../../../lib/company-deletion.js";
 
@@ -10,6 +10,8 @@ import type { CompanyDeletionParticipant } from "../../../lib/company-deletion.j
 export const missionsCompanyDeletion: CompanyDeletionParticipant = {
   async deleteCompanyData(tx, companyId) {
     if (!("nestedIndex" in tx)) throw new Error("Company deletion requires a database transaction");
+    await tx.delete(missionNodes).where(eq(missionNodes.companyId, companyId));
+    await tx.delete(missionRoles).where(eq(missionRoles.companyId, companyId));
     await tx.delete(missionProposals).where(eq(missionProposals.companyId, companyId));
     await tx.delete(missions).where(eq(missions.companyId, companyId));
     await tx.delete(companyMissionSettings).where(eq(companyMissionSettings.companyId, companyId));

@@ -2,10 +2,15 @@ import { createHash } from "node:crypto";
 import { and, desc, eq, gte, inArray, ne, notInArray, or, sql } from "drizzle-orm";
 import {
   agents,
+  approvals,
   budgetPolicies,
   companies,
+  documents,
   heartbeatRuns,
+  issueDocuments,
+  issueRelations,
   issues,
+  missionNodes,
   projects,
   type Db,
 } from "@paperclipai/db";
@@ -32,11 +37,26 @@ import { logActivity, publishActivity } from "../../../services/activity-log.js"
 import { DELIVERY_QUEUES, notifyDeliveryWork } from "../../../services/delivery-work-notifications.js";
 import { assertAgentRunWriteAllowed } from "../../../agent-run-cancellation.js";
 import { agentConfigurationRevision } from "../../../lib/agent-configuration-revision.js";
+import { createAgentLifecycle } from "../../../services/agent-lifecycle.js";
+import { agentInstructionsService } from "../../../services/agent-instructions.js";
+import { assertAssignableAgent } from "../../../services/agent-assignability.js";
+import { resolveNewAgentRunnerForCompany } from "../../../services/agent-runner-selection.js";
 import type { ActivityPublication } from "../../../types/activity-publication.js";
 import { applyStrategistGuards as guardPatch, missingGuardKeys, type StrategistProvisioningState } from "../domain/strategist-guards.js";
 import { predictSpendingClass, readEnvPresence } from "../domain/spending-class.js";
+import { copyCredentialEnv } from "../domain/execution.js";
 import type { ModelCandidate } from "../domain/model-resolver.js";
-import type { CapabilityAgent, InteractionFacts, MissionPorts, MissionUnitOfWork, StrategistSnapshot } from "../application/ports.js";
+import type {
+  CapabilityAgent,
+  InteractionFacts,
+  MissionHireInput,
+  MissionHireResult,
+  MissionNodeState,
+  MissionPorts,
+  MissionRoleRecord,
+  MissionUnitOfWork,
+  StrategistSnapshot,
+} from "../application/ports.js";
 import { MissionError } from "../application/ports.js";
 import { missionStore } from "./mission-store.js";
 import { isModelPriced, priceResolvedModel, priceSyntheticUsage } from "./pricing.js";
@@ -185,7 +205,8 @@ function bindPorts(db: Db, publications: ActivityPublication[] | undefined): Mis
       return { policyId: policy.policyId };
     },
     async updateProjectBudget(companyId, projectId, amountCents, reservationCents, actorUserId) {
-      await budgetService(db).upsertPolicy(companyId, {
+      const budgets = publications ? budgetServiceInTransaction(db, publications) : budgetService(db);
+      await budgets.upsertPolicy(companyId, {
         scopeType: "project", scopeId: projectId, windowKind: "lifetime", amount: amountCents,
         reservationCents: String(reservationCents), hardStopEnabled: true, unpricedUsagePolicy: "block",
       }, actorUserId);
@@ -212,6 +233,7 @@ function bindPorts(db: Db, publications: ActivityPublication[] | undefined): Mis
         goalId: draft.goalId,
         parentId: draft.parentId,
         assigneeAgentId: draft.assigneeAgentId,
+        ...(draft.blockedByIssueIds?.length ? { blockedByIssueIds: draft.blockedByIssueIds } : {}),
         scope: "agent",
         workMode: "standard",
         originKind: draft.originKind,
@@ -224,6 +246,15 @@ function bindPorts(db: Db, publications: ActivityPublication[] | undefined): Mis
     async getIssueStatus(companyId, id) {
       const [row] = await db.select({ status: issues.status }).from(issues).where(and(eq(issues.companyId, companyId), eq(issues.id, id)));
       return row?.status ?? null;
+    },
+    async issueDocuments(companyId, issueIds) {
+      const result = new Map<string, Array<{ key: string; title: string | null }>>();
+      if (!issueIds.length) return result;
+      const rows = await db.select({ issueId: issueDocuments.issueId, key: issueDocuments.key, title: documents.title })
+        .from(issueDocuments).innerJoin(documents, eq(documents.id, issueDocuments.documentId))
+        .where(and(eq(issueDocuments.companyId, companyId), inArray(issueDocuments.issueId, issueIds)));
+      for (const row of rows) result.set(row.issueId, [...(result.get(row.issueId) ?? []), { key: row.key, title: row.title }]);
+      return result;
     },
     async setIssueStatus(companyId, id, status) {
       await issueService(db).update(id, { status, companyGuard: companyId } as never, db);
@@ -267,7 +298,7 @@ function bindPorts(db: Db, publications: ActivityPublication[] | undefined): Mis
         issueId, key, title, format: "markdown", body,
         baseRevisionId: existing?.latestRevisionId ?? null,
         createdByAgentId: agentId, createdByRunId: runId, createdByUserId: null,
-        changeSummary: key === "brief" ? "Mission brief" : "Mission plan",
+        changeSummary: key === "brief" ? "Mission brief" : key === "plan" ? "Mission plan" : "Mission report",
       } as never);
       return { documentId: result.document.id, revisionId: result.document.latestRevisionId!, revisionNumber: result.document.latestRevisionNumber };
     },
@@ -395,13 +426,79 @@ function bindPorts(db: Db, publications: ActivityPublication[] | undefined): Mis
         const provider = agent.adapterType === "claude_local" ? "anthropic" : agent.adapterType === "codex_local" ? "openai" : null;
         models.set(key, {
           adapterType: agent.adapterType, model: agent.model, available: true, providerReady: true, toolUse: true, coding: true,
-          catalogTier: null, spendingClass: agent.spendingClass,
+          catalogTier: null, spendingClass: agent.spendingClass, sourceAgentId: agent.agentId,
           pricePerMillionCents: provider ? priceSyntheticUsage(provider, agent.model, { inputTokens: 800_000, outputTokens: 200_000 }) : null,
         });
       }
       return { takenAt: now.toISOString(), agents: capabilityAgents, models: [...models.values()] };
     },
     pricer: priceResolvedModel,
+
+    async missionRoles(missionId) {
+      return (await store.roles(missionId)) as MissionRoleRecord[];
+    },
+    insertMissionRoles: (rows) => store.insertRoles(rows),
+    updateMissionRole: (id, fromStatus, patch, now, updatedBefore) => store.updateRole(id, fromStatus, patch, now, updatedBefore),
+    insertMissionNodes: (rows) => store.insertNodes(rows),
+    setNodeIssue: (nodeId, issueId) => store.setNodeIssue(nodeId, issueId),
+    async listMissionNodes(companyId, missionId) {
+      const blockers = sql<number>`(
+        select count(*)::integer from ${issueRelations} r
+        join ${issues} blocker on blocker.id = r.issue_id
+        where r.related_issue_id = ${missionNodes.issueId} and r.type = 'blocks' and blocker.status <> 'done'
+      )`;
+      const rows = await db.select({
+        id: missionNodes.id, nodeKey: missionNodes.nodeKey, kind: missionNodes.kind, roleKey: missionNodes.roleKey,
+        position: missionNodes.position, issueId: missionNodes.issueId,
+        title: issues.title, identifier: issues.identifier, status: issues.status, assigneeAgentId: issues.assigneeAgentId,
+        startedAt: issues.startedAt, updatedAt: issues.updatedAt, openBlockers: blockers,
+      }).from(missionNodes)
+        .leftJoin(issues, and(eq(issues.id, missionNodes.issueId), eq(issues.companyId, missionNodes.companyId)))
+        .where(and(eq(missionNodes.companyId, companyId), eq(missionNodes.missionId, missionId)))
+        .orderBy(missionNodes.position);
+      return rows.map((row) => ({ ...row, openBlockers: Number(row.openBlockers ?? 0) })) as MissionNodeState[];
+    },
+    async agentStaffing(companyId, agentId) {
+      const [agent] = await db.select().from(agents).where(and(eq(agents.companyId, companyId), eq(agents.id, agentId)));
+      if (!agent) return null;
+      let unassignableReason: string | null = null;
+      try {
+        await assertAssignableAgent(db, companyId, agentId, { kind: "work" });
+      } catch (error) {
+        const details = (error as { details?: { reason?: unknown } }).details;
+        unassignableReason = typeof details?.reason === "string" ? details.reason : "unassignable";
+      }
+      const adapterConfig = (agent.adapterConfig ?? {}) as Record<string, unknown>;
+      return { id: agent.id, name: agent.name, status: agent.status, unassignableReason, spendingClass: spendingClassOf(agent.adapterType, adapterConfig) };
+    },
+    async findMissionAgent(companyId, missionId, roleKey) {
+      const [agent] = await db.select({ id: agents.id, status: agents.status }).from(agents).where(and(
+        eq(agents.companyId, companyId),
+        ne(agents.status, "terminated"),
+        sql`${agents.metadata} ->> 'missionId' = ${missionId}`,
+        sql`${agents.metadata} ->> 'missionRoleKey' = ${roleKey}`,
+      )).limit(1);
+      if (!agent) return null;
+      const approval = agent.status === "pending_approval" ? await approvalService(db).findOpenHireApprovalForAgent(companyId, agent.id) : null;
+      return { id: agent.id, status: agent.status, approvalId: (approval as { id?: string } | null)?.id ?? null };
+    },
+    hireMissionAgent: (input) => hireMissionAgent(db, input),
+    async approvalStatus(companyId, approvalId) {
+      const [row] = await db.select({ status: approvals.status }).from(approvals)
+        .where(and(eq(approvals.companyId, companyId), eq(approvals.id, approvalId)));
+      return row?.status ?? null;
+    },
+    async cancelApproval(companyId, approvalId, reason, userId) {
+      const [row] = await db.select({ status: approvals.status }).from(approvals)
+        .where(and(eq(approvals.companyId, companyId), eq(approvals.id, approvalId)));
+      if (!row || (row.status !== "pending" && row.status !== "revision_requested")) return;
+      await approvalService(db).cancel(approvalId, reason, { cancelledByUserId: userId });
+    },
+    async projectBudgetPaused(companyId, projectId) {
+      const [row] = await db.select({ pauseReason: projects.pauseReason, pausedAt: projects.pausedAt }).from(projects)
+        .where(and(eq(projects.companyId, companyId), eq(projects.id, projectId)));
+      return row?.pauseReason === "budget" && row.pausedAt !== null;
+    },
 
     async logActivity(input) {
       await logActivity(db, {
@@ -422,6 +519,93 @@ function bindPorts(db: Db, publications: ActivityPublication[] | undefined): Mis
     },
     sha256: (text) => createHash("sha256").update(text).digest("hex"),
   };
+}
+
+/**
+ * Hires the agent for one mission role through the normal lifecycle and, when
+ * the company requires it, a `hire_agent` approval the board decides in the
+ * Approvals inbox. The configuration comes from settings and the source
+ * agent, never from the model: the adapter and model the plan resolved, the
+ * source agent's company secret references and non-secret flags, the
+ * Strategist's run limits and a monthly hard stop. The spending class is
+ * predicted again from the final configuration and must match the estimate.
+ */
+async function hireMissionAgent(db: Db, input: MissionHireInput): Promise<MissionHireResult> {
+  const [source] = input.sourceAgentId
+    ? await db.select().from(agents).where(and(eq(agents.companyId, input.companyId), eq(agents.id, input.sourceAgentId)))
+    : [];
+  if (!source || source.status === "terminated" || source.adapterType !== input.adapterType) {
+    return { ok: false, code: "role_model_unset", detail: "The agent the model was seen on is gone or changed its adapter" };
+  }
+  const credentials = copyCredentialEnv(((source.adapterConfig ?? {}) as Record<string, unknown>).env);
+  if (!credentials.ok) {
+    return { ok: false, code: "role_spending_class_changed",
+      detail: `The source agent's ${credentials.key} is ${credentials.reason === "user_secret" ? "a person's own secret" : "an inline key"} and is never copied` };
+  }
+  const base = { adapterType: input.adapterType, lifecycleState: "ready", status: "idle", id: "", adapterConfig: {
+    model: input.model, ...(Object.keys(credentials.env).length ? { env: credentials.env } : {}),
+  }, runtimeConfig: {} };
+  const { patch } = guardPatch(base as never, input.settings);
+  const predicted = spendingClassOf(input.adapterType, patch.adapterConfig);
+  if (predicted !== input.expectedSpendingClass) {
+    return { ok: false, code: "role_spending_class_changed",
+      detail: `The hire would be ${predicted}, but the approved estimate showed ${input.expectedSpendingClass}` };
+  }
+  let selected: { adapterType: string; adapterConfig: Record<string, unknown> };
+  try {
+    selected = await resolveNewAgentRunnerForCompany(db, input.companyId, {
+      adapterType: input.adapterType, adapterConfig: patch.adapterConfig, runner: "legacy",
+      defaultEnvironmentId: source.defaultEnvironmentId,
+    }) as typeof selected;
+  } catch (error) {
+    return { ok: false, code: "role_hire_failed", detail: error instanceof Error ? error.message : "The runner cannot run this harness" };
+  }
+  const [company] = await db.select({ requiresApproval: companies.requireBoardApprovalForNewAgents }).from(companies).where(eq(companies.id, input.companyId));
+  const pending = company?.requiresApproval === true;
+  const requestedBy = input.requestedByUserId ?? "board";
+  try {
+    const created = await createAgentLifecycle(db).requestHire(input.companyId, {
+      name: input.name,
+      role: input.agentRole,
+      title: input.title,
+      capabilities: input.capabilities,
+      adapterType: selected.adapterType,
+      adapterConfig: selected.adapterConfig,
+      // The hire path resolves the runner again; keep the harness the class check approved.
+      runner: "legacy",
+      runtimeConfig: patch.runtimeConfig,
+      defaultEnvironmentId: source.defaultEnvironmentId,
+      status: pending ? "pending_approval" : "idle",
+      metadata: { missionId: input.missionId, missionRoleKey: input.roleKey },
+      permissions: {},
+      budgetMonthlyCents: input.settings.roleMonthlyBudgetCents,
+      spentMonthlyCents: 0,
+      lastHeartbeatAt: null,
+    } as never, { createdByUserId: input.requestedByUserId, initialBudgetPolicyUserId: requestedBy } as never) as { id: string; name: string; role: string; title: string | null; adapterType: string; adapterConfig: Record<string, unknown>; runtimeConfig: Record<string, unknown>; metadata: Record<string, unknown> | null; budgetMonthlyCents: number; status: string };
+    const bundle = await agentInstructionsService(db).materializeManagedBundle(created as never, { "AGENTS.md": input.instructions }, {
+      entryFile: "AGENTS.md", replaceExisting: false,
+    } as never) as { adapterConfig: Record<string, unknown> };
+    await agentService(db).update(created.id, { adapterConfig: bundle.adapterConfig } as never, {
+      allowPendingApprovalConfigUpdate: true, recordRevision: { source: "missions" },
+    } as never);
+    if (!pending) return { ok: true, agentId: created.id, approvalId: null, pending: false };
+    const approval = await approvalService(db).create(input.companyId, {
+      type: "hire_agent",
+      requestedByAgentId: null,
+      requestedByUserId: input.requestedByUserId,
+      status: "pending",
+      payload: {
+        name: created.name, role: created.role, title: created.title, capabilities: input.capabilities,
+        adapterType: created.adapterType, adapterConfig: bundle.adapterConfig, runtimeConfig: created.runtimeConfig,
+        budgetMonthlyCents: created.budgetMonthlyCents, metadata: created.metadata, agentId: created.id,
+        missionId: input.missionId, missionRoleKey: input.roleKey,
+      },
+      decisionNote: null, decidedByUserId: null, decidedAt: null, updatedAt: new Date(),
+    }) as { id: string };
+    return { ok: true, agentId: created.id, approvalId: approval.id, pending: true };
+  } catch (error) {
+    return { ok: false, code: "role_hire_failed", detail: error instanceof Error ? error.message : "The hire failed" };
+  }
 }
 
 function isUniqueViolation(error: unknown): boolean {

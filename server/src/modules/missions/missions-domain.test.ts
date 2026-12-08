@@ -3,7 +3,7 @@ import { inferOpenAiCompatibleBiller } from "@paperclipai/adapter-utils";
 import { resolveClaudeBillingType } from "@paperclipai/adapter-claude-local/server";
 import { resolveCodexBillingType } from "@paperclipai/adapter-codex-local/server";
 import { resolveGeminiBillingType } from "@paperclipai/adapter-gemini-local/server";
-import { MISSION_SETTINGS_DEFAULTS, type MissionBrief, type MissionSettings } from "@paperclipai/shared";
+import { MISSION_SETTINGS_DEFAULTS, missionGraphSchema, type MissionBrief, type MissionSettings } from "@paperclipai/shared";
 import { resolveMissionSettings, resolvePlanningBudget, touchesBudgetSettings } from "./domain/settings.js";
 import { validateMissionBrief } from "./domain/brief-rules.js";
 import { validateMissionPlan } from "./domain/plan-validator.js";
@@ -11,7 +11,8 @@ import { predictSpendingClass, observedBillingContradicts } from "./domain/spend
 import { applyStrategistGuards, missingGuardKeys, strategistRequirements, type StrategistGuardInput } from "./domain/strategist-guards.js";
 import { resolveModelForRole, type ModelCandidate } from "./domain/model-resolver.js";
 import { describeEstimate, estimateMission } from "./domain/estimator.js";
-import { decideMission, MISSION_MAX_STEP_ATTEMPTS, type MissionFacts } from "./domain/state-machine.js";
+import { decideMission, MISSION_MAX_STEP_ATTEMPTS, MISSION_STAFFING_RECHECK_MS, type MissionExecutionFacts, type MissionFacts } from "./domain/state-machine.js";
+import { copyCredentialEnv, nodeIssueDescription, orderNodes, renderMissionReport, roleInstructions } from "./domain/execution.js";
 import { isModelPriced, priceResolvedModel } from "./adapters/pricing.js";
 import { canonicalJson, extractMissionData, renderBriefDocument, renderPlanDocument } from "./domain/render.js";
 
@@ -308,7 +309,7 @@ describe("mission state machine", () => {
     phase: "initializing", phaseEnteredAt: T0, hasBrief: false, blockingAmbiguities: 0, clarificationRounds: 0,
     stepAttempts: 0, proposalRejections: 0, planRejections: 0, overCapReplans: 0, rootIssueStatus: "todo",
     projectArchived: false, requirements: [], setupTimeoutMs: 60 * 60_000, stepTimeoutMs: 30 * 60_000,
-    step: null, planIsOverCap: false, interaction: null,
+    step: null, planIsOverCap: false, interaction: null, stopCode: null, execution: null,
     budget: { spentCents: 0, reservationCents: 0, planningBudgetCents: 300, hardStop: false },
     ...overrides,
   });
@@ -406,7 +407,136 @@ describe("mission state machine", () => {
     expect(decideMission(facts({ phase: "planning", rootIssueStatus: "cancelled", step: step() }), T0))
       .toMatchObject({ to: "cancelled", effects: [{ kind: "close_step" }, { kind: "withdraw_interactions" }] });
     expect(decideMission(facts({ phase: "awaiting_approval", projectArchived: true }), T0)).toMatchObject({ to: "failed", code: "project_archived" });
-    expect(decideMission(facts({ phase: "approved", rootIssueStatus: "cancelled" }), T0)).toMatchObject({ to: "approved", effects: [] });
+    expect(decideMission(facts({ phase: "completed", rootIssueStatus: "cancelled" }), T0)).toMatchObject({ to: "completed", effects: [] });
+  });
+
+  // M2: an approved plan waits for Launch; staffing and execution follow.
+  describe("execution (M2)", () => {
+    const executing = (overrides: Partial<MissionExecutionFacts> = {}): MissionExecutionFacts => ({
+      roles: [{ roleKey: "dev", status: "ready", failureCode: null }, { roleKey: "qa", status: "ready", failureCode: null }],
+      nodes: [
+        { nodeKey: "build", kind: "production", issueStatus: "in_progress", started: true, blockersOpen: false },
+        { nodeKey: "check", kind: "verification", issueStatus: "blocked", started: false, blockersOpen: true },
+      ],
+      nodesCreated: true,
+      budgetPaused: false,
+      lastChangeAt: T0,
+      stallTimeoutMs: 24 * 60 * 60_000,
+      ...overrides,
+    });
+
+    it("keeps an approved plan waiting for Launch, and ends launched work with the mission", () => {
+      expect(decideMission(facts({ phase: "approved" }), at(10_000))).toMatchObject({ to: "approved", effects: [] });
+      expect(decideMission(facts({ phase: "approved", rootIssueStatus: "cancelled" }), T0)).toMatchObject({ to: "cancelled", code: "root_cancelled" });
+      expect(decideMission(facts({ phase: "executing", rootIssueStatus: "cancelled", execution: executing() }), T0)).toMatchObject({
+        to: "cancelled",
+        effects: [{ kind: "withdraw_interactions" }, { kind: "cancel_nodes" }, { kind: "withdraw_hires" }],
+      });
+    });
+
+    it("waits for every role, stops on a failed one, and creates the tasks once all are ready", () => {
+      const waiting = executing({ roles: [{ roleKey: "dev", status: "awaiting_approval", failureCode: null }, { roleKey: "qa", status: "ready", failureCode: null }], nodesCreated: false });
+      const decision = decideMission(facts({ phase: "staffing", execution: waiting }), at(20));
+      expect(decision).toMatchObject({ to: "staffing", effects: [] });
+      // The recheck sits on a fixed grid, so repeated passes keep one deadline.
+      expect(decision.nextCheckAt).toEqual(new Date(T0.getTime() + 2 * MISSION_STAFFING_RECHECK_MS));
+      expect(decideMission(facts({ phase: "staffing", execution: waiting }), at(21)).nextCheckAt).toEqual(decision.nextCheckAt);
+
+      const rejected = executing({ roles: [{ roleKey: "dev", status: "failed", failureCode: "role_hire_rejected" }], nodesCreated: false });
+      expect(decideMission(facts({ phase: "staffing", execution: rejected }), T0)).toMatchObject({ to: "blocked", code: "role_hire_rejected", resumePhase: "staffing" });
+      const unknown = executing({ roles: [{ roleKey: "dev", status: "failed", failureCode: "bogus" }], nodesCreated: false });
+      expect(decideMission(facts({ phase: "staffing", execution: unknown }), T0)).toMatchObject({ code: "role_hire_failed" });
+
+      expect(decideMission(facts({ phase: "staffing", execution: executing({ nodesCreated: false }) }), T0))
+        .toMatchObject({ to: "executing", effects: [{ kind: "create_nodes" }] });
+    });
+
+    it("tracks progress: budget pause, cancelled task, failed verification, completion and stall", () => {
+      const run = (execution: MissionExecutionFacts, now = at(1)) => decideMission(facts({ phase: "executing", execution }), now);
+      expect(run(executing({ nodesCreated: false }))).toMatchObject({ to: "executing", effects: [{ kind: "create_nodes" }] });
+      expect(run(executing({ budgetPaused: true }))).toMatchObject({ to: "paused", code: "execution_budget_reached", resumePhase: "executing" });
+      expect(run(executing({ nodes: [{ nodeKey: "build", kind: "production", issueStatus: "cancelled", started: true, blockersOpen: false }] })))
+        .toMatchObject({ to: "blocked", code: "node_cancelled" });
+      expect(run(executing({ nodes: [{ nodeKey: "build", kind: "production", issueStatus: null, started: false, blockersOpen: false }] })))
+        .toMatchObject({ to: "blocked", code: "node_cancelled" });
+
+      // A verification task blocked by its unfinished inputs is waiting; blocked after it started, with its inputs done, is a rejection.
+      expect(run(executing())).toMatchObject({ to: "executing", effects: [] });
+      expect(run(executing({ nodes: [{ nodeKey: "check", kind: "verification", issueStatus: "blocked", started: false, blockersOpen: false }] })))
+        .toMatchObject({ to: "executing" });
+      expect(run(executing({ nodes: [{ nodeKey: "check", kind: "verification", issueStatus: "blocked", started: true, blockersOpen: false }] })))
+        .toMatchObject({ to: "blocked", code: "verification_failed", resumePhase: "executing" });
+
+      const done = executing({ nodes: [
+        { nodeKey: "build", kind: "production", issueStatus: "done", started: true, blockersOpen: false },
+        { nodeKey: "check", kind: "verification", issueStatus: "done", started: true, blockersOpen: false },
+      ] });
+      expect(run(done)).toMatchObject({ to: "completed", effects: [{ kind: "write_report" }] });
+
+      expect(run(executing(), at(60)).nextCheckAt).toEqual(at(24 * 60));
+      expect(run(executing(), at(24 * 60))).toMatchObject({ to: "blocked", code: "stalled", resumePhase: "executing" });
+    });
+
+    it("leaves an execution budget pause when the board resolves the budget incident", () => {
+      const paused = (budgetPaused: boolean) => decideMission(facts({ phase: "paused", stopCode: "execution_budget_reached", execution: executing({ budgetPaused }) }), T0);
+      expect(paused(true)).toMatchObject({ to: "paused", effects: [] });
+      expect(paused(false)).toMatchObject({ to: "executing" });
+      expect(decideMission(facts({ phase: "paused", stopCode: "planning_budget_exhausted" }), T0)).toMatchObject({ to: "paused" });
+    });
+  });
+});
+
+describe("mission execution helpers (M2)", () => {
+  it("orders nodes so every blocker comes first, keeping plan order for ties", () => {
+    const { graph } = validPlan();
+    const reversed = missionGraphSchema.parse({ version: 1, nodes: [...graph.nodes].reverse() });
+    expect(orderNodes(reversed).map((entry) => entry.key)).toEqual(["plan", "build", "check"]);
+    const parallel = missionGraphSchema.parse({ version: 1, nodes: [node("b", "dev"), node("a", "dev"), node("c", "dev", { dependsOn: ["a", "b"] })] });
+    expect(orderNodes(parallel).map((entry) => entry.key)).toEqual(["b", "a", "c"]);
+  });
+
+  it("copies company secret references and plain flags, never a person's secret or an inline key", () => {
+    const secret = { type: "secret_ref", secretId: "11111111-1111-4111-8111-111111111111", version: "latest" };
+    expect(copyCredentialEnv({ ANTHROPIC_API_KEY: secret, CLAUDE_CODE_USE_BEDROCK: "1", OPENAI_BASE_URL: { type: "plain", value: "https://api.openai.com/v1" } }))
+      .toEqual({ ok: true, env: { ANTHROPIC_API_KEY: secret, CLAUDE_CODE_USE_BEDROCK: "1", OPENAI_BASE_URL: { type: "plain", value: "https://api.openai.com/v1" } } });
+    expect(copyCredentialEnv(undefined)).toEqual({ ok: true, env: {} });
+    expect(copyCredentialEnv({ OPENAI_API_KEY: { type: "user_secret_ref", key: "mine" } })).toEqual({ ok: false, reason: "user_secret", key: "OPENAI_API_KEY" });
+    expect(copyCredentialEnv({ ANTHROPIC_API_KEY: "sk-ant-raw" })).toEqual({ ok: false, reason: "inline_secret", key: "ANTHROPIC_API_KEY" });
+    expect(copyCredentialEnv({ GITHUB_TOKEN: { type: "plain", value: "ghp_raw" } })).toEqual({ ok: false, reason: "inline_secret", key: "GITHUB_TOKEN" });
+  });
+
+  it("keeps the spending class when the copied credentials are used (S9 amendment)", () => {
+    const priced = () => true;
+    const secret = { type: "secret_ref", secretId: "11111111-1111-4111-8111-111111111111" };
+    const source = { model: "claude-sonnet-5-5", env: { ANTHROPIC_API_KEY: secret } };
+    const copied = copyCredentialEnv(source.env);
+    if (!copied.ok) throw new Error("expected a copy");
+    const classOf = (adapterConfig: Record<string, unknown>) => predictSpendingClass({ adapterType: "claude_local", adapterConfig, connectionMethod: null }, priced);
+    expect(classOf({ model: source.model, env: copied.env })).toBe(classOf(source));
+    expect(classOf({ model: source.model })).not.toBe(classOf(source));
+  });
+
+  it("writes task descriptions, role instructions and the report from the plan", () => {
+    const { workforce, graph } = validPlan();
+    const parsed = validateMissionPlan(workforce, graph, planContext());
+    if (!parsed.ok) throw new Error("fixture invalid");
+    const check = parsed.graph.nodes.find((entry) => entry.key === "check")!;
+    const description = nodeIssueDescription({ missionTitle: "Launch page", node: check, brief: brief(), role: parsed.workforce.roles[2]! });
+    expect(description).toContain("Signup stores an email");
+    expect(description).toContain("mark this task `blocked`");
+    const instructions = roleInstructions({ missionTitle: "Launch page", role: parsed.workforce.roles[1]!, brief: brief() });
+    expect(instructions).toContain("# dev");
+    expect(instructions).toContain("Build a landing page for the spring launch");
+    const report = renderMissionReport({
+      missionTitle: "Launch page", workforce: parsed.workforce, graph: parsed.graph, brief: brief(),
+      nodes: parsed.graph.nodes.map((entry, index) => ({ nodeKey: entry.key, title: entry.title, kind: entry.kind, identifier: `M-${index + 1}`,
+        issueId: `issue-${index}`, status: "done", documents: entry.key === "build" ? [{ key: "notes", title: "Build notes" }] : [] })),
+      execution: { budgetCents: 1_000, spentCents: "250.5", includesUnpricedUsage: true, accountingPending: false },
+    });
+    expect(report).toContain("**Site** (deployed_app): M-2 (documents: Build notes)");
+    expect(report).toContain("M-3 checked M-2: done");
+    expect(report).toContain("$2.51 of the $10.00 execution budget");
+    expect(report).toContain("Some usage could not be priced");
   });
 });
 
