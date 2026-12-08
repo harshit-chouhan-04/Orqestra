@@ -1,5 +1,7 @@
 import type {
+  MissionNodeKind,
   MissionPhase,
+  MissionRoleStaffingStatus,
   MissionSettingsOverride,
   MissionSpendingClass,
   MissionStep,
@@ -58,9 +60,83 @@ export interface MissionRecord {
   approvedAt: Date | null;
   approvedByUserId: string | null;
   cancelledAt: Date | null;
+  executionBudgetCents: number | null;
+  launchSpendBaselineCents: string | null;
+  launchedAt: Date | null;
+  launchedByUserId: string | null;
+  completedAt: Date | null;
   createdAt: Date;
   updatedAt: Date;
 }
+
+/** M2: one role of a launched mission. */
+export interface MissionRoleRecord {
+  id: string;
+  companyId: string;
+  missionId: string;
+  roleKey: string;
+  mode: "reuse" | "hire";
+  status: MissionRoleStaffingStatus;
+  agentId: string | null;
+  hireApprovalId: string | null;
+  expectedSpendingClass: MissionSpendingClass | null;
+  failureCode: string | null;
+  updatedAt: Date;
+}
+
+export type MissionRolePatch = Partial<Pick<MissionRoleRecord, "status" | "agentId" | "hireApprovalId" | "failureCode">>;
+
+/** M2: one node of a launched mission and the state of its task. */
+export interface MissionNodeRecord {
+  id: string;
+  nodeKey: string;
+  kind: MissionNodeKind;
+  roleKey: string;
+  position: number;
+  issueId: string | null;
+}
+
+export interface MissionNodeState extends MissionNodeRecord {
+  title: string | null;
+  identifier: string | null;
+  status: string | null;
+  assigneeAgentId: string | null;
+  startedAt: Date | null;
+  updatedAt: Date | null;
+  /** Blockers of this task that are not done. */
+  openBlockers: number;
+}
+
+export interface AgentStaffingFacts {
+  id: string;
+  name: string;
+  status: string;
+  /** Null when work can be assigned to the agent, else the reason it cannot. */
+  unassignableReason: string | null;
+  spendingClass: MissionSpendingClass;
+}
+
+export interface MissionHireInput {
+  companyId: string;
+  missionId: string;
+  roleKey: string;
+  name: string;
+  title: string;
+  agentRole: string;
+  capabilities: string;
+  adapterType: string;
+  model: string;
+  /** The agent the model was seen on; its credential bindings are copied. */
+  sourceAgentId: string | null;
+  expectedSpendingClass: MissionSpendingClass;
+  instructions: string;
+  settings: MissionSettings;
+  requestedByUserId: string | null;
+}
+
+export type MissionHireResult =
+  | { ok: true; agentId: string; approvalId: string | null; pending: boolean }
+  | { ok: false; code: "role_model_unset" | "role_spending_class_changed" | "role_hire_failed"; detail: string };
 
 export type NewMission = Pick<MissionRecord, "id" | "companyId" | "goalId" | "projectId" | "projectMode" | "rootIssueId" | "title"
   | "prompt" | "constraints" | "strategistAgentId" | "strategistApprovalId" | "planningBudgetCents" | "executionBudgetCapCents"
@@ -148,7 +224,8 @@ export interface CapabilitySnapshot {
 export interface IssueDraft {
   title: string;
   description: string;
-  status: "todo" | "backlog";
+  status: "todo" | "backlog" | "blocked";
+  blockedByIssueIds?: string[];
   projectId: string;
   goalId: string;
   parentId: string | null;
@@ -215,10 +292,12 @@ export interface MissionPorts {
   // Issues, documents and interactions.
   createIssue(companyId: string, draft: IssueDraft): Promise<{ id: string }>;
   getIssueStatus(companyId: string, id: string): Promise<string | null>;
+  /** The documents on each issue (key and title only). */
+  issueDocuments(companyId: string, issueIds: string[]): Promise<Map<string, Array<{ key: string; title: string | null }>>>;
   setIssueStatus(companyId: string, id: string, status: "done" | "cancelled"): Promise<void>;
   wakeAssignee(companyId: string, issueId: string): Promise<void>;
   stepRunFacts(companyId: string, issueId: string, since: Date): Promise<StepRunFacts>;
-  upsertRootDocument(companyId: string, issueId: string, key: "brief" | "plan", title: string, body: string, runId: string | null, agentId: string | null): Promise<{ documentId: string; revisionId: string; revisionNumber: number }>;
+  upsertRootDocument(companyId: string, issueId: string, key: "brief" | "plan" | "report", title: string, body: string, runId: string | null, agentId: string | null): Promise<{ documentId: string; revisionId: string; revisionNumber: number }>;
   openClarification(companyId: string, rootIssueId: string, input: { idempotencyKey: string; questions: ClarificationQuestion[]; addresseeUserId: string | null }): Promise<{ id: string }>;
   openApproval(companyId: string, rootIssueId: string, input: { idempotencyKey: string; documentId: string; revisionId: string; revisionNumber: number; addresseeUserId: string | null }): Promise<{ id: string }>;
   readInteraction(companyId: string, id: string): Promise<InteractionFacts | null>;
@@ -234,6 +313,23 @@ export interface MissionPorts {
   assertRunWriteAllowed(companyId: string, agentId: string, runId: string): Promise<void>;
   capabilitySnapshot(companyId: string, excludeAgentId: string | null, now: Date): Promise<CapabilitySnapshot>;
   readonly pricer: TokenPricer;
+
+  // M2: staffing and execution.
+  missionRoles(missionId: string): Promise<MissionRoleRecord[]>;
+  insertMissionRoles(rows: Array<Pick<MissionRoleRecord, "companyId" | "missionId" | "roleKey" | "mode" | "agentId" | "expectedSpendingClass">>): Promise<void>;
+  /** Writes `patch` only while the role is still `fromStatus` (and, when given, last updated at or before `updatedBefore`). */
+  updateMissionRole(id: string, fromStatus: MissionRoleStaffingStatus, patch: MissionRolePatch, now: Date, updatedBefore?: Date): Promise<boolean>;
+  insertMissionNodes(rows: Array<Pick<MissionNodeRecord, "nodeKey" | "kind" | "roleKey" | "position"> & { companyId: string; missionId: string }>): Promise<void>;
+  setNodeIssue(nodeId: string, issueId: string): Promise<void>;
+  listMissionNodes(companyId: string, missionId: string): Promise<MissionNodeState[]>;
+  agentStaffing(companyId: string, agentId: string): Promise<AgentStaffingFacts | null>;
+  /** An agent this mission already hired for the role (metadata tag), for crash recovery. */
+  findMissionAgent(companyId: string, missionId: string, roleKey: string): Promise<{ id: string; status: string; approvalId: string | null } | null>;
+  hireMissionAgent(input: MissionHireInput): Promise<MissionHireResult>;
+  approvalStatus(companyId: string, approvalId: string): Promise<string | null>;
+  cancelApproval(companyId: string, approvalId: string, reason: string, userId: string | null): Promise<void>;
+  /** The mission project is paused by its budget hard stop. */
+  projectBudgetPaused(companyId: string, projectId: string): Promise<boolean>;
 
   // Side channels.
   logActivity(input: ActivityInput): Promise<void>;

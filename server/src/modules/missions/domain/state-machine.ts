@@ -1,6 +1,9 @@
 import {
   isMissionTerminalPhase,
+  MISSION_STOP_CODES,
+  type MissionNodeKind,
   type MissionPhase,
+  type MissionRoleStaffingStatus,
   type MissionRequirementCode,
   type MissionResumePhase,
   type MissionStep,
@@ -15,10 +18,36 @@ export const MISSION_MAX_OVER_CAP_REPLANS = 1;
 /** Wait before retry attempt 2 and 3 of a step. */
 export const MISSION_STEP_RETRY_BACKOFF_MS = [60_000, 5 * 60_000, 15 * 60_000] as const;
 
+/** Wait before re-reading a role whose hire approval is still open, when no hint arrives. */
+export const MISSION_STAFFING_RECHECK_MS = 15 * 60_000;
+
+/** What the reconciler read about a launched mission (M2). */
+export interface MissionExecutionFacts {
+  roles: Array<{ roleKey: string; status: MissionRoleStaffingStatus; failureCode: string | null }>;
+  nodes: Array<{
+    nodeKey: string;
+    kind: MissionNodeKind;
+    /** Null when the node has no task yet, or its task is gone. */
+    issueStatus: string | null;
+    /** The task was checked out at least once. */
+    started: boolean;
+    /** At least one of the node's blockers is not done. */
+    blockersOpen: boolean;
+  }>;
+  /** Every node has its task. */
+  nodesCreated: boolean;
+  /** The mission project is paused by its hard stop. */
+  budgetPaused: boolean;
+  /** The latest change to any node task, or when the phase began if later. */
+  lastChangeAt: Date;
+  stallTimeoutMs: number;
+}
+
 /** What the reconciler read from the database, under the mission row lock. */
 export interface MissionFacts {
   phase: MissionPhase;
   phaseEnteredAt: Date;
+  stopCode: MissionStopCode | null;
   hasBrief: boolean;
   /** Blocking ambiguities in the current brief revision. */
   blockingAmbiguities: number;
@@ -53,6 +82,8 @@ export interface MissionFacts {
     /** Approval only: the plan revision the confirmation targets is current. */
     targetsCurrentPlan: boolean;
   };
+  /** Present once the mission is launched. */
+  execution: MissionExecutionFacts | null;
 }
 
 export type MissionEffect =
@@ -60,7 +91,12 @@ export type MissionEffect =
   | { kind: "close_step" }
   | { kind: "open_clarification" }
   | { kind: "open_approval" }
-  | { kind: "withdraw_interactions" };
+  | { kind: "withdraw_interactions" }
+  // M2
+  | { kind: "create_nodes" }
+  | { kind: "write_report" }
+  | { kind: "cancel_nodes" }
+  | { kind: "withdraw_hires" };
 
 export interface MissionDecision {
   /** Unchanged when `to` equals the current phase. */
@@ -117,17 +153,27 @@ function startStep(
 export function decideMission(facts: MissionFacts, now: Date): MissionDecision {
   if (isMissionTerminalPhase(facts.phase)) return stay(facts);
   if (facts.rootIssueStatus === "cancelled") {
-    return { to: "cancelled", code: "root_cancelled", resumePhase: null,
-      effects: [...(facts.step ? [{ kind: "close_step" } as const] : []), { kind: "withdraw_interactions" }], counters: {}, nextCheckAt: null };
+    return { to: "cancelled", code: "root_cancelled", resumePhase: null, effects: endEffects(facts), counters: {}, nextCheckAt: null };
   }
   if (facts.projectArchived) {
-    return { to: "failed", code: "project_archived", resumePhase: null,
-      effects: [...(facts.step ? [{ kind: "close_step" } as const] : []), { kind: "withdraw_interactions" }], counters: {}, nextCheckAt: null };
+    return { to: "failed", code: "project_archived", resumePhase: null, effects: endEffects(facts), counters: {}, nextCheckAt: null };
   }
   switch (facts.phase) {
     case "blocked":
-    case "paused":
       return stay(facts);
+    case "paused":
+      // An execution stop clears itself when the board resolves the budget incident.
+      if (facts.stopCode === "execution_budget_reached" && facts.execution && !facts.execution.budgetPaused) {
+        return { to: "executing", code: null, resumePhase: null, effects: [], counters: {}, nextCheckAt: null };
+      }
+      return stay(facts);
+    case "approved":
+      // Launch is a separate board action.
+      return stay(facts);
+    case "staffing":
+      return decideStaffing(facts, now);
+    case "executing":
+      return decideExecuting(facts, now);
     case "initializing":
     case "awaiting_strategist":
       return decideStrategistGate(facts, now);
@@ -141,6 +187,55 @@ export function decideMission(facts: MissionFacts, now: Date): MissionDecision {
     default:
       return stay(facts);
   }
+}
+
+/** Effects that end a mission: stop the step, the interactions and, once launched, the open work. */
+function endEffects(facts: MissionFacts): MissionEffect[] {
+  return [
+    ...(facts.step ? [{ kind: "close_step" } as const] : []),
+    { kind: "withdraw_interactions" },
+    ...(facts.execution ? [{ kind: "cancel_nodes" } as const, { kind: "withdraw_hires" } as const] : []),
+  ];
+}
+
+const isStopCode = (code: string | null): code is MissionStopCode => (MISSION_STOP_CODES as readonly string[]).includes(code ?? "");
+
+function decideStaffing(facts: MissionFacts, now: Date): MissionDecision {
+  const execution = facts.execution;
+  if (!execution) return stay(facts);
+  const failed = execution.roles.find((role) => role.status === "failed");
+  if (failed) return stop(facts, "blocked", isStopCode(failed.failureCode) ? failed.failureCode : "role_hire_failed", "staffing");
+  if (execution.roles.every((role) => role.status === "ready")) {
+    // Tasks are created only once every role can be assigned work.
+    return { to: "executing", code: null, resumePhase: null, effects: [{ kind: "create_nodes" }], counters: {},
+      nextCheckAt: new Date(now.getTime() + execution.stallTimeoutMs) };
+  }
+  // A fixed grid from the phase start, so repeated passes keep the same deadline.
+  const elapsed = Math.max(0, now.getTime() - facts.phaseEnteredAt.getTime());
+  const slots = Math.floor(elapsed / MISSION_STAFFING_RECHECK_MS) + 1;
+  return stay(facts, new Date(facts.phaseEnteredAt.getTime() + slots * MISSION_STAFFING_RECHECK_MS));
+}
+
+function decideExecuting(facts: MissionFacts, now: Date): MissionDecision {
+  const execution = facts.execution;
+  if (!execution) return stay(facts);
+  if (!execution.nodesCreated) {
+    return { to: "executing", code: null, resumePhase: null, effects: [{ kind: "create_nodes" }], counters: {},
+      nextCheckAt: new Date(now.getTime() + execution.stallTimeoutMs) };
+  }
+  if (execution.budgetPaused) return stop(facts, "paused", "execution_budget_reached", "executing");
+  if (execution.nodes.some((node) => node.issueStatus === null || node.issueStatus === "cancelled")) {
+    return stop(facts, "blocked", "node_cancelled", "executing");
+  }
+  if (execution.nodes.some((node) => node.kind === "verification" && node.issueStatus === "blocked" && node.started && !node.blockersOpen)) {
+    return stop(facts, "blocked", "verification_failed", "executing");
+  }
+  if (execution.nodes.every((node) => node.issueStatus === "done")) {
+    return { to: "completed", code: null, resumePhase: null, effects: [{ kind: "write_report" }], counters: {}, nextCheckAt: null };
+  }
+  const stallAt = new Date(execution.lastChangeAt.getTime() + execution.stallTimeoutMs);
+  if (now >= stallAt) return stop(facts, "blocked", "stalled", "executing");
+  return stay(facts, stallAt);
 }
 
 function decideStrategistGate(facts: MissionFacts, now: Date): MissionDecision {
@@ -243,6 +338,11 @@ export function retryTarget(phase: MissionPhase, resumePhase: MissionResumePhase
 
 export function resumeTarget(phase: MissionPhase, resumePhase: MissionResumePhase | null): MissionResumePhase | null {
   return phase === "paused" ? resumePhase ?? "understanding" : null;
+}
+
+/** Launch applies only to an approved plan. */
+export function canLaunch(phase: MissionPhase): boolean {
+  return phase === "approved";
 }
 
 export function canCancel(phase: MissionPhase): boolean {

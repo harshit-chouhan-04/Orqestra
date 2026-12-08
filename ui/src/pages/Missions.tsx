@@ -1,7 +1,15 @@
 import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Rocket } from "lucide-react";
-import type { MissionPhase, MissionRequirementCode, MissionStopCode, MissionSummary, MissionView } from "@paperclipai/shared";
+import type {
+  MissionPhase,
+  MissionRequirementCode,
+  MissionRoleStaffingStatus,
+  MissionSpendingClass,
+  MissionStopCode,
+  MissionSummary,
+  MissionView,
+} from "@paperclipai/shared";
 import { MISSION_PROMPT_MAX_LENGTH } from "@paperclipai/shared";
 import { missionsApi } from "../api/missions";
 import { ApiError } from "../api/client";
@@ -11,6 +19,7 @@ import { useToastActions } from "../context/ToastContext";
 import { queryKeys } from "../lib/queryKeys";
 import { formatCents, issueUrl } from "../lib/utils";
 import { createUuid } from "../lib/uuid";
+import { buildDocumentAnnotationHash } from "../lib/document-annotation-hash";
 import { Link, useParams } from "@/lib/router";
 import { EmptyState } from "../components/EmptyState";
 import { PageSkeleton } from "../components/PageSkeleton";
@@ -18,6 +27,8 @@ import { QueryErrorState, useQueryView } from "../components/QueryView";
 import { StatusBadge } from "../components/StatusBadge";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
+import { Input } from "@/components/ui/input";
+import { Checkbox } from "@/components/ui/checkbox";
 
 /** Mission phases mapped onto the shared status vocabulary so badges read the same everywhere. */
 const PHASE_STATUS: Record<MissionPhase, string> = {
@@ -27,7 +38,10 @@ const PHASE_STATUS: Record<MissionPhase, string> = {
   clarifying: "pending",
   planning: "running",
   awaiting_approval: "pending",
-  approved: "completed",
+  approved: "pending",
+  staffing: "running",
+  executing: "running",
+  completed: "completed",
   blocked: "error",
   paused: "paused",
   cancelled: "archived",
@@ -41,7 +55,10 @@ const PHASE_LABEL: Record<MissionPhase, string> = {
   clarifying: "Waiting for your answers",
   planning: "Planning",
   awaiting_approval: "Waiting for your approval",
-  approved: "Plan approved",
+  approved: "Plan approved, ready to launch",
+  staffing: "Staffing the team",
+  executing: "Working",
+  completed: "Completed",
   blocked: "Stopped",
   paused: "Paused",
   cancelled: "Cancelled",
@@ -78,7 +95,45 @@ const STOP_COPY: Record<MissionStopCode, string> = {
   planning_budget_exhausted: "Planning used its whole budget.",
   budget_hard_stop: "A budget hard stop paused planning.",
   project_archived: "The mission's project was archived.",
+  role_model_unset: "A role has no eligible model. Add a model preference for its tier in mission settings, then retry.",
+  role_spending_class_changed: "A hire would be billed differently from the approved estimate, or its credentials cannot be copied. Retry after fixing the source agent.",
+  role_hire_rejected: "A hire was rejected or withdrawn. Retry to request it again.",
+  role_agent_unavailable: "An agent the plan uses cannot take work (paused, removed or not approved).",
+  role_hire_failed: "A hire could not be created. Retry, or check the activity log for the reason.",
+  execution_budget_reached: "The execution budget is used up. Raise it from the project's budget incident; the mission resumes on its own.",
+  node_cancelled: "A mission task was cancelled. Reopen it, then retry.",
+  verification_failed: "A verifier did not accept the work. Review its task, reopen it when fixed, then retry.",
+  stalled: "No mission task changed for too long. Check the tasks, then retry.",
 };
+
+const ROLE_STATUS_LABEL: Record<MissionRoleStaffingStatus, string> = {
+  pending: "Waiting",
+  hiring: "Hiring",
+  awaiting_approval: "Waiting for hire approval",
+  ready: "Ready",
+  failed: "Failed",
+};
+
+const SPENDING_CLASS_LABEL: Record<MissionSpendingClass, string> = {
+  live_priced: "priced",
+  end_priced: "priced at run end",
+  subscription: "subscription, cost not known",
+  unpriced: "unpriced, cost not known",
+};
+
+const LAUNCH_BLOCKER_COPY: Record<string, string> = {
+  mission_launch_attached_project: "This mission uses an existing project. Launching is only available for missions that created their own project.",
+  mission_plan_missing: "The approved plan could not be read.",
+  estimate_over_cap: "The estimate is over the execution budget cap.",
+  role_model_unset: "No eligible model for role",
+  role_unpriced: "Unpriced model for role (priced models are required)",
+};
+
+function launchBlockerText(code: string): string {
+  const [key, role] = code.split(":");
+  const copy = LAUNCH_BLOCKER_COPY[key!] ?? key!;
+  return role ? `${copy} ${role}.` : copy;
+}
 
 function errorMessage(error: unknown): string {
   return error instanceof ApiError || error instanceof Error ? error.message : "Something went wrong.";
@@ -126,7 +181,7 @@ function NewMissionForm({ companyId }: { companyId: string }) {
         aria-label="Mission prompt"
       />
       <div className="flex items-center justify-between gap-2">
-        <p className="text-xs text-muted-foreground">Planning only: nothing is hired and no work starts until a later step.</p>
+        <p className="text-xs text-muted-foreground">Nothing is hired and no work starts until you approve the plan and launch it.</p>
         <Button type="submit" size="sm" disabled={tooShort || create.isPending}>
           {create.isPending ? "Starting…" : "Start mission"}
         </Button>
@@ -245,6 +300,151 @@ function EstimateSummary({ mission }: { mission: MissionView }) {
   );
 }
 
+function LaunchForm({ mission }: { mission: MissionView }) {
+  const queryClient = useQueryClient();
+  const { pushToast } = useToastActions();
+  const estimate = mission.estimate;
+  const suggested = mission.executionBudgetCapCents ?? estimate?.pricedPortion?.highCents ?? 0;
+  const [dollars, setDollars] = useState(() => (suggested > 0 ? (suggested / 100).toFixed(2) : ""));
+  const [acknowledged, setAcknowledged] = useState(false);
+  const cents = Math.round(Number(dollars) * 100);
+  const needsAcknowledgement = estimate?.completeness !== "complete";
+  const uncapped = (mission.plan?.roles ?? []).filter((role) =>
+    role.resolvedModel && (role.resolvedModel.spendingClass === "subscription" || role.resolvedModel.spendingClass === "unpriced"));
+  const launch = useMutation({
+    mutationFn: () => missionsApi.launch(mission.companyId, mission.id, {
+      expectedPhaseVersion: mission.phaseVersion,
+      executionBudgetCents: cents,
+      acknowledgeUnpricedWork: acknowledged,
+    }),
+    onSuccess: (next) => {
+      queryClient.setQueryData(queryKeys.missions.detail(mission.companyId, mission.id), next);
+      queryClient.invalidateQueries({ queryKey: queryKeys.missions.list(mission.companyId) });
+      pushToast({ title: "Mission launched", body: "The team is being staffed.", tone: "success" });
+    },
+    onError: (error) => pushToast({ title: "Could not launch the mission", body: errorMessage(error), tone: "error" }),
+  });
+  if (mission.launchBlockers.length) {
+    return (
+      <ul className="list-disc space-y-1 pl-5 text-sm">
+        {mission.launchBlockers.map((code) => <li key={code}>{launchBlockerText(code)}</li>)}
+      </ul>
+    );
+  }
+  const invalid = !Number.isFinite(cents) || cents <= 0
+    || (mission.executionBudgetCapCents !== null && cents > mission.executionBudgetCapCents)
+    || (needsAcknowledgement && !acknowledged);
+  return (
+    <form
+      className="space-y-3"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (!invalid && !launch.isPending) launch.mutate();
+      }}
+    >
+      <p className="text-sm text-muted-foreground">
+        Launching hires the new roles (each hire goes to Approvals when your organization requires it), creates the tasks and lets the agents work.
+        The mission project stops all work when the execution budget is used up.
+      </p>
+      <label className="flex items-center gap-2 text-sm">
+        <span>Execution budget (USD)</span>
+        <Input
+          className="w-32 font-mono"
+          inputMode="decimal"
+          value={dollars}
+          onChange={(event) => setDollars(event.target.value)}
+          aria-label="Execution budget in dollars"
+        />
+        {mission.executionBudgetCapCents !== null ? (
+          <span className="text-muted-foreground">at most <span className="font-mono">{formatCents(mission.executionBudgetCapCents)}</span></span>
+        ) : null}
+      </label>
+      {uncapped.length ? (
+        <p className="text-sm text-muted-foreground">
+          Not capped by this budget: {uncapped.map((role) => `${role.title} (${SPENDING_CLASS_LABEL[role.resolvedModel!.spendingClass]})`).join(", ")}.
+          Their cost is not known in advance.
+        </p>
+      ) : null}
+      <p className="text-xs text-muted-foreground">Roles priced at run end are counted when a run ends, so one run can go past the budget.</p>
+      <div className="flex items-center justify-between gap-3">
+        {needsAcknowledgement ? (
+          <label className="flex items-center gap-2 text-sm">
+            <Checkbox checked={acknowledged} onCheckedChange={(value) => setAcknowledged(value === true)} aria-label="Acknowledge unpriced work" />
+            <span>I understand some work's cost is not known and not capped.</span>
+          </label>
+        ) : <span />}
+        <Button type="submit" size="sm" disabled={invalid || launch.isPending}>
+          {launch.isPending ? "Launching…" : "Launch mission"}
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+function TeamSection({ mission }: { mission: MissionView }) {
+  return (
+    <ul className="space-y-1 text-sm">
+      {mission.team.map((role) => (
+        <li key={role.roleKey} className="flex items-center justify-between gap-3">
+          <span className="truncate">
+            {role.title}
+            {role.agentId ? (
+              <> · <Link to={`/agents/${role.agentId}`} className="underline underline-offset-4">{role.agentName ?? "agent"}</Link></>
+            ) : null}
+          </span>
+          <span className="flex items-center gap-2 text-xs text-muted-foreground">
+            {role.spendingClass ? <span className="font-mono">{SPENDING_CLASS_LABEL[role.spendingClass]}</span> : null}
+            {role.status === "awaiting_approval" && role.hireApprovalId ? (
+              <Link to={`/approvals/${role.hireApprovalId}`} className="underline underline-offset-4">Review the hire</Link>
+            ) : <span>{ROLE_STATUS_LABEL[role.status]}</span>}
+          </span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function ProgressSection({ mission }: { mission: MissionView }) {
+  const done = mission.nodes.filter((node) => node.status === "done").length;
+  if (!mission.nodes.some((node) => node.issueId)) {
+    return <p className="text-sm text-muted-foreground">Tasks are created once every role is staffed.</p>;
+  }
+  return (
+    <div className="space-y-2">
+      <p className="text-sm text-muted-foreground">{done} of {mission.nodes.length} tasks done.</p>
+      <ul className="space-y-1 text-sm">
+        {mission.nodes.map((node) => (
+          <li key={node.nodeKey} className="flex items-center justify-between gap-3">
+            {node.issueId ? (
+              <Link to={issueUrl({ id: node.issueId, identifier: node.identifier })} className="truncate underline-offset-4 hover:underline">
+                {node.identifier ? <span className="font-mono text-xs text-muted-foreground">{node.identifier} </span> : null}
+                {node.title}
+              </Link>
+            ) : <span className="truncate text-muted-foreground">{node.title}</span>}
+            {node.status ? <StatusBadge status={node.status} /> : null}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+function ExecutionSpend({ mission }: { mission: MissionView }) {
+  const execution = mission.execution!;
+  return (
+    <p className="text-sm">
+      <span className="font-mono">{formatCents(Number(execution.spentCents))}</span>{" "}
+      <span className="text-muted-foreground">
+        of <span className="font-mono">{formatCents(execution.budgetCents)}</span>
+        {execution.budgetPaused ? ", budget reached: work is paused" : ""}
+        {execution.accountingPending ? ", still being counted" : ""}
+        {execution.includesUnpricedUsage ? ", plus unpriced usage" : ""}
+        . Subscription runs are not counted.
+      </span>
+    </p>
+  );
+}
+
 export function MissionDetail() {
   const { missionId } = useParams<{ missionId: string }>();
   const { selectedCompanyId } = useCompany();
@@ -293,7 +493,7 @@ export function MissionDetail() {
         </Section>
       ) : null}
 
-      {mission.requirements.length > 0 ? (
+      {mission.requirements.length > 0 && !mission.execution ? (
         <Section title="Needed before planning">
           <ul className="list-disc space-y-1 pl-5 text-sm">
             {mission.requirements.map((requirement) => (
@@ -316,7 +516,7 @@ export function MissionDetail() {
         </Section>
       ) : null}
 
-      {mission.plan ? (
+      {mission.plan && !mission.execution ? (
         <Section title="Proposed team">
           <p className="text-sm text-muted-foreground">
             {mission.plan.nodeCount} steps, up to {mission.plan.maxParallel} at once, {mission.plan.newHireCount} new hire{mission.plan.newHireCount === 1 ? "" : "s"}.
@@ -337,6 +537,36 @@ export function MissionDetail() {
       <Section title="Estimated execution cost">
         <EstimateSummary mission={mission} />
       </Section>
+
+      {mission.phase === "approved" ? (
+        <Section title="Launch">
+          <LaunchForm mission={mission} />
+        </Section>
+      ) : null}
+
+      {mission.team.length > 0 ? (
+        <Section title="Team">
+          <TeamSection mission={mission} />
+        </Section>
+      ) : null}
+
+      {mission.execution ? (
+        <Section title="Progress">
+          <ProgressSection mission={mission} />
+        </Section>
+      ) : null}
+
+      {mission.execution ? (
+        <Section title="Execution spend">
+          <ExecutionSpend mission={mission} />
+        </Section>
+      ) : null}
+
+      {mission.report && rootTaskHref ? (
+        <Section title="Report">
+          <Link to={`${rootTaskHref}${buildDocumentAnnotationHash({ documentKey: "report", threadId: null, commentId: null })}`} className="text-sm underline underline-offset-4">Read the mission report</Link>
+        </Section>
+      ) : null}
 
       <Section title="Planning spend">
         <p className="text-sm">

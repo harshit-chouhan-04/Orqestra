@@ -124,10 +124,10 @@ import {
 import { managedAgentProfileService } from "./managed-agent-profiles.js";
 import { CEO_HIRING_DENIAL_KEY, ceoHiringDenial } from "../lib/agent-permissions.js";
 import { remoteAgentProfileService } from "./remote-agent-profiles.js";
-import { MISSION_ROOT_ORIGIN_KIND, MISSION_STEP_ORIGIN_KIND } from "@paperclipai/shared";
+import { MISSION_NODE_ORIGIN_KIND, MISSION_ROOT_ORIGIN_KIND, MISSION_STEP_ORIGIN_KIND } from "@paperclipai/shared";
 
 function isMissionIssueOriginKind(originKind: string | null | undefined): boolean {
-  return originKind === MISSION_ROOT_ORIGIN_KIND || originKind === MISSION_STEP_ORIGIN_KIND;
+  return originKind === MISSION_ROOT_ORIGIN_KIND || originKind === MISSION_STEP_ORIGIN_KIND || originKind === MISSION_NODE_ORIGIN_KIND;
 }
 
 const EXPORT_READ_CONCURRENCY = 8;

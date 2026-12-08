@@ -11,6 +11,8 @@ export const missionsApi = {
     api.post<MissionView>(`${base(companyId)}/${missionId}/cancel`, { expectedPhaseVersion }),
   retry: (companyId: string, missionId: string, expectedPhaseVersion: number) =>
     api.post<MissionView>(`${base(companyId)}/${missionId}/retry`, { expectedPhaseVersion }),
+  launch: (companyId: string, missionId: string, body: { expectedPhaseVersion: number; executionBudgetCents: number; acknowledgeUnpricedWork: boolean }) =>
+    api.post<MissionView>(`${base(companyId)}/${missionId}/launch`, body),
   resume: (companyId: string, missionId: string, expectedPhaseVersion: number, planningBudgetCents?: number) =>
     api.post<MissionView>(`${base(companyId)}/${missionId}/resume`, {
       expectedPhaseVersion,

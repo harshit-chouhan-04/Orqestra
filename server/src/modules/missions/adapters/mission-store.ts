@@ -1,11 +1,13 @@
 import { and, asc, desc, eq, inArray, isNotNull, lte, notInArray, sql } from "drizzle-orm";
-import { companyMissionSettings, missionProposals, missions, type Db } from "@paperclipai/db";
+import { companyMissionSettings, missionNodes, missionProposals, missionRoles, missions, type Db } from "@paperclipai/db";
 import { MISSION_TERMINAL_PHASES } from "@paperclipai/shared";
 
 export type MissionRow = typeof missions.$inferSelect;
 export type MissionInsert = typeof missions.$inferInsert;
 export type MissionPatch = Partial<Omit<MissionInsert, "id" | "companyId" | "createdAt">>;
 export type MissionProposalRow = typeof missionProposals.$inferSelect;
+export type MissionRoleRow = typeof missionRoles.$inferSelect;
+export type MissionNodeRow = typeof missionNodes.$inferSelect;
 type Client = Pick<Db, "select" | "insert" | "update" | "execute">;
 
 const terminal = [...MISSION_TERMINAL_PHASES];
@@ -132,6 +134,35 @@ export function missionStore(db: Client) {
         eq(missionProposals.status, "rejected"),
       )).orderBy(desc(missionProposals.createdAt)).limit(1);
       return row ?? null;
+    },
+
+    async roles(missionId: string): Promise<MissionRoleRow[]> {
+      return db.select().from(missionRoles).where(eq(missionRoles.missionId, missionId)).orderBy(asc(missionRoles.createdAt), asc(missionRoles.roleKey));
+    },
+
+    async insertRoles(rows: Array<typeof missionRoles.$inferInsert>): Promise<void> {
+      if (rows.length) await db.insert(missionRoles).values(rows).onConflictDoNothing();
+    },
+
+    /** Compare-and-set on the role's status (and, for a stale claim, that it was last updated at or before `updatedBefore`). */
+    async updateRole(id: string, fromStatus: string, patch: Partial<typeof missionRoles.$inferInsert>, now: Date, updatedBefore?: Date): Promise<boolean> {
+      const rows = await db.update(missionRoles).set({ ...patch, updatedAt: now })
+        .where(and(eq(missionRoles.id, id), eq(missionRoles.status, fromStatus),
+          updatedBefore ? lte(missionRoles.updatedAt, updatedBefore) : undefined))
+        .returning({ id: missionRoles.id });
+      return rows.length > 0;
+    },
+
+    async nodes(missionId: string): Promise<MissionNodeRow[]> {
+      return db.select().from(missionNodes).where(eq(missionNodes.missionId, missionId)).orderBy(asc(missionNodes.position));
+    },
+
+    async insertNodes(rows: Array<typeof missionNodes.$inferInsert>): Promise<void> {
+      if (rows.length) await db.insert(missionNodes).values(rows).onConflictDoNothing();
+    },
+
+    async setNodeIssue(id: string, issueId: string): Promise<void> {
+      await db.update(missionNodes).set({ issueId }).where(eq(missionNodes.id, id));
     },
 
     async companySettings(companyId: string): Promise<{ settings: Record<string, unknown>; version: number }> {

@@ -1,13 +1,15 @@
-# Missions (M1: planning only)
+# Missions
 
-A mission turns one prompt into a plan the board approves:
+A mission turns one prompt into a plan the board approves (M1), and then runs it (M2):
 
-prompt → brief → capability snapshot → workforce proposal → validated task graph → cost estimate → approval.
+prompt → brief → capability snapshot → workforce proposal → validated task graph → cost estimate → approval
+→ launch → staffing → tasks → execution → report.
 
-M1 stops at an approved plan. Nothing is hired and no planned work starts.
-Missions are an experimental feature behind `enableMissions` (Instance settings
-→ Experimental). The code and its tests are the source of truth; see
-`doc/plans/2026-12-07-orqestra-missions-m1.md` for the decisions behind it.
+Approving a plan spends nothing. Work starts only when the board launches the
+mission with an execution budget. Missions are an experimental feature behind
+`enableMissions` (Instance settings → Experimental). The code and its tests are
+the source of truth; see `doc/plans/2026-12-07-orqestra-missions-m1.md` and
+`doc/plans/2026-12-08-orqestra-missions-m2.md` for the decisions behind it.
 
 ## Where it lives
 
@@ -15,7 +17,7 @@ Missions are an experimental feature behind `enableMissions` (Instance settings
 | --- | --- |
 | Module (domain, application, adapters) | `server/src/modules/missions/` |
 | HTTP routes | `server/src/routes/missions.ts` |
-| Tables | `missions`, `mission_proposals`, `company_mission_settings` (`packages/db/src/schema/`) |
+| Tables | `missions`, `mission_proposals`, `mission_roles`, `mission_nodes`, `company_mission_settings` (`packages/db/src/schema/`) |
 | Shared contracts and validators | `packages/shared/src/missions.ts` |
 | Strategist built-in agent | `server/src/built-ins/agents/strategist/AGENTS.md`, definition in `services/built-in-agents.ts` |
 | Board UI | `ui/src/pages/Missions.tsx` |
@@ -40,6 +42,13 @@ A mission adds no parallel task, approval, or execution system:
 - **Budgets.** In created-project mode, the planning budget is a lifetime hard stop
   on the mission's project, with a per-run reservation. In attach mode the cap is
   checked before each step but not enforced mid-run (a soft cap).
+- **Hiring.** A launched mission hires each `hire` role through the normal
+  lifecycle (`requestHire`) and, when the organization requires it, one
+  `hire_agent` approval per agent in the Approvals inbox.
+- **Tasks and dependencies.** Each plan node becomes an ordinary visible task
+  (`mission_node`) under the root task, assigned to its role's agent, with the
+  node's dependencies as `blocks` relations. Agents check tasks out as usual; the
+  dependency wakeup and its backstop wake blocked tasks when their blockers are done.
 - **Activity and live updates.** Mutations log activity with entity type `mission`.
   The UI invalidates mission queries on those events.
 - **Delivery work.** The reconciler runs on the `missions` delivery queue, woken by
@@ -48,8 +57,9 @@ A mission adds no parallel task, approval, or execution system:
 ## Lifecycle
 
 `initializing → awaiting_strategist → understanding → (clarifying) → planning →
-awaiting_approval → approved`, with `blocked`, `paused`, `cancelled` and `failed`
-as stops. `decideMission` in `domain/state-machine.ts` holds every transition.
+awaiting_approval → approved → staffing → executing → completed`, with
+`blocked`, `paused`, `cancelled` and `failed` as stops. `completed`,
+`cancelled` and `failed` are terminal; an approved mission waits for Launch. `decideMission` in `domain/state-machine.ts` holds every transition.
 `application/reconcile.ts` applies a decision under a row lock with a
 compare-and-set on `phase_version`. A pass that would change nothing writes nothing.
 
@@ -60,6 +70,46 @@ The Strategist runs a step only when every guard holds:
 - it has a monthly budget with a hard stop;
 - it has run limits (timeout, turn cap, daily cost, concurrency);
 - its spending class can be bounded. `unpriced` models are refused.
+
+## Execution (M2)
+
+**Launch** (`POST /companies/:id/missions/:id/launch`, board, budget permission):
+`expectedPhaseVersion`, `executionBudgetCents`, and `acknowledgeUnpricedWork`,
+which is required when the estimate is not `complete`. Launch is refused over
+the mission's execution cap, and for missions attached to an existing project,
+whose budget belongs to its owner. Launch records one `mission_roles` row per role
+and one `mission_nodes` row per node (in dependency order). It raises the
+project's lifetime hard stop to planning spend plus the execution budget, with
+the `executionRunReservationCents` reservation.
+
+**Staffing.** A `reuse` role is ready when its agent can take work. A `hire`
+role is claimed (`pending → hiring`) before the hire. The hired agent carries
+`metadata.missionId` and `metadata.missionRoleKey`, so a retry after a crash
+adopts it instead of hiring twice. The hire's configuration comes from settings,
+never from the model:
+- the adapter and model the plan resolved, on the legacy runner;
+- the source agent's company secret references and non-secret flags (a person's
+  own secret or an inline key is never copied, and such a source is refused);
+- the Strategist's run limits, and a `roleMonthlyBudgetCents` monthly hard stop.
+
+The spending class is predicted again from the final configuration. A hire whose
+class differs from the approved estimate stops the mission as
+`role_spending_class_changed`. Tasks are created only once every role is ready.
+
+**Progress.** The reconciler reads the node tasks:
+- every task `done` → `completed`: a `report` document on the root task, and the
+  root task `done`;
+- the project paused by its hard stop → `paused` (`execution_budget_reached`). The
+  board raises the budget from the project's budget incident, and the mission
+  continues on its own. The mission's Resume refuses this stop;
+- a task cancelled or missing → `blocked` (`node_cancelled`);
+- a verification task the verifier blocked after its inputs were done → `blocked`
+  (`verification_failed`). A person reviews it; there is no automatic rework;
+- no task change for `stallTimeoutHours` → `blocked` (`stalled`).
+
+Retry restarts from the stop's phase. In staffing, it hires or checks the failed
+roles again. **Cancel** cancels the open tasks and withdraws open hire approvals.
+Hired agents stay and are idle; they run only when work wakes them.
 
 ## Strategist protocol
 
@@ -75,11 +125,15 @@ step task. It is validated against the schemas and the mission rules. A rejected
 proposal returns `422` with its `issues`. If the same run sends the same accepted
 proposal again, it gets the first answer back.
 
-## Not in M1
+## Not in M2
 
-- Hiring the proposed workforce.
-- Decomposing the approved plan into work. `POST /issues/:id/accepted-plan-decompositions`
-  refuses a mission root task with `409 mission_plan_decomposition_managed`.
-- Exporting missions. Company export skips mission root and step tasks with a warning.
+- Generic plan decomposition. `POST /issues/:id/accepted-plan-decompositions`
+  refuses a mission root task with `409 mission_plan_decomposition_managed`; the
+  mission creates its own tasks.
+- Exporting missions. Company export skips mission root, step and node tasks with a warning.
+- Launching a mission attached to an existing project.
+- Re-planning after launch, automatic rework, changing roles during execution, a
+  batch hire approval, skills for hired agents, and publishing deliverables
+  outside Paperclip.
 - Checking billing after a run, model choice through AI connection bindings, and a
   mission-planning skill in the skills catalog.

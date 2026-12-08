@@ -18,6 +18,7 @@ const mockMissions = vi.hoisted(() => ({
   cancel: vi.fn(),
   retry: vi.fn(),
   resume: vi.fn(),
+  launch: vi.fn(),
   context: vi.fn(),
   submitBrief: vi.fn(),
   submitPlan: vi.fn(),
@@ -101,6 +102,26 @@ describe("mission routes", () => {
     const res = await request(await createApp(board())).post(`/api/companies/${companyId}/missions/${missionId}/cancel`).send({ expectedPhaseVersion: 1 });
     expect(res.status).toBe(409);
     expect(res.body).toMatchObject({ details: { code: "mission_phase_stale" } });
+  });
+
+  it("launches an approved mission for a board user and validates the execution budget first", async () => {
+    mockMissions.launch.mockResolvedValue({ id: missionId, phase: "staffing" });
+    const body = { expectedPhaseVersion: 7, executionBudgetCents: 2_000 };
+    const res = await request(await createApp(board())).post(`/api/companies/${companyId}/missions/${missionId}/launch`).send(body);
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(mockMissions.launch).toHaveBeenCalledWith(expect.objectContaining({
+      companyId, missionId, expectedPhaseVersion: 7, executionBudgetCents: 2_000, acknowledgeUnpricedWork: false,
+      userId: "board-user", canManageBudgets: expect.any(Boolean),
+    }));
+
+    mockMissions.launch.mockClear();
+    const zero = await request(await createApp(board())).post(`/api/companies/${companyId}/missions/${missionId}/launch`).send({ ...body, executionBudgetCents: 0 });
+    expect(zero.status).toBe(400);
+    const agentRes = await request(await createApp(agentActor())).post(`/api/companies/${companyId}/missions/${missionId}/launch`).send(body);
+    expect(agentRes.status).toBe(403);
+    const other = await request(await createApp(board([otherCompanyId]))).post(`/api/companies/${companyId}/missions/${missionId}/launch`).send(body);
+    expect(other.status).toBe(403);
+    expect(mockMissions.launch).not.toHaveBeenCalled();
   });
 
   it("accepts step proposals only from an agent, and answers a rejected one with 422 and its issues", async () => {

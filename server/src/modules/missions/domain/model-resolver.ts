@@ -24,6 +24,8 @@ export interface ModelCandidate {
   spendingClass: MissionSpendingClass;
   /** Blended price per million tokens in cents, when priced. */
   pricePerMillionCents: number | null;
+  /** M2: the existing agent this model was seen on; a hire copies its credential bindings. */
+  sourceAgentId?: string;
 }
 
 export type ModelResolution =

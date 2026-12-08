@@ -81,6 +81,13 @@ export const missions = pgTable(
     approvedAt: timestamp("approved_at", { withTimezone: true }),
     approvedByUserId: text("approved_by_user_id"),
     cancelledAt: timestamp("cancelled_at", { withTimezone: true }),
+    /** M2: the execution budget the board set at launch, on top of planning spend. */
+    executionBudgetCents: integer("execution_budget_cents"),
+    /** M2: project spend when the mission launched, so execution spend excludes planning. */
+    launchSpendBaselineCents: text("launch_spend_baseline_cents"),
+    launchedAt: timestamp("launched_at", { withTimezone: true }),
+    launchedByUserId: text("launched_by_user_id"),
+    completedAt: timestamp("completed_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
@@ -90,7 +97,7 @@ export const missions = pgTable(
     rootIssueUq: uniqueIndex("missions_root_issue_uq").on(table.rootIssueId),
     companyPhaseIdx: index("missions_company_phase_idx").on(table.companyId, table.phase, table.createdAt),
     dueIdx: index("missions_next_check_idx").on(table.nextCheckAt)
-      .where(sql`${table.nextCheckAt} is not null and ${table.phase} not in ('approved', 'cancelled', 'failed')`),
+      .where(sql`${table.nextCheckAt} is not null and ${table.phase} not in ('completed', 'cancelled', 'failed')`),
     stepIssueIdx: index("missions_current_step_issue_idx").on(table.currentStepIssueId)
       .where(sql`${table.currentStepIssueId} is not null`),
     projectCompanyFk: foreignKey({
@@ -149,5 +156,77 @@ export const missionProposals = pgTable(
       .on(table.missionId, table.stepSequence)
       .where(sql`${table.status} = 'accepted'`),
     runPayloadUq: uniqueIndex("mission_proposals_run_payload_uq").on(table.missionId, table.runId, table.payloadSha256),
+  }),
+);
+
+/**
+ * M2: one row per role of a launched mission. Claimed before a hire, so a
+ * retried reconcile pass never hires the same role twice; the hired agent also
+ * carries `metadata.missionId` and `metadata.missionRoleKey` for crash recovery.
+ */
+export const missionRoles = pgTable(
+  "mission_roles",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id").notNull().references(() => companies.id),
+    missionId: uuid("mission_id").notNull(),
+    roleKey: text("role_key").notNull(),
+    mode: text("mode").notNull(),
+    /** pending | hiring | awaiting_approval | ready | failed */
+    status: text("status").notNull().default("pending"),
+    agentId: uuid("agent_id"),
+    hireApprovalId: uuid("hire_approval_id"),
+    /** The spending class shown in the approved estimate. */
+    expectedSpendingClass: text("expected_spending_class"),
+    failureCode: text("failure_code"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => ({
+    missionRoleUq: uniqueIndex("mission_roles_mission_role_uq").on(table.missionId, table.roleKey),
+    missionCompanyFk: foreignKey({
+      columns: [table.companyId, table.missionId],
+      foreignColumns: [missions.companyId, missions.id],
+      name: "mission_roles_mission_company_fk",
+    }),
+    agentCompanyFk: foreignKey({
+      columns: [table.companyId, table.agentId],
+      foreignColumns: [agents.companyId, agents.id],
+      name: "mission_roles_agent_company_fk",
+    }),
+  }),
+);
+
+/**
+ * M2: one row per task-graph node of a launched mission, pointing at the
+ * ordinary task created for it. The reconciler reads progress through it.
+ */
+export const missionNodes = pgTable(
+  "mission_nodes",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id").notNull().references(() => companies.id),
+    missionId: uuid("mission_id").notNull(),
+    nodeKey: text("node_key").notNull(),
+    kind: text("kind").notNull(),
+    roleKey: text("role_key").notNull(),
+    /** Topological position: blockers always have a lower position. */
+    position: integer("position").notNull(),
+    issueId: uuid("issue_id"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => ({
+    missionNodeUq: uniqueIndex("mission_nodes_mission_node_uq").on(table.missionId, table.nodeKey),
+    issueUq: uniqueIndex("mission_nodes_issue_uq").on(table.issueId).where(sql`${table.issueId} is not null`),
+    missionCompanyFk: foreignKey({
+      columns: [table.companyId, table.missionId],
+      foreignColumns: [missions.companyId, missions.id],
+      name: "mission_nodes_mission_company_fk",
+    }),
+    issueCompanyFk: foreignKey({
+      columns: [table.companyId, table.issueId],
+      foreignColumns: [issues.companyId, issues.id],
+      name: "mission_nodes_issue_company_fk",
+    }),
   }),
 );

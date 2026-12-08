@@ -1,7 +1,7 @@
 import { isMissionTerminalPhase, type MissionPhase } from "@paperclipai/shared";
 import { resumeTarget, retryTarget } from "../domain/state-machine.js";
 import { MissionError, type MissionPatch, type MissionRecord, type MissionUnitOfWork } from "./ports.js";
-import { missionSettingsOf } from "./reconcile.js";
+import { missionSettingsOf, withdrawOpenHires } from "./reconcile.js";
 
 interface CommandInput {
   companyId: string;
@@ -29,7 +29,22 @@ async function command(
     if (!next) throw new MissionError("conflict", "mission_version_conflict", "The mission changed since it was read");
     if (patch.phase === "cancelled") {
       if (mission.currentStepIssueId) await tx.setIssueStatus(mission.companyId, mission.currentStepIssueId, "cancelled");
+      // Cancel stops the work, not the agents: open node tasks are cancelled, hired agents stay idle.
+      for (const node of await tx.listMissionNodes(mission.companyId, mission.id)) {
+        if (node.issueId && node.status && node.status !== "done" && node.status !== "cancelled") {
+          await tx.setIssueStatus(mission.companyId, node.issueId, "cancelled");
+        }
+      }
       await tx.setIssueStatus(mission.companyId, mission.rootIssueId, "cancelled");
+    }
+    if (patch.phase === "staffing") {
+      // Retrying staffing hires or checks the failed roles again.
+      for (const role of await tx.missionRoles(mission.id)) {
+        if (role.status !== "failed") continue;
+        await tx.updateMissionRole(role.id, "failed", role.mode === "hire"
+          ? { status: "pending", agentId: null, hireApprovalId: null, failureCode: null }
+          : { status: "pending", failureCode: null }, input.now);
+      }
     }
     await tx.logActivity({
       companyId: mission.companyId,
@@ -46,6 +61,7 @@ async function command(
     for (const id of [result.previous.clarificationInteractionId, result.previous.approvalInteractionId]) {
       if (id) await uow.root.withdrawInteraction(result.next.companyId, result.next.rootIssueId, id, "Mission cancelled");
     }
+    if (result.previous.launchedAt) await withdrawOpenHires(uow.root, result.previous, "Mission cancelled", input.userId);
   }
   return result.next;
 }
@@ -79,6 +95,11 @@ export function resumeMission(uow: MissionUnitOfWork, input: CommandInput & { pl
   return command(uow, input, "mission.resumed", async (mission) => {
     const target = resumeTarget(mission.phase as MissionPhase, mission.resumePhase as never);
     if (!target) throw new MissionError("conflict", "mission_not_paused", "Only a paused mission can be resumed");
+    if (mission.stopCode === "execution_budget_reached") {
+      // The decision to spend more is recorded on the project's budget incident; the mission follows it.
+      throw new MissionError("conflict", "mission_resume_via_budget_incident",
+        "Raise the execution budget from the project's budget incident; the mission resumes on its own");
+    }
     const patch: MissionPatch = { phase: target, stopCode: null, resumePhase: null, ...clearedStep };
     if (input.planningBudgetCents !== undefined && input.planningBudgetCents !== mission.planningBudgetCents) {
       if (!input.canManageBudgets) throw new MissionError("forbidden", "mission_budget_permission", "Changing the planning budget needs budget permission");

@@ -1,9 +1,9 @@
 import { z } from "zod";
 
 /**
- * Orqestra Missions (M1): prompt -> brief -> workforce proposal -> task graph
- * -> cost estimate -> approved plan. M1 plans only; it never hires workers or
- * executes tasks. These contracts are shared by the server mission module, the
+ * Orqestra Missions. M1: prompt -> brief -> workforce proposal -> task graph
+ * -> cost estimate -> approved plan. M2: launch -> staff the roles -> create
+ * the tasks -> run under the execution budget -> report. These contracts are shared by the server mission module, the
  * Strategist's proposal endpoints and the board UI.
  *
  * Every schema that validates model output is `.strict()` and bounded, so a
@@ -22,6 +22,9 @@ export const MISSION_PHASES = [
   "planning",
   "awaiting_approval",
   "approved",
+  "staffing",
+  "executing",
+  "completed",
   "blocked",
   "paused",
   "cancelled",
@@ -29,7 +32,7 @@ export const MISSION_PHASES = [
 ] as const;
 export type MissionPhase = (typeof MISSION_PHASES)[number];
 
-export const MISSION_TERMINAL_PHASES = ["approved", "cancelled", "failed"] as const satisfies readonly MissionPhase[];
+export const MISSION_TERMINAL_PHASES = ["completed", "cancelled", "failed"] as const satisfies readonly MissionPhase[];
 export type MissionTerminalPhase = (typeof MISSION_TERMINAL_PHASES)[number];
 
 /** Phases a blocked or paused mission may return to. */
@@ -38,6 +41,8 @@ export const MISSION_RESUME_PHASES = [
   "understanding",
   "planning",
   "awaiting_approval",
+  "staffing",
+  "executing",
 ] as const satisfies readonly MissionPhase[];
 export type MissionResumePhase = (typeof MISSION_RESUME_PHASES)[number];
 
@@ -91,6 +96,16 @@ export const MISSION_STOP_CODES = [
   "planning_budget_exhausted",
   "budget_hard_stop",
   "project_archived",
+  // M2: staffing and execution.
+  "role_model_unset",
+  "role_spending_class_changed",
+  "role_hire_rejected",
+  "role_agent_unavailable",
+  "role_hire_failed",
+  "execution_budget_reached",
+  "node_cancelled",
+  "verification_failed",
+  "stalled",
 ] as const;
 export type MissionStopCode = (typeof MISSION_STOP_CODES)[number];
 
@@ -296,6 +311,9 @@ export const missionSettingsOverrideSchema = z.object({
   strategistMaxConcurrentRuns: z.number().int().min(1).max(10).optional(),
   strategistSetupTimeoutHours: z.number().int().min(1).max(24 * 60).optional(),
   maxActiveMissionsPerCompany: z.number().int().min(1).max(1_000).optional(),
+  roleMonthlyBudgetCents: cents(10_000_000).optional(),
+  executionRunReservationCents: cents(1_000_000).optional(),
+  stallTimeoutHours: z.number().int().min(1).max(24 * 60).optional(),
   requirePricedModelsForRoles: z.boolean().optional(),
   modelPreferences: missionModelPreferencesSchema.optional(),
 }).strict();
@@ -312,6 +330,12 @@ export interface MissionSettings {
   strategistMaxConcurrentRuns: number;
   strategistSetupTimeoutHours: number;
   maxActiveMissionsPerCompany: number;
+  /** Monthly hard stop on each agent a mission hires. */
+  roleMonthlyBudgetCents: number;
+  /** Per-run reservation on the mission project once it executes. */
+  executionRunReservationCents: number;
+  /** No node task changes for this long stops the mission as `stalled`. */
+  stallTimeoutHours: number;
   requirePricedModelsForRoles: boolean;
   modelPreferences: Required<{ [K in MissionModelTier]: MissionModelPreference[] }>;
 }
@@ -328,6 +352,9 @@ export const MISSION_SETTINGS_DEFAULTS: MissionSettings = {
   strategistMaxConcurrentRuns: 2,
   strategistSetupTimeoutHours: 168,
   maxActiveMissionsPerCompany: 10,
+  roleMonthlyBudgetCents: 5_000,
+  executionRunReservationCents: 150,
+  stallTimeoutHours: 72,
   requirePricedModelsForRoles: false,
   modelPreferences: { frontier: [], strong: [], fast: [] },
 };
@@ -386,6 +413,15 @@ export const resumeMissionSchema = z.object({
   expectedPhaseVersion: z.number().int().min(0),
   planningBudgetCents: cents(1_000_000).optional(),
 }).strict();
+
+/** Starts execution of an approved plan (M2). Approving a plan never spends money; launching does. */
+export const launchMissionSchema = z.object({
+  expectedPhaseVersion: z.number().int().min(0),
+  executionBudgetCents: cents(100_000_000).refine((value) => value > 0, "The execution budget must be more than zero"),
+  /** Required when the estimate is `partial`: some roles' cost is not known in advance. */
+  acknowledgeUnpricedWork: z.boolean().default(false),
+}).strict();
+export type LaunchMission = z.infer<typeof launchMissionSchema>;
 
 export const cancelMissionSchema = z.object({
   expectedPhaseVersion: z.number().int().min(0),
@@ -468,6 +504,44 @@ export interface MissionSummary {
   updatedAt: string;
 }
 
+export const MISSION_ROLE_STAFFING_STATUSES = ["pending", "hiring", "awaiting_approval", "ready", "failed"] as const;
+export type MissionRoleStaffingStatus = (typeof MISSION_ROLE_STAFFING_STATUSES)[number];
+
+export interface MissionTeamRoleView {
+  roleKey: string;
+  title: string;
+  mode: "reuse" | "hire";
+  status: MissionRoleStaffingStatus;
+  agentId: string | null;
+  agentName: string | null;
+  hireApprovalId: string | null;
+  spendingClass: MissionSpendingClass | null;
+  failureCode: MissionStopCode | null;
+}
+
+export interface MissionNodeView {
+  nodeKey: string;
+  title: string;
+  kind: MissionNodeKind;
+  roleKey: string;
+  issueId: string | null;
+  identifier: string | null;
+  status: string | null;
+  assigneeAgentId: string | null;
+}
+
+export interface MissionExecutionView {
+  budgetCents: number;
+  /** Exact ledger value of the mission project's spend after launch, as a decimal string of cents. */
+  spentCents: string;
+  includesUnpricedUsage: boolean;
+  accountingPending: boolean;
+  /** The project is paused by its hard stop. */
+  budgetPaused: boolean;
+  launchedAt: string;
+  completedAt: string | null;
+}
+
 export interface MissionView extends MissionSummary {
   prompt: string;
   goalId: string;
@@ -493,6 +567,14 @@ export interface MissionView extends MissionSummary {
   currency: "USD";
   approvedAt: string | null;
   terminalAt: string | null;
+  /** M2: present once the mission is launched. */
+  team: MissionTeamRoleView[];
+  nodes: MissionNodeView[];
+  execution: MissionExecutionView | null;
+  /** The `report` document on the root task, once the mission completed. */
+  report: { documentKey: "report"; issueId: string } | null;
+  /** Why Launch is not available, or null when it is. */
+  launchBlockers: string[];
 }
 
 export interface MissionContext {
