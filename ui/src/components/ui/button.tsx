@@ -20,6 +20,8 @@ const buttonVariants = cva(
         ghost:
           "hover:bg-accent hover:text-accent-foreground dark:hover:bg-accent/50",
         link: "text-primary underline-offset-4 hover:underline",
+        /** Orqestra consumer pages: the brand accent for the one primary action. */
+        orq: "bg-orq-accent text-orq-accent-foreground hover:bg-orq-accent/90",
       },
       size: {
         default: "h-10 px-4 py-2 has-[>svg]:px-3",

@@ -442,6 +442,18 @@ export function InstanceExperimentalSettings() {
         />
 
         <ExperimentalToggleCard
+          title="Orqestra home"
+          description="A simpler home for Missions: describe what you need, review a plain-language plan, start work and collect the results. Works only while Missions is on."
+          footnote="Adds Home, My Work, Discover and Team to the sidebar. Every other page stays where it is."
+          checked={experimentalQuery.data?.enableOrqestraHome === true}
+          onCheckedChange={(checked) => toggleMutation.mutate({ enableOrqestraHome: checked })}
+          disabled={toggleMutation.isPending}
+          settingKey="enableOrqestraHome"
+          managed={managedKeys.enableOrqestraHome}
+          ariaLabel="Toggle Orqestra home experimental setting"
+        />
+
+        <ExperimentalToggleCard
           title="Durable app actions (MCP Tasks)"
           description="Let connected apps run long actions, such as CI runs or deploys, as tasks Paperclip keeps track of. If an action outlasts a call, a restart, or a deploy, the agent collects the result later and the work is never started twice."
           footnote="Applies to apps that support MCP Tasks. Turning this off stops new tasks; apps then answer as before."

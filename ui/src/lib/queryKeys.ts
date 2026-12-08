@@ -596,6 +596,10 @@ export const queryKeys = {
     list: (companyId: string) => ["missions", companyId] as const,
     detail: (companyId: string, id: string) => ["missions", companyId, "detail", id] as const,
     settings: (companyId: string) => ["missions", companyId, "settings"] as const,
+    /** A document (brief, plan, report) on a mission's root task. */
+    document: (companyId: string, issueId: string, key: string) => ["missions", companyId, "document", issueId, key] as const,
+    /** The files and documents a mission's own project produced. */
+    deliverables: (companyId: string, projectId: string) => ["missions", companyId, "deliverables", projectId] as const,
   },
   responsibilities: {
     /** Every responsibilities read; invalidate this after any area mutation. */

@@ -308,6 +308,14 @@ export const INSTANCE_FEATURE_CATALOG: Record<InstanceFeatureKey, FeatureCatalog
     cloudDefault: false,
     selfHostedDefault: false,
   },
+  enableOrqestraHome: {
+    title: "Orqestra home",
+    description:
+      "A simpler, outcome-first home for Missions: describe what you need, review a plain-language plan, start work and collect results. Requires Missions.",
+    tier: "managed",
+    cloudDefault: false,
+    selfHostedDefault: false,
+  },
   enableMissions: {
     title: "Missions",
     description:

@@ -110,6 +110,7 @@ export interface InstanceExperimentalSettings {
   enableSmokeLab: boolean;
   enableBuiltInAgents: boolean;
   enableMissions: boolean;
+  enableOrqestraHome: boolean;
   enableBetaSkills: boolean;
   enableSummaries: boolean;
   enableStatusCards: boolean;

@@ -1,0 +1,107 @@
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { CheckCircle2, Circle, CircleDashed, Loader2, XCircle } from "lucide-react";
+import type { MissionTeamRoleView, MissionView } from "@paperclipai/shared";
+import { approvalsApi } from "../../api/approvals";
+import { ApiError } from "../../api/client";
+import { queryKeys } from "../../lib/queryKeys";
+import { issueUrl } from "../../lib/utils";
+import { stepCounts, stepStatusLabel, TEAM_MEMBER_STATUS_LABEL } from "../../lib/orqestra/status";
+import { Link } from "@/lib/router";
+import { Button } from "@/components/ui/button";
+
+function StepIcon({ status }: { status: string | null }) {
+  if (status === "done") return <CheckCircle2 className="size-5 text-orq-success" aria-hidden="true" />;
+  if (status === "in_progress" || status === "in_review") return <Loader2 className="size-5 text-orq-accent motion-safe:animate-spin" aria-hidden="true" />;
+  if (status === "cancelled") return <XCircle className="size-5 text-orq-ink-muted" aria-hidden="true" />;
+  if (status === "todo") return <Circle className="size-5 text-orq-accent" aria-hidden="true" />;
+  return <CircleDashed className="size-5 text-orq-ink-muted" aria-hidden="true" />;
+}
+
+/** Every step with its real status. Counts, never percentages. */
+export function StepList({ mission }: { mission: MissionView }) {
+  const counts = stepCounts(mission);
+  const names = new Map(mission.team.map((role) => [role.roleKey, role.agentName ?? role.title]));
+  const started = mission.nodes.some((node) => node.issueId);
+  return (
+    <div className="space-y-4">
+      <p className="text-base text-orq-ink">
+        {started
+          ? <><span className="font-semibold">{counts.done} of {counts.total}</span> steps done{counts.active ? `, ${counts.active} in progress` : ""}.</>
+          : "Steps begin once your whole team is ready."}
+      </p>
+      <ol className="divide-y divide-orq-border rounded-xl border border-orq-border bg-orq-raised">
+        {mission.nodes.map((node) => (
+          <li key={node.nodeKey} className="flex items-start gap-3 p-4">
+            <StepIcon status={node.status} />
+            <div className="min-w-0 flex-1 space-y-0.5">
+              <p className="text-base text-orq-ink">{node.title}</p>
+              <p className="text-sm text-orq-ink-muted">
+                {stepStatusLabel(node.issueId ? node.status : null)} · {names.get(node.roleKey) ?? "A specialist"}
+              </p>
+            </div>
+            {node.issueId ? (
+              <Link
+                to={issueUrl({ id: node.issueId, identifier: node.identifier })}
+                className="orq-focus shrink-0 rounded-md text-sm text-orq-accent hover:underline"
+                disableIssueQuicklook
+              >
+                Details
+              </Link>
+            ) : null}
+          </li>
+        ))}
+      </ol>
+    </div>
+  );
+}
+
+function errorText(error: unknown): string {
+  return error instanceof ApiError || error instanceof Error ? error.message : "Something went wrong.";
+}
+
+function HireDecision({ mission, role }: { mission: MissionView; role: MissionTeamRoleView }) {
+  const queryClient = useQueryClient();
+  const decide = useMutation({
+    mutationFn: (approve: boolean) => (approve
+      ? approvalsApi.approve(role.hireApprovalId!)
+      : approvalsApi.reject(role.hireApprovalId!, "Declined from the request page")),
+    onSettled: () => {
+      queryClient.invalidateQueries({ queryKey: queryKeys.missions.detail(mission.companyId, mission.id) });
+      // Every approvals list of the company (any status filter).
+      queryClient.invalidateQueries({ queryKey: ["approvals", mission.companyId] });
+    },
+  });
+  if (decide.isSuccess) {
+    return <p className="text-sm text-orq-ink-muted">{decide.variables ? "Approved. They'll join shortly." : "Declined."}</p>;
+  }
+  return (
+    <div className="space-y-1">
+      <div className="flex flex-wrap gap-2">
+        <Button size="sm" variant="orq" className="min-h-11" disabled={decide.isPending} onClick={() => decide.mutate(true)}>Add to team</Button>
+        <Button size="sm" variant="outline" className="min-h-11" disabled={decide.isPending} onClick={() => decide.mutate(false)}>Decline</Button>
+      </div>
+      {decide.isError ? <p role="alert" className="text-sm text-orq-danger">{errorText(decide.error)}</p> : null}
+    </div>
+  );
+}
+
+/** The team on this request, with the OK each new member needs. */
+export function TeamList({ mission }: { mission: MissionView }) {
+  const roles = mission.team.length ? mission.team : [];
+  if (!roles.length) return null;
+  return (
+    <ul className="grid gap-3 sm:grid-cols-2">
+      {roles.map((role) => (
+        <li key={role.roleKey} className="space-y-3 rounded-xl border border-orq-border bg-orq-raised p-4">
+          <div className="space-y-0.5">
+            <p className="text-base font-medium text-orq-ink">{role.agentName ?? role.title}</p>
+            <p className="text-sm text-orq-ink-muted">
+              {role.title} · {role.mode === "hire" ? "new" : "already on your team"} · {TEAM_MEMBER_STATUS_LABEL[role.status]}
+            </p>
+          </div>
+          {role.status === "awaiting_approval" && role.hireApprovalId ? <HireDecision mission={mission} role={role} /> : null}
+        </li>
+      ))}
+    </ul>
+  );
+}

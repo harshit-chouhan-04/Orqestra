@@ -144,6 +144,7 @@ describe("instance settings service", () => {
       enableGitHubReviewBots: true,
       enableMemoryConnectors: false,
       enableMissions: false,
+      enableOrqestraHome: false,
       enablePaperclipNotebook: false,
       enableGoogleWorkspaceConnector: false,
       enableAwsConnector: true,

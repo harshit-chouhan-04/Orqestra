@@ -188,6 +188,23 @@
   --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-ring: var(--sidebar-ring);
+  /* Orqestra consumer surfaces (DESIGN.md "Consumer surfaces"). Values live in the
+     runtime :root/.dark blocks under the Orqestra marker at the end of this file. */
+  --color-orq-surface: var(--orq-surface);
+  --color-orq-raised: var(--orq-raised);
+  --color-orq-ink: var(--orq-ink);
+  --color-orq-ink-muted: var(--orq-ink-muted);
+  --color-orq-border: var(--orq-border);
+  --color-orq-accent: var(--orq-accent);
+  --color-orq-accent-foreground: var(--orq-accent-foreground);
+  --color-orq-accent-soft: var(--orq-accent-soft);
+  --color-orq-warn: var(--orq-warn);
+  --color-orq-warn-soft: var(--orq-warn-soft);
+  --color-orq-success: var(--orq-success);
+  --color-orq-success-soft: var(--orq-success-soft);
+  --color-orq-danger: var(--orq-danger);
+  --color-orq-danger-soft: var(--orq-danger-soft);
+  --font-orq-display: var(--orq-font-display);
   /* Multiplicative radius ladder (modern shadcn/Tailwind v4 mapping):
      sm/md/lg/xl/2xl/3xl/4xl = 0.6/0.8/1.0/1.4/1.8/2.2/2.6 x the single
      --radius knob (base anchor 0.5rem = 8px; rounded-lg IS the anchor).
@@ -6066,3 +6083,74 @@ html:has(.design-proposal-theme) .agent-markdown-name-field [data-slot="input"],
 }
 .routine-table { min-width: max-content; }
 .routine-table-grid { display: grid; align-items: center; gap: calc(var(--spacing) * 3); }
+
+/* ==========================================================================
+   Orqestra consumer surfaces ("Calm studio")
+   Warm paper neutrals, one deep-teal accent, amber reserved for spending.
+   Light-first; dark follows the app theme. Contrast (WCAG 2.x, measured):
+   ink 16.6:1, ink-muted 7.3:1 (dark 6.9:1), accent on surface 5.2:1
+   (dark 11.8:1), warn 5.0:1, white on accent 5.5:1.
+   ========================================================================== */
+:root {
+  --orq-surface: #faf9f7;
+  --orq-raised: #ffffff;
+  --orq-ink: #1c1917;
+  --orq-ink-muted: #57534e;
+  --orq-border: #e7e5e4;
+  --orq-accent: #0f766e;
+  --orq-accent-foreground: #ffffff;
+  --orq-accent-soft: #f0fdfa;
+  --orq-warn: #b45309;
+  --orq-warn-soft: #fffbeb;
+  --orq-success: #15803d;
+  --orq-success-soft: #f0fdf4;
+  --orq-danger: #b91c1c;
+  --orq-danger-soft: #fef2f2;
+  /* No extra font package: Inter at display sizes, tightened by the recipe below. */
+  --orq-font-display: var(--font-sans);
+  --orq-display-tracking: -0.02em;
+  --orq-reading-width: 45rem;
+  --orq-page-width: 72rem;
+}
+
+.dark {
+  --orq-surface: #1c1917;
+  --orq-raised: #292524;
+  --orq-ink: #faf9f7;
+  --orq-ink-muted: #a8a29e;
+  --orq-border: #44403c;
+  --orq-accent: #5eead4;
+  --orq-accent-foreground: #042f2e;
+  --orq-accent-soft: #0f2e2b;
+  --orq-warn: #fcd34d;
+  --orq-warn-soft: #2d2410;
+  --orq-success: #86efac;
+  --orq-success-soft: #12261a;
+  --orq-danger: #fca5a5;
+  --orq-danger-soft: #2c1515;
+}
+
+.orq-surface {
+  background-color: var(--orq-surface);
+  color: var(--orq-ink);
+}
+
+.orq-display {
+  font-family: var(--orq-font-display);
+  letter-spacing: var(--orq-display-tracking);
+  text-wrap: balance;
+}
+
+.orq-reading {
+  max-inline-size: var(--orq-reading-width);
+}
+
+.orq-page {
+  max-inline-size: var(--orq-page-width);
+}
+
+.orq-focus:focus-visible {
+  outline: 2px solid var(--orq-accent);
+  outline-offset: 2px;
+}
+
