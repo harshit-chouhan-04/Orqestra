@@ -99,6 +99,12 @@ const Artifacts = lazy(() => import("./pages/Artifacts").then((module) => ({ def
 const GoalDetail = lazy(() => import("./pages/GoalDetail").then((module) => ({ default: module.GoalDetail })));
 const Missions = lazy(() => import("./pages/Missions").then((module) => ({ default: module.Missions })));
 const MissionDetail = lazy(() => import("./pages/Missions").then((module) => ({ default: module.MissionDetail })));
+const OrqestraHome = lazy(() => import("./pages/orqestra/OrqestraHome").then((module) => ({ default: module.OrqestraHome })));
+const OrqestraWork = lazy(() => import("./pages/orqestra/OrqestraWork").then((module) => ({ default: module.OrqestraWork })));
+const OrqestraRequest = lazy(() => import("./pages/orqestra/OrqestraRequest").then((module) => ({ default: module.OrqestraRequest })));
+const OrqestraDiscover = lazy(() => import("./pages/orqestra/OrqestraDiscover").then((module) => ({ default: module.OrqestraDiscover })));
+const OrqestraTeam = lazy(() => import("./pages/orqestra/OrqestraTeam").then((module) => ({ default: module.OrqestraTeam })));
+const OrqestraSettings = lazy(() => import("./pages/orqestra/OrqestraSettings").then((module) => ({ default: module.OrqestraSettings })));
 const Approvals = lazy(() => import("./pages/Approvals").then((module) => ({ default: module.Approvals })));
 const ApprovalDetail = lazy(() => import("./pages/ApprovalDetail").then((module) => ({ default: module.ApprovalDetail })));
 const CompanyActivity = lazy(() => import("./pages/audit/CompanyActivity").then((module) => ({ default: module.CompanyActivity })));
@@ -389,6 +395,12 @@ function boardRoutes(streamlinedUiEnabled: boolean, combinedInboxTasksEnabled: b
       <Route path="goals/:goalId" element={<GoalDetail />} />
       <Route path="missions" element={<Missions />} />
       <Route path="missions/:missionId" element={<MissionDetail />} />
+      <Route path="orqestra" element={<OrqestraHome />} />
+      <Route path="orqestra/work" element={<OrqestraWork />} />
+      <Route path="orqestra/work/:missionId" element={<OrqestraRequest />} />
+      <Route path="orqestra/discover" element={<OrqestraDiscover />} />
+      <Route path="orqestra/team" element={<OrqestraTeam />} />
+      <Route path="orqestra/settings" element={<OrqestraSettings />} />
       <Route path="artifacts" element={<Artifacts />} />
       <Route path="approvals" element={<Navigate to="/approvals/pending" replace />} />
       <Route path="approvals/pending" element={<Approvals />} />

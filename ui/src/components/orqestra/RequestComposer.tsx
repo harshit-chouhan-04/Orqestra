@@ -1,0 +1,216 @@
+import { useEffect, useId, useRef, useState } from "react";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { ArrowRight, ChevronDown } from "lucide-react";
+import { MISSION_PROMPT_MAX_LENGTH } from "@paperclipai/shared";
+import { missionsApi } from "../../api/missions";
+import { ApiError } from "../../api/client";
+import { queryKeys } from "../../lib/queryKeys";
+import { createUuid } from "../../lib/uuid";
+import { cn } from "../../lib/utils";
+import { deleteDraft, saveDraft } from "../../lib/orqestra/drafts";
+import { parseDollars } from "../../lib/orqestra/spend";
+import { useNavigate } from "@/lib/router";
+import { Button } from "@/components/ui/button";
+import { Textarea } from "@/components/ui/textarea";
+import { Input } from "@/components/ui/input";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+
+/** The server's minimum prompt length (`createMissionSchema`). */
+export const MIN_REQUEST_LENGTH = 10;
+
+export function requestPromptError(prompt: string): string | null {
+  const length = prompt.trim().length;
+  if (length === 0) return null;
+  if (length < MIN_REQUEST_LENGTH) return "Add a little more detail so your team knows what you need.";
+  if (length > MISSION_PROMPT_MAX_LENGTH) return "That's longer than a request can be. Shorten it a little.";
+  return null;
+}
+
+export interface RequestComposerSeed {
+  prompt: string;
+  /** Set when this request follows up on an earlier one. */
+  followUpOf?: { id: string; title: string } | null;
+  draftId?: string | null;
+}
+
+function errorText(error: unknown): string {
+  return error instanceof ApiError || error instanceof Error ? error.message : "Something went wrong. Try again.";
+}
+
+/**
+ * The request box: describe what you need, optionally set a spending limit,
+ * and send. Sending creates a mission; nothing is spent on the work itself
+ * until the plan is approved and work is started.
+ */
+export function RequestComposer({
+  companyId,
+  seed,
+  examples = [],
+  size = "hero",
+}: {
+  companyId: string;
+  seed?: RequestComposerSeed | null;
+  examples?: readonly string[];
+  size?: "hero" | "compact";
+}) {
+  const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  const fieldId = useId();
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const [prompt, setPrompt] = useState(seed?.prompt ?? "");
+  const [limit, setLimit] = useState("");
+  // Only text the person typed or picked becomes a draft; opening a starting point does not.
+  const [edited, setEdited] = useState(false);
+  const [draftId, setDraftId] = useState(() => seed?.draftId ?? createUuid());
+  // One key per request: a retried send of the same request returns the same request.
+  const [idempotencyKey] = useState(() => `orqestra-${createUuid()}`);
+  const followUpOf = seed?.followUpOf ?? null;
+
+  useEffect(() => {
+    if (!seed) return;
+    setPrompt(seed.prompt);
+    if (seed.draftId) {
+      setDraftId(seed.draftId);
+      setEdited(true);
+    }
+    textareaRef.current?.focus();
+  }, [seed]);
+
+  // Keep the unsent request on this device so a closed tab does not lose it.
+  useEffect(() => {
+    if (!edited) return;
+    const handle = window.setTimeout(() => {
+      saveDraft(companyId, { id: draftId, prompt, updatedAt: new Date().toISOString() });
+    }, 600);
+    return () => window.clearTimeout(handle);
+  }, [companyId, draftId, prompt, edited]);
+
+  const limitCents = limit.trim() ? parseDollars(limit) : null;
+  const limitInvalid = limit.trim() !== "" && (limitCents === null || limitCents <= 0);
+
+  const create = useMutation({
+    mutationFn: () => missionsApi.create(companyId, {
+      prompt: prompt.trim(),
+      idempotencyKey,
+      project: { mode: "create" },
+      ...(limitCents ? { executionBudgetCapCents: limitCents } : {}),
+      ...(followUpOf ? { constraints: [`This follows up on an earlier request, "${followUpOf.title}". Build on its results.`] } : {}),
+    }),
+    onSuccess: (mission) => {
+      deleteDraft(companyId, draftId);
+      queryClient.invalidateQueries({ queryKey: queryKeys.missions.list(companyId) });
+      navigate(`/orqestra/work/${mission.id}`);
+    },
+  });
+
+  const error = requestPromptError(prompt);
+  const canSend = prompt.trim().length >= MIN_REQUEST_LENGTH && !error && !limitInvalid && !create.isPending;
+  const hero = size === "hero";
+
+  return (
+    <form
+      className="space-y-4"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (canSend) create.mutate();
+      }}
+    >
+      {followUpOf ? (
+        <p className="text-sm text-orq-ink-muted">Following up on <span className="font-medium text-orq-ink">{followUpOf.title}</span></p>
+      ) : null}
+      <div className="rounded-2xl border border-orq-border bg-orq-raised p-2 shadow-sm focus-within:border-orq-accent">
+        <label htmlFor={fieldId} className="sr-only">Describe what you need</label>
+        <Textarea
+          id={fieldId}
+          ref={textareaRef}
+          value={prompt}
+          onChange={(event) => {
+            setPrompt(event.target.value);
+            setEdited(true);
+          }}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && canSend) {
+              event.preventDefault();
+              create.mutate();
+            }
+          }}
+          rows={hero ? 4 : 3}
+          maxLength={MISSION_PROMPT_MAX_LENGTH}
+          placeholder="For example: Plan a month of social posts for my bakery, with captions and a calendar."
+          aria-describedby={`${fieldId}-hint`}
+          aria-invalid={error ? true : undefined}
+          className={cn(
+            "resize-none border-0 bg-transparent dark:bg-transparent text-orq-ink shadow-none placeholder:text-orq-ink-muted focus-visible:ring-0",
+            hero ? "min-h-32 text-lg" : "min-h-24 text-base",
+          )}
+        />
+        <div className="flex flex-wrap items-center justify-between gap-3 px-2 pb-1">
+          <p id={`${fieldId}-hint`} className={cn("text-sm", error ? "text-orq-warn" : "text-orq-ink-muted")} aria-live="polite">
+            {error ?? "You'll see a plan and a cost estimate before any work starts."}
+          </p>
+          <Button type="submit" variant="orq" size="lg" disabled={!canSend} className="min-h-11">
+            {create.isPending ? "Sending…" : "Get started"}
+            {create.isPending ? null : <ArrowRight aria-hidden="true" />}
+          </Button>
+        </div>
+      </div>
+
+      {create.isError ? (
+        <p role="alert" className="rounded-lg bg-orq-danger-soft px-3 py-2 text-sm text-orq-danger">
+          Your request wasn't sent: {errorText(create.error)} Your text is still here.
+        </p>
+      ) : null}
+
+      <Collapsible>
+        <CollapsibleTrigger className="orq-focus group inline-flex min-h-11 items-center gap-1 rounded-md text-sm text-orq-ink-muted hover:text-orq-ink">
+          More options
+          <ChevronDown className="size-4 transition-transform group-data-[state=open]:rotate-180" aria-hidden="true" />
+        </CollapsibleTrigger>
+        <CollapsibleContent className="pt-2">
+          <label className="flex flex-wrap items-center gap-3 text-sm text-orq-ink">
+            <span>Most I want to spend on the work</span>
+            <span className="relative">
+              <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-orq-ink-muted">$</span>
+              <Input
+                value={limit}
+                onChange={(event) => setLimit(event.target.value)}
+                inputMode="decimal"
+                placeholder="No limit set"
+                aria-invalid={limitInvalid || undefined}
+                className="w-40 pl-6 font-mono"
+              />
+            </span>
+          </label>
+          <p className="mt-2 text-sm text-orq-ink-muted">
+            {limitInvalid
+              ? "Enter an amount in dollars, like 25 or 25.50."
+              : "Plans that would cost more than this are flagged before you approve them. You set the exact limit when you start work."}
+          </p>
+        </CollapsibleContent>
+      </Collapsible>
+
+      {examples.length ? (
+        <div className="space-y-2">
+          <p className="text-sm text-orq-ink-muted">Try one of these</p>
+          <ul className="flex flex-wrap gap-2">
+            {examples.map((example) => (
+              <li key={example}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPrompt(example);
+                    setEdited(true);
+                    textareaRef.current?.focus();
+                  }}
+                  className="orq-focus min-h-11 rounded-full border border-orq-border bg-orq-raised px-4 py-2 text-left text-sm text-orq-ink transition-colors hover:border-orq-accent"
+                >
+                  {example}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+    </form>
+  );
+}

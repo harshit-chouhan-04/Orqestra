@@ -111,6 +111,30 @@ Retry restarts from the stop's phase. In staffing, it hires or checks the failed
 roles again. **Cancel** cancels the open tasks and withdraws open hire approvals.
 Hired agents stay and are idle; they run only when work wakes them.
 
+## Orqestra pages (consumer UI)
+
+Behind `enableOrqestraHome` (which also needs `enableMissions`), `/orqestra`
+gives missions a plain-language front end for people who are not operators:
+Home (request box, recent work, Discover), My Work, a request page, Discover,
+Team and Settings. The rules for these pages are in `DESIGN.md` under
+"Consumer surfaces".
+
+The pages use only the existing APIs: `missions` (create, get, list, launch,
+cancel, retry, resume, settings), the root task's interactions (questions and
+plan approval are answered inline through `AttentionInteractionResolver`), its
+`brief`, `plan` and `report` documents (read through the `mission-data` block),
+`approvals` (hire OKs), `agents`, and `artifacts` filtered by the mission's own
+project (files with Open and Download). Nothing here is new backend behavior:
+
+- A request cannot take attachments yet; the request box has no file control.
+- "Ask for changes" starts a new request with a constraint that names the
+  earlier one. Finished work is never reworked in place.
+- Drafts live in the browser (`localStorage`), and the UI says so.
+- The list API carries only the phase, so My Work reads each unfinished
+  request (at most 30) for its status, progress and cost.
+- Progress is shown as step counts and a sentence built from the current
+  state; there are no percentages and no invented events.
+
 ## Strategist protocol
 
 The Strategist works a step through its run-scoped agent token:

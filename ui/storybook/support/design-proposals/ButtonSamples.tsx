@@ -31,7 +31,7 @@ export type ButtonSize = NonNullable<ButtonProps["size"]>;
 // label here, so the sandbox inventory includes new shared primitive options.
 export const buttonVariants = {
   default: "Default", cta: "CTA", destructive: "Destructive", outline: "Outline",
-  secondary: "Secondary", ghost: "Ghost", link: "Link",
+  secondary: "Secondary", ghost: "Ghost", link: "Link", orq: "Orqestra accent",
 } satisfies Record<ButtonVariant, string>;
 export const buttonSizes = {
   default: "Default", xs: "Extra small", sm: "Small", lg: "Large",

@@ -50,6 +50,9 @@ export function isMissionTerminalPhase(phase: string): phase is MissionTerminalP
   return (MISSION_TERMINAL_PHASES as readonly string[]).includes(phase);
 }
 
+/** The info string of the fenced JSON block that carries a mission document's machine-readable data. */
+export const MISSION_DATA_FENCE = "mission-data";
+
 /** The built-in agent key of the missions planner. */
 export const MISSION_STRATEGIST_BUILT_IN_KEY = "strategist";
 

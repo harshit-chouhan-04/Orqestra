@@ -5,6 +5,7 @@ import type {
   MissionResolvedModel,
   MissionWorkforceProposal,
 } from "@paperclipai/shared";
+import { MISSION_DATA_FENCE } from "@paperclipai/shared";
 import { describeEstimate } from "./estimator.js";
 import type { MissionGraphStats } from "./plan-validator.js";
 
@@ -26,7 +27,7 @@ function sortKeys(value: unknown): unknown {
   return value;
 }
 
-export const MISSION_DATA_FENCE = "mission-data";
+export { MISSION_DATA_FENCE };
 
 /** Proposal text is agent output: keep it from opening Markdown structure. */
 function inline(text: string): string {

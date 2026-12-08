@@ -35,6 +35,39 @@ Existing tiers already in index.css (~80+ tokens) — extraction maps to these o
 7. **Words are part of the system.** One name per concept across the entire UI — the canonical term is *task* (never *issue* or *ticket* in copy, labels, or empty states). Buttons name the action ("Approve hire," not "Submit"). Errors say what happened and what to do. Empty states say what to do first. **Note:** enforcing the task rename is a visible change and is explicitly OUT of the zero-visual-change extraction run; it happens in its own follow-up run.
 8. **Agent-modifiable by design.** The system must be changeable via instructions: single token source, lint rules that enforce it, and this document kept current. A correct change should be expressible as "edit tokens + run checks," not "visit 40 files."
 
+## Consumer surfaces (Orqestra)
+
+The pages under `/orqestra` (flag `enableOrqestraHome`, which requires
+`enableMissions`) serve people who are not operators: small business owners,
+students, freelancers and creators who describe an outcome and expect results.
+The operator stance above does not fit them. Inside these pages only:
+
+- **Outcome first.** Each page answers: what did I ask for, what do I get, does
+  it need me, what does it cost. Results and deliverables outrank agent
+  activity. Density gives way to a spacious layout with one reading width.
+- **Words.** A mission is a **request**, plan nodes are **steps**, roles are
+  **specialists**, agents are **team members**, the Strategist is the
+  **Planner**. Launch is **Start work**, the execution budget is the **spending
+  limit**, unpriced and subscription costs are **cost not known in advance**.
+  The copy lives in `ui/src/lib/orqestra/`; pages never spell these terms
+  themselves. Principle 7's canonical *task* still applies everywhere else.
+- **Five statuses.** Planning, Needs you, Working, Done and Stopped, mapped from
+  mission phases in one place (`ui/src/lib/orqestra/status.ts`).
+- **Honest progress and money.** Show counts of real steps ("3 of 8 steps
+  done"), never invented percentages or events. Never claim a check that did not
+  run. Never promise a strict spending cap: say that a running step can pass the
+  limit and that subscription costs are not counted.
+- **Advanced is opt-in.** Models, providers, runners and task identifiers stay
+  behind an Advanced disclosure or a link to the operator page.
+- **Visual identity "Calm studio".** Light first, dark through the app theme.
+  The `--orq-*` tokens in `ui/src/index.css` (warm neutrals, a teal accent, amber
+  only for spending) are the only colors these pages use. Status hues on these
+  pages come from the same `--orq-*` set.
+
+Everything else in this document still applies: the token-only rule, one
+component per job, form footers, monospace for money, visible focus and
+reduced motion.
+
 ## Form and wizard footers
 
 Keep **Save & exit** (or Cancel/Back) and the primary Continue/Connect/Finish

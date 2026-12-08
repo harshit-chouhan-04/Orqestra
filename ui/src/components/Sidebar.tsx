@@ -27,6 +27,7 @@ import {
   Users,
   Compass,
   Rocket,
+  Sparkles,
 } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -108,6 +109,8 @@ function ClassicSidebar({ children }: { children?: ReactNode }) {
   const showGoalsLink = experimentalSettings?.enableGoalsSidebarLink === true;
   // Missions (experimental): hidden until the flag is on, no placeholder.
   const showMissions = experimentalSettings?.enableMissions === true;
+  // Orqestra home (experimental) needs Missions too; it leads the Missions link.
+  const showOrqestra = showMissions && experimentalSettings?.enableOrqestraHome === true;
   // Decisions (attention home) is an experimental surface (PAP-13481): the nav
   // item is hidden entirely until the flag is enabled (same no-flash pattern as
   // showWorkspacesLink — it defaults hidden, so no placeholder is needed).
@@ -246,7 +249,10 @@ function ClassicSidebar({ children }: { children?: ReactNode }) {
             <SidebarNavItem to="/cases" label="Cases" icon={Layers} textBadge="beta" />
           ) : null}
           {showMissions ? (
-            <SidebarNavItem to="/missions" label="Missions" icon={Rocket} textBadge="beta" />
+            <>
+              {showOrqestra ? <SidebarNavItem to="/orqestra" label="Orqestra" icon={Sparkles} textBadge="beta" /> : null}
+              <SidebarNavItem to="/missions" label="Missions" icon={Rocket} textBadge="beta" />
+            </>
           ) : null}
           {showGoalsLink ? (
             <SidebarNavItem to="/goals" label="Goals" icon={Target} />
