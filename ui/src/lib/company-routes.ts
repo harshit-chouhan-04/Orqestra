@@ -33,6 +33,7 @@ const BOARD_ROUTE_ROOTS = new Set([
   "settings",
   "timeline",
   "cases",
+  "missions",
   "status",
 ]);
 

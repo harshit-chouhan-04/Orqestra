@@ -66,4 +66,13 @@ export const API = {
   joinRequests: `${API_PREFIX}/join-requests`,
   members: `${API_PREFIX}/members`,
   admin: `${API_PREFIX}/admin`,
+  missions: `${API_PREFIX}/companies/:companyId/missions`,
+  mission: `${API_PREFIX}/companies/:companyId/missions/:missionId`,
+  missionCancel: `${API_PREFIX}/companies/:companyId/missions/:missionId/cancel`,
+  missionRetry: `${API_PREFIX}/companies/:companyId/missions/:missionId/retry`,
+  missionResume: `${API_PREFIX}/companies/:companyId/missions/:missionId/resume`,
+  missionSettings: `${API_PREFIX}/companies/:companyId/mission-settings`,
+  missionContext: `${API_PREFIX}/missions/:missionId/context`,
+  missionBriefProposals: `${API_PREFIX}/missions/:missionId/brief-proposals`,
+  missionPlanProposals: `${API_PREFIX}/missions/:missionId/plan-proposals`,
 } as const;

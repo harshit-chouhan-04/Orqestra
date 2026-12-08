@@ -592,6 +592,11 @@ export const queryKeys = {
     list: (companyId: string) => ["goals", companyId] as const,
     detail: (id: string) => ["goals", "detail", id] as const,
   },
+  missions: {
+    list: (companyId: string) => ["missions", companyId] as const,
+    detail: (companyId: string, id: string) => ["missions", companyId, "detail", id] as const,
+    settings: (companyId: string) => ["missions", companyId, "settings"] as const,
+  },
   responsibilities: {
     /** Every responsibilities read; invalidate this after any area mutation. */
     all: ["responsibilities"] as const,

@@ -1,0 +1,261 @@
+import type {
+  MissionPhase,
+  MissionSettingsOverride,
+  MissionSpendingClass,
+  MissionStep,
+  MissionValidationIssue,
+} from "@paperclipai/shared";
+import type { TokenPricer } from "../domain/estimator.js";
+import type { ModelCandidate } from "../domain/model-resolver.js";
+import type { StrategistAgentFacts, StrategistBudgetFacts, StrategistProvisioningState } from "../domain/strategist-guards.js";
+import type { MissionSettings } from "@paperclipai/shared";
+
+/** A mission row as the use cases see it. */
+export interface MissionRecord {
+  id: string;
+  companyId: string;
+  goalId: string;
+  projectId: string;
+  projectMode: string;
+  rootIssueId: string;
+  title: string;
+  prompt: string;
+  constraints: string[];
+  phase: string;
+  phaseVersion: number;
+  phaseEnteredAt: Date;
+  stopCode: string | null;
+  resumePhase: string | null;
+  requirementCodes: string[];
+  nextCheckAt: Date | null;
+  strategistAgentId: string | null;
+  strategistApprovalId: string | null;
+  planningBudgetCents: number;
+  executionBudgetCapCents: number | null;
+  projectBudgetPolicyId: string | null;
+  settingsSnapshot: Record<string, unknown>;
+  stepSequence: number;
+  currentStep: string | null;
+  currentStepIssueId: string | null;
+  currentStepStartedAt: Date | null;
+  currentStepSettledAt: Date | null;
+  stepAttempts: number;
+  proposalRejections: number;
+  planRejections: number;
+  clarificationRounds: number;
+  overCapReplans: number;
+  briefRevisionId: string | null;
+  briefSha256: string | null;
+  planRevisionId: string | null;
+  planSha256: string | null;
+  capabilitySnapshot: Record<string, unknown> | null;
+  estimate: Record<string, unknown> | null;
+  clarificationInteractionId: string | null;
+  approvalInteractionId: string | null;
+  idempotencyKey: string;
+  requestFingerprint: string;
+  createdByUserId: string | null;
+  approvedAt: Date | null;
+  approvedByUserId: string | null;
+  cancelledAt: Date | null;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+export type NewMission = Pick<MissionRecord, "id" | "companyId" | "goalId" | "projectId" | "projectMode" | "rootIssueId" | "title"
+  | "prompt" | "constraints" | "strategistAgentId" | "strategistApprovalId" | "planningBudgetCents" | "executionBudgetCapCents"
+  | "settingsSnapshot" | "idempotencyKey" | "requestFingerprint" | "createdByUserId" | "nextCheckAt">;
+
+export type MissionPatch = Partial<Omit<MissionRecord, "id" | "companyId" | "createdAt" | "phaseVersion" | "updatedAt">>;
+
+export interface ProposalRecord {
+  id: string;
+  step: string;
+  stepSequence: number;
+  status: string;
+  runId: string;
+  payloadSha256: string;
+  payload: Record<string, unknown> | null;
+  validationIssues: MissionValidationIssue[];
+  documentRevisionId: string | null;
+  createdAt: Date;
+}
+
+export interface NewProposal {
+  companyId: string;
+  missionId: string;
+  step: MissionStep;
+  stepSequence: number;
+  runId: string;
+  agentId: string;
+  status: "accepted" | "rejected";
+  payloadSha256: string;
+  payload: Record<string, unknown> | null;
+  validationIssues: MissionValidationIssue[];
+  documentRevisionId: string | null;
+}
+
+export interface StrategistSnapshot {
+  provisioning: StrategistProvisioningState;
+  agent: StrategistAgentFacts | null;
+  /** Status of the hire approval the mission requested, if any. */
+  approvalStatus: string | null;
+  monthlyPolicy: StrategistBudgetFacts | null;
+  spendingClass: MissionSpendingClass | null;
+}
+
+export interface PlanningSpend {
+  /** Exact decimal string of cents. */
+  spentCents: string;
+  spentWholeCents: number;
+  includesUnpricedUsage: boolean;
+  accountingPending: boolean;
+  hardStop: boolean;
+}
+
+export interface StepRunFacts {
+  issueStatus: string | null;
+  issueUpdatedAt: Date | null;
+  activeRun: boolean;
+  /** When the most recent run on the step issue that started after the step began finished. */
+  lastFinishedAt: Date | null;
+}
+
+export interface InteractionFacts {
+  id: string;
+  status: string;
+  targetRevisionId: string | null;
+  resolvedByUserId: string | null;
+  answers: Array<{ question: string; answer: string }>;
+  rejectionReason: string | null;
+}
+
+export interface CapabilityAgent {
+  agentId: string;
+  name: string;
+  role: string;
+  adapterType: string;
+  model: string | null;
+  spendingClass: MissionSpendingClass;
+}
+
+export interface CapabilitySnapshot {
+  takenAt: string;
+  agents: CapabilityAgent[];
+  models: ModelCandidate[];
+}
+
+export interface IssueDraft {
+  title: string;
+  description: string;
+  status: "todo" | "backlog";
+  projectId: string;
+  goalId: string;
+  parentId: string | null;
+  assigneeAgentId: string | null;
+  originKind: string;
+  originId: string;
+  createdByUserId: string | null;
+  idempotencyKey: string;
+}
+
+export interface ActivityInput {
+  companyId: string;
+  actor: { type: "user" | "agent" | "system"; id: string; agentId?: string | null; runId?: string | null };
+  action: string;
+  /** The logged entity: a mission, or the company for settings changes. */
+  entity: { type: "mission" | "company"; id: string };
+  issueId?: string | null;
+  details?: Record<string, unknown>;
+}
+
+export interface ClarificationQuestion {
+  id: string;
+  prompt: string;
+  options: string[];
+  defaultAssumption: string | null;
+}
+
+/**
+ * Everything the mission use cases need from the database and the rest of the
+ * server. Bound either to the root database or to one transaction.
+ */
+export interface MissionPorts {
+  // Mission rows.
+  insertMission(values: NewMission): Promise<MissionRecord>;
+  findByIdempotencyKey(companyId: string, key: string): Promise<MissionRecord | null>;
+  getMission(companyId: string, id: string): Promise<MissionRecord | null>;
+  getMissionById(id: string): Promise<MissionRecord | null>;
+  lockMission(id: string): Promise<MissionRecord | null>;
+  listMissions(companyId: string, limit: number): Promise<MissionRecord[]>;
+  countActiveMissions(companyId: string): Promise<number>;
+  compareAndSet(id: string, expectedVersion: number, patch: MissionPatch, now: Date): Promise<MissionRecord | null>;
+  insertProposal(values: NewProposal): Promise<{ proposal: ProposalRecord; replayed: boolean }>;
+  acceptedProposal(missionId: string, stepSequence: number): Promise<ProposalRecord | null>;
+  latestAcceptedProposal(missionId: string, step: MissionStep): Promise<ProposalRecord | null>;
+  latestRejectedProposal(missionId: string, stepSequence: number): Promise<ProposalRecord | null>;
+  companySettings(companyId: string): Promise<{ settings: MissionSettingsOverride; version: number }>;
+  putCompanySettings(companyId: string, settings: MissionSettingsOverride, expectedVersion: number, userId: string | null, now: Date): Promise<number | null>;
+  dueMissions(now: Date, limit: number): Promise<Array<{ id: string; companyId: string }>>;
+  activeMissions(companyId: string | null, limit: number): Promise<Array<{ id: string; companyId: string }>>;
+  nextDeadline(): Promise<Date | null>;
+
+  // Company, goal, project and budget.
+  missionsEnabled(): Promise<boolean>;
+  instanceMissionSettings(): Promise<MissionSettingsOverride>;
+  /** Takes the company KEY SHARE lock that company deletion's FOR UPDATE waits on; false when the company is gone. */
+  lockCompany(companyId: string): Promise<boolean>;
+  createGoal(companyId: string, input: { title: string; description: string }): Promise<{ id: string }>;
+  createProject(companyId: string, input: { name: string; description: string; goalId: string }): Promise<{ id: string }>;
+  getProject(companyId: string, id: string): Promise<{ id: string; archived: boolean } | null>;
+  createProjectBudget(companyId: string, projectId: string, amountCents: number, reservationCents: number, actorUserId: string | null): Promise<{ policyId: string | null }>;
+  updateProjectBudget(companyId: string, projectId: string, amountCents: number, reservationCents: number, actorUserId: string | null): Promise<void>;
+  planningSpend(companyId: string, projectId: string, strategistAgentId: string | null): Promise<PlanningSpend>;
+
+  // Issues, documents and interactions.
+  createIssue(companyId: string, draft: IssueDraft): Promise<{ id: string }>;
+  getIssueStatus(companyId: string, id: string): Promise<string | null>;
+  setIssueStatus(companyId: string, id: string, status: "done" | "cancelled"): Promise<void>;
+  wakeAssignee(companyId: string, issueId: string): Promise<void>;
+  stepRunFacts(companyId: string, issueId: string, since: Date): Promise<StepRunFacts>;
+  upsertRootDocument(companyId: string, issueId: string, key: "brief" | "plan", title: string, body: string, runId: string | null, agentId: string | null): Promise<{ documentId: string; revisionId: string; revisionNumber: number }>;
+  openClarification(companyId: string, rootIssueId: string, input: { idempotencyKey: string; questions: ClarificationQuestion[]; addresseeUserId: string | null }): Promise<{ id: string }>;
+  openApproval(companyId: string, rootIssueId: string, input: { idempotencyKey: string; documentId: string; revisionId: string; revisionNumber: number; addresseeUserId: string | null }): Promise<{ id: string }>;
+  readInteraction(companyId: string, id: string): Promise<InteractionFacts | null>;
+  withdrawInteraction(companyId: string, rootIssueId: string, id: string, reason: string): Promise<void>;
+  documentForRevision(companyId: string, issueId: string, key: "plan"): Promise<{ documentId: string; revisionId: string; revisionNumber: number } | null>;
+
+  // Strategist and runs.
+  strategist(companyId: string, approvalId: string | null): Promise<StrategistSnapshot>;
+  applyStrategistGuards(companyId: string, agentId: string, settings: MissionSettings): Promise<boolean>;
+  provisionStrategist(companyId: string, settings: MissionSettings, requestedByUserId: string | null): Promise<{ agentId: string | null; approvalId: string | null }>;
+  /** The issue a live (queued or running) run of `agentId` is working on, or null. */
+  liveRunIssue(companyId: string, agentId: string, runId: string): Promise<string | null>;
+  assertRunWriteAllowed(companyId: string, agentId: string, runId: string): Promise<void>;
+  capabilitySnapshot(companyId: string, excludeAgentId: string | null, now: Date): Promise<CapabilitySnapshot>;
+  readonly pricer: TokenPricer;
+
+  // Side channels.
+  logActivity(input: ActivityInput): Promise<void>;
+  /** Wakes the mission worker after the surrounding transaction commits. */
+  notify(companyId: string, missionId: string): Promise<void>;
+  sha256(text: string): string;
+}
+
+export interface MissionUnitOfWork {
+  root: MissionPorts;
+  /** Runs `fn` in one transaction; activity and notifications publish after commit. */
+  transaction<T>(fn: (ports: MissionPorts) => Promise<T>): Promise<T>;
+}
+
+export type MissionErrorKind = "not_found" | "conflict" | "invalid" | "forbidden" | "unavailable";
+
+/** A use-case failure the route turns into an HTTP response. */
+export class MissionError extends Error {
+  constructor(readonly kind: MissionErrorKind, readonly code: string, message: string, readonly details: Record<string, unknown> = {}) {
+    super(message);
+    this.name = "MissionError";
+  }
+}
+
+export const isPhase = (value: string, ...phases: MissionPhase[]) => (phases as string[]).includes(value);

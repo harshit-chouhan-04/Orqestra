@@ -22,6 +22,7 @@ import {
   GanttChartSquare,
   LayoutGrid,
   Compass,
+  Rocket,
 } from "lucide-react";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -80,6 +81,8 @@ export function Sidebar() {
   const showStatusCards = experimentalSettings?.enableStatusCards === true;
   const goalsLinkPending = experimentalSettings === undefined;
   const showGoalsLink = experimentalSettings?.enableGoalsSidebarLink === true;
+  // Missions (experimental): hidden until the flag is on, no placeholder.
+  const showMissions = experimentalSettings?.enableMissions === true;
   // Decisions (attention home) is an experimental surface (PAP-13481): the nav
   // item is hidden entirely until the flag is enabled (same no-flash pattern as
   // showWorkspacesLink — it defaults hidden, so no placeholder is needed).
@@ -175,6 +178,9 @@ export function Sidebar() {
             <SidebarNavItem to="/cases" label="Cases" icon={Layers} textBadge="beta" />
           ) : null}
           <SidebarNavItem to="/routines" label="Routines" icon={Repeat} />
+          {showMissions ? (
+            <SidebarNavItem to="/missions" label="Missions" icon={Rocket} textBadge="beta" />
+          ) : null}
           {showGoalsLink ? (
             <SidebarNavItem to="/goals" label="Goals" icon={Target} />
           ) : goalsLinkPending ? (

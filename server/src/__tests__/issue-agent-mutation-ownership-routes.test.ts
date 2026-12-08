@@ -3860,6 +3860,21 @@ describe("agent issue mutation checkout ownership", () => {
       );
     });
 
+    it("refuses to decompose a mission's root task", async () => {
+      mockIssueService.getById.mockResolvedValue(makeIssue({ originKind: "mission_root" }));
+      const app = await createApp(ownerActor());
+      const res = await request(app)
+        .post(`/api/issues/${issueId}/accepted-plan-decompositions`)
+        .send({
+          acceptedPlanRevisionId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+          children: [{ title: "Implement backend", assigneeAgentId: ownerAgentId }],
+        });
+
+      expect(res.status, JSON.stringify(res.body)).toBe(409);
+      expect(res.body).toMatchObject({ details: { code: "mission_plan_decomposition_managed" } });
+      expect(mockIssueService.decomposeAcceptedPlan).not.toHaveBeenCalled();
+    });
+
     it("preserves normal accepted-plan decomposition parallel wakeups outside watchdog context", async () => {
       mockAgentService.resolveByReference.mockImplementation(async (_companyId: string, reference: string) => ({
         ambiguous: false,

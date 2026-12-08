@@ -112,6 +112,7 @@ import { companySkillRoutes } from "./routes/company-skills.js";
 import { companySkillPolicyRoutes } from "./routes/company-skill-policy.js";
 import { inboxAgentPolicyRoutes } from "./routes/inbox-agent-policy.js";
 import { builtInAgentRoutes } from "./routes/built-in-agents.js";
+import { missionRoutes } from "./routes/missions.js";
 import { folderRoutes } from "./routes/folders.js";
 import { summarySlotRoutes } from "./routes/summary-slots.js";
 import { statusCardRoutes } from "./routes/status-cards.js";
@@ -806,6 +807,7 @@ export async function createApp(
   api.use(agentCommentaryRoutes(db));
   api.use(agentChatMessageRoutes(db));
   api.use(builtInAgentRoutes(db));
+  api.use(missionRoutes(db));
   api.use(summarySlotRoutes(db));
   api.use(statusCardRoutes(db));
   api.use(teamsCatalogRoutes(db));

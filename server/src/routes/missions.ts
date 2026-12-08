@@ -1,0 +1,164 @@
+import { Router, type Request, type Response } from "express";
+import type { Db } from "@paperclipai/db";
+import {
+  cancelMissionSchema,
+  createMissionSchema,
+  missionBriefProposalSchema,
+  missionPhaseCommandSchema,
+  missionPlanProposalSchema,
+  resumeMissionSchema,
+  updateMissionSettingsSchema,
+} from "@paperclipai/shared";
+import { validate } from "../middleware/validate.js";
+import { conflict, forbidden, notFound, unprocessable } from "../errors.js";
+import { accessService } from "../services/index.js";
+import { createMissions, MissionError, type StepActor } from "../modules/missions/index.js";
+import { assertBoard, assertCompanyAccess, COMPANY_BUDGETS_PAGE } from "./authz.js";
+
+function toHttpError(error: unknown): unknown {
+  if (!(error instanceof MissionError)) return error;
+  const details = { code: error.code, ...error.details };
+  switch (error.kind) {
+    case "not_found":
+    case "unavailable":
+      return notFound(error.message, details);
+    case "conflict":
+      return conflict(error.message, details);
+    case "forbidden":
+      return forbidden(error.message, details);
+    case "invalid":
+      return unprocessable(error.message, details);
+  }
+}
+
+/** Wraps a handler so module errors become HTTP errors. */
+const handle = (fn: (req: Request, res: Response) => Promise<void>) => async (req: Request, res: Response) => {
+  try {
+    await fn(req, res);
+  } catch (error) {
+    throw toHttpError(error);
+  }
+};
+
+function boardUserId(req: Request): string | null {
+  const actor = req.actor as { type?: string; userId?: string | null };
+  return actor.type === "board" ? actor.userId ?? null : null;
+}
+
+function canManageBudgets(req: Request): boolean {
+  try {
+    assertBoard(req, COMPANY_BUDGETS_PAGE);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function stepActor(req: Request): StepActor {
+  const actor = req.actor as { type?: string; agentId?: string; companyId?: string; runId?: string | null; source?: string };
+  if (actor.type !== "agent" || !actor.agentId || !actor.companyId) throw forbidden("Mission steps are worked by the mission's Strategist");
+  return { companyId: actor.companyId, agentId: actor.agentId, runId: actor.runId ?? null, source: actor.source ?? "" };
+}
+
+export function missionRoutes(db: Db) {
+  const router = Router();
+  const missions = createMissions(db);
+  const access = accessService(db);
+
+  async function assertEnabled() {
+    if (!(await missions.missionsEnabled())) throw notFound("Missions are not enabled");
+  }
+
+  async function boardScope(req: Request, options: { write?: boolean } = {}) {
+    const companyId = req.params.companyId as string;
+    assertCompanyAccess(req, companyId);
+    await assertEnabled();
+    if (options.write) assertBoard(req);
+    return companyId;
+  }
+
+  router.get("/companies/:companyId/mission-settings", handle(async (req, res) => {
+    res.json(await missions.settings(await boardScope(req)));
+  }));
+
+  router.put("/companies/:companyId/mission-settings", validate(updateMissionSettingsSchema), handle(async (req, res) => {
+    const companyId = await boardScope(req, { write: true });
+    res.json(await missions.updateSettings({
+      companyId,
+      settings: req.body.settings,
+      expectedVersion: req.body.expectedVersion,
+      userId: boardUserId(req),
+      canManageBudgets: canManageBudgets(req),
+    }));
+  }));
+
+  router.get("/companies/:companyId/missions", handle(async (req, res) => {
+    res.json(await missions.list(await boardScope(req)));
+  }));
+
+  router.post("/companies/:companyId/missions", validate(createMissionSchema), handle(async (req, res) => {
+    const companyId = await boardScope(req, { write: true });
+    // The Strategist is provisioned with the requester's own permission to add agents.
+    const decision = await access.decide({ actor: req.actor, action: "agents:create", resource: { type: "company", companyId } });
+    const { mission, replayed } = await missions.create({ companyId, body: req.body, userId: boardUserId(req), canProvisionAgents: decision.allowed });
+    res.status(replayed ? 200 : 201).json(mission);
+  }));
+
+  router.get("/companies/:companyId/missions/:missionId", handle(async (req, res) => {
+    const companyId = await boardScope(req);
+    res.json(await missions.get(companyId, req.params.missionId as string));
+  }));
+
+  router.post("/companies/:companyId/missions/:missionId/cancel", validate(cancelMissionSchema), handle(async (req, res) => {
+    const companyId = await boardScope(req, { write: true });
+    res.json(await missions.cancel({ companyId, missionId: req.params.missionId as string, expectedPhaseVersion: req.body.expectedPhaseVersion, userId: boardUserId(req) }));
+  }));
+
+  router.post("/companies/:companyId/missions/:missionId/retry", validate(missionPhaseCommandSchema), handle(async (req, res) => {
+    const companyId = await boardScope(req, { write: true });
+    res.json(await missions.retry({ companyId, missionId: req.params.missionId as string, expectedPhaseVersion: req.body.expectedPhaseVersion, userId: boardUserId(req) }));
+  }));
+
+  router.post("/companies/:companyId/missions/:missionId/resume", validate(resumeMissionSchema), handle(async (req, res) => {
+    const companyId = await boardScope(req, { write: true });
+    res.json(await missions.resume({
+      companyId,
+      missionId: req.params.missionId as string,
+      expectedPhaseVersion: req.body.expectedPhaseVersion,
+      planningBudgetCents: req.body.planningBudgetCents,
+      userId: boardUserId(req),
+      canManageBudgets: canManageBudgets(req),
+    }));
+  }));
+
+  // The Strategist's step endpoints: run-scoped agent token, live run on the step task.
+  router.get("/missions/:missionId/context", handle(async (req, res) => {
+    const actor = stepActor(req);
+    await assertEnabled();
+    res.json(await missions.context(actor, req.params.missionId as string));
+  }));
+
+  router.post("/missions/:missionId/brief-proposals", validate(missionBriefProposalSchema), handle(async (req, res) => {
+    const actor = stepActor(req);
+    await assertEnabled();
+    const result = await missions.submitBrief(actor, req.params.missionId as string, req.body);
+    if (result.status === "rejected") {
+      res.status(422).json({ error: "The brief does not meet the mission rules", code: "mission_proposal_invalid", issues: result.issues });
+      return;
+    }
+    res.status(201).json(result);
+  }));
+
+  router.post("/missions/:missionId/plan-proposals", validate(missionPlanProposalSchema), handle(async (req, res) => {
+    const actor = stepActor(req);
+    await assertEnabled();
+    const result = await missions.submitPlan(actor, req.params.missionId as string, req.body);
+    if (result.status === "rejected") {
+      res.status(422).json({ error: "The plan does not meet the mission rules", code: "mission_proposal_invalid", issues: result.issues });
+      return;
+    }
+    res.status(201).json(result);
+  }));
+
+  return router;
+}

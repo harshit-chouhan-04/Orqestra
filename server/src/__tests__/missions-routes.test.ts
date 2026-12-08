@@ -1,0 +1,118 @@
+import express from "express";
+import request from "supertest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const companyId = "22222222-2222-4222-8222-222222222222";
+const otherCompanyId = "33333333-3333-4333-8333-333333333333";
+const missionId = "44444444-4444-4444-8444-444444444444";
+const agentId = "11111111-1111-4111-8111-111111111111";
+
+const mockAccessService = vi.hoisted(() => ({ decide: vi.fn() }));
+const mockMissions = vi.hoisted(() => ({
+  missionsEnabled: vi.fn(),
+  settings: vi.fn(),
+  updateSettings: vi.fn(),
+  create: vi.fn(),
+  list: vi.fn(),
+  get: vi.fn(),
+  cancel: vi.fn(),
+  retry: vi.fn(),
+  resume: vi.fn(),
+  context: vi.fn(),
+  submitBrief: vi.fn(),
+  submitPlan: vi.fn(),
+}));
+
+const board = (companyIds = [companyId]) => ({ type: "board", userId: "board-user", companyIds, source: "session", isInstanceAdmin: false });
+const agentActor = (source = "agent_jwt") => ({ type: "agent", agentId, companyId, runId: "run-1", source });
+
+async function createApp(actor: Record<string, unknown>) {
+  vi.doMock("../services/index.js", () => ({ accessService: () => mockAccessService }));
+  vi.doMock("../modules/missions/index.js", async () => {
+    const { MissionError } = await vi.importActual<typeof import("../modules/missions/application/ports.js")>("../modules/missions/application/ports.js");
+    return { createMissions: () => mockMissions, MissionError };
+  });
+  const [{ missionRoutes }, { errorHandler }] = await Promise.all([
+    import("../routes/missions.js"),
+    vi.importActual<typeof import("../middleware/index.js")>("../middleware/index.js"),
+  ]);
+  const app = express();
+  app.use(express.json());
+  app.use((req, _res, next) => {
+    (req as any).actor = actor;
+    next();
+  });
+  app.use("/api", missionRoutes({} as any));
+  app.use(errorHandler);
+  return app;
+}
+
+const createBody = { prompt: "Build a landing page for the spring launch", idempotencyKey: "mission-key-0001", project: { mode: "create" } };
+
+describe("mission routes", () => {
+  beforeEach(() => {
+    vi.resetModules();
+    vi.clearAllMocks();
+    mockMissions.missionsEnabled.mockResolvedValue(true);
+    mockAccessService.decide.mockResolvedValue({ allowed: true });
+    mockMissions.list.mockResolvedValue([]);
+    mockMissions.create.mockResolvedValue({ mission: { id: missionId }, replayed: false });
+  });
+
+  it("hides missions while the flag is off", async () => {
+    mockMissions.missionsEnabled.mockResolvedValue(false);
+    const res = await request(await createApp(board())).get(`/api/companies/${companyId}/missions`);
+    expect(res.status).toBe(404);
+    expect(mockMissions.list).not.toHaveBeenCalled();
+  });
+
+  it("refuses another company's missions", async () => {
+    const res = await request(await createApp(board([otherCompanyId]))).get(`/api/companies/${companyId}/missions`);
+    expect(res.status).toBe(403);
+    expect(mockMissions.list).not.toHaveBeenCalled();
+  });
+
+  it("creates a mission for a board user and passes the add-agent decision through", async () => {
+    mockAccessService.decide.mockResolvedValue({ allowed: false });
+    const res = await request(await createApp(board())).post(`/api/companies/${companyId}/missions`).send(createBody);
+    expect(res.status, JSON.stringify(res.body)).toBe(201);
+    expect(mockMissions.create).toHaveBeenCalledWith(expect.objectContaining({ companyId, userId: "board-user", canProvisionAgents: false }));
+
+    mockMissions.create.mockResolvedValue({ mission: { id: missionId }, replayed: true });
+    const replay = await request(await createApp(board())).post(`/api/companies/${companyId}/missions`).send(createBody);
+    expect(replay.status).toBe(200);
+  });
+
+  it("keeps mission writes to board users", async () => {
+    const res = await request(await createApp(agentActor())).post(`/api/companies/${companyId}/missions`).send(createBody);
+    expect(res.status).toBe(403);
+    expect(mockMissions.create).not.toHaveBeenCalled();
+  });
+
+  it("rejects an invalid body before the module runs", async () => {
+    const res = await request(await createApp(board())).post(`/api/companies/${companyId}/missions`).send({ ...createBody, prompt: "short" });
+    expect(res.status).toBe(400);
+    expect(mockMissions.create).not.toHaveBeenCalled();
+  });
+
+  it("maps module errors to HTTP errors with their code", async () => {
+    const { MissionError } = await import("../modules/missions/application/ports.js");
+    mockMissions.cancel.mockRejectedValue(new MissionError("conflict", "mission_phase_stale", "The mission changed"));
+    const res = await request(await createApp(board())).post(`/api/companies/${companyId}/missions/${missionId}/cancel`).send({ expectedPhaseVersion: 1 });
+    expect(res.status).toBe(409);
+    expect(res.body).toMatchObject({ details: { code: "mission_phase_stale" } });
+  });
+
+  it("accepts step proposals only from an agent, and answers a rejected one with 422 and its issues", async () => {
+    const boardRes = await request(await createApp(board())).post(`/api/missions/${missionId}/brief-proposals`).send({ stepSequence: 1, brief: {} });
+    expect(boardRes.status).toBe(403);
+    expect(mockMissions.submitBrief).not.toHaveBeenCalled();
+
+    const issues = [{ code: "B1", path: "deliverables", message: "Add a deliverable" }];
+    mockMissions.submitBrief.mockResolvedValue({ status: "rejected", issues });
+    const res = await request(await createApp(agentActor())).post(`/api/missions/${missionId}/brief-proposals`).send({ stepSequence: 1, brief: {} });
+    expect(res.status).toBe(422);
+    expect(res.body).toMatchObject({ code: "mission_proposal_invalid", issues });
+    expect(mockMissions.submitBrief).toHaveBeenCalledWith({ companyId, agentId, runId: "run-1", source: "agent_jwt" }, missionId, { stepSequence: 1, brief: {} });
+  });
+});

@@ -308,6 +308,14 @@ export const INSTANCE_FEATURE_CATALOG: Record<InstanceFeatureKey, FeatureCatalog
     cloudDefault: false,
     selfHostedDefault: false,
   },
+  enableMissions: {
+    title: "Missions",
+    description:
+      "Turn one prompt into a validated mission brief, workforce proposal, task graph and cost estimate for approval. Planning only; nothing is hired or executed.",
+    tier: "managed",
+    cloudDefault: false,
+    selfHostedDefault: false,
+  },
   enableBetaSkills: {
     title: "Beta skills",
     description: "Allow agents to pin beta releases of the Paperclip core skill.",

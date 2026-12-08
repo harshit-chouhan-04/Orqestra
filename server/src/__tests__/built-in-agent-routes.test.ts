@@ -149,6 +149,47 @@ describe("built-in agent routes", () => {
     expect(mockBuiltInAgentService.list).not.toHaveBeenCalled();
   });
 
+  describe("missions strategist gating", () => {
+    const boardActor = { type: "board", userId: "board-user", companyIds: [companyId], source: "session", isInstanceAdmin: false };
+    const strategist = (provisioned: boolean) => builtInState({
+      definition: { ...builtInState().definition, key: "strategist", displayName: "Strategist", featureKeys: ["missions"] },
+      ...(provisioned ? {} : { status: "not_provisioned", agentId: null, agent: null }),
+    });
+
+    it("hides an unprovisioned strategist from the list until missions are enabled", async () => {
+      mockBuiltInAgentService.list.mockResolvedValue([builtInState(), strategist(false)]);
+      const app = await createApp(boardActor);
+      const hidden = await request(app).get(`/api/companies/${companyId}/built-in-agents`);
+      expect(hidden.body.map((state: { definition: { key: string } }) => state.definition.key)).toEqual(["briefs"]);
+
+      mockInstanceSettingsService.getExperimental.mockResolvedValue({ enableBuiltInAgents: true, enableMissions: true });
+      const shown = await request(app).get(`/api/companies/${companyId}/built-in-agents`);
+      expect(shown.body.map((state: { definition: { key: string } }) => state.definition.key)).toEqual(["briefs", "strategist"]);
+    });
+
+    it("keeps a provisioned strategist visible after missions are turned off", async () => {
+      mockBuiltInAgentService.list.mockResolvedValue([strategist(true)]);
+      const app = await createApp(boardActor);
+      const res = await request(app).get(`/api/companies/${companyId}/built-in-agents`);
+      expect(res.body).toHaveLength(1);
+    });
+
+    it("refuses to provision a strategist while missions are disabled", async () => {
+      mockBuiltInAgentService.get.mockResolvedValue(strategist(false));
+      const app = await createApp(boardActor);
+      const res = await request(app).post(`/api/companies/${companyId}/built-in-agents/strategist/provision`).send({});
+      expect(res.status, JSON.stringify(res.body)).toBe(404);
+      expect(mockBuiltInAgentService.provision).not.toHaveBeenCalled();
+    });
+
+    it("checks company access before revealing whether a strategist exists", async () => {
+      const app = await createApp({ ...boardActor, companyIds: ["33333333-3333-4333-8333-333333333333"] });
+      const res = await request(app).get(`/api/companies/${companyId}/built-in-agents/strategist/status`);
+      expect(res.status, JSON.stringify(res.body)).toBe(403);
+      expect(mockBuiltInAgentService.get).not.toHaveBeenCalled();
+    });
+  });
+
   it("returns 404 and does not load built-in state when the experimental flag is disabled", async () => {
     mockInstanceSettingsService.getExperimental.mockResolvedValue({ enableBuiltInAgents: false });
     const app = await createApp({

@@ -42,9 +42,9 @@ if (SKIP_UI_BUILD && !fs.existsSync(UI_DIST_INDEX)) {
   );
 }
 
-// Specs that mutate instance-wide state on the shared throwaway server
-// (server-read experimental flags or server-persisted workspace preferences)
-// or assert strict real-time latency / focus restoration sensitive to
+// Specs that mutate instance-wide state other specs read on the shared
+// throwaway server (server-read experimental flags or server-persisted
+// workspace preferences) or assert strict real-time latency / focus restoration sensitive to
 // multi-worker Chromium CPU contention. Keep in sync with `SERIAL_SPECS` in
 // `scripts/e2e-shard.mjs` — `scripts/__tests__/e2e-shard.test.mjs` fails if
 // the two ever drift.

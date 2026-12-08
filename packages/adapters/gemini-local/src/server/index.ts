@@ -1,5 +1,5 @@
 import { normalizeAdapterExecutionTargetSessionIdentity } from "@paperclipai/adapter-utils/execution-target";
-export { execute } from "./execute.js";
+export { execute, resolveGeminiBillingType } from "./execute.js";
 export * from "./acp.js";
 export { getConfigSchema } from "./config-schema.js";
 export { listGeminiSkills, syncGeminiSkills } from "./skills.js";

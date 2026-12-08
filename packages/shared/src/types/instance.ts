@@ -1,3 +1,4 @@
+import type { MissionSettingsOverride } from "../missions.js";
 import type { FeedbackDataSharingPreference } from "./feedback.js";
 
 export const DAILY_RETENTION_PRESETS = [3, 7, 14] as const;
@@ -37,6 +38,8 @@ export interface InstanceGeneralSettings {
    * Kubernetes sandbox provider and denies local/ssh execution.
    */
   executionMode?: InstanceExecutionMode;
+  /** Instance defaults for Missions; each company may override them. */
+  missions?: MissionSettingsOverride;
 }
 
 export interface InstanceExperimentalSettings {
@@ -106,6 +109,7 @@ export interface InstanceExperimentalSettings {
   enableExternalObjects: boolean;
   enableSmokeLab: boolean;
   enableBuiltInAgents: boolean;
+  enableMissions: boolean;
   enableBetaSkills: boolean;
   enableSummaries: boolean;
   enableStatusCards: boolean;

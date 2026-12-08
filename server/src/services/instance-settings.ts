@@ -38,6 +38,7 @@ import {
   DEFAULT_BACKUP_RETENTION,
   PAPERCLIP_CLOUD_MANAGED_BY,
   instanceGeneralSettingsSchema,
+  missionSettingsOverrideSchema,
   type InstanceGeneralSettings,
   instanceExperimentalSettingsSchema,
   type InstanceExperimentalSettings,
@@ -62,7 +63,8 @@ import { forbidden } from "../errors.js";
 import { announceInstanceSettingsChange, readThroughInstanceSettings } from "./instance-settings-cache.js";
 
 const DEFAULT_SINGLETON_KEY = "default";
-const instanceGeneralSettingsStorageSchema = instanceGeneralSettingsSchema.strip();
+// `missions` is parsed on its own so an invalid stored value drops only that key.
+const instanceGeneralSettingsStorageSchema = instanceGeneralSettingsSchema.omit({ missions: true }).strip();
 const instanceExperimentalSettingsStorageSchema = instanceExperimentalSettingsSchema.strip();
 const TRUTHY_RUNTIME_ENV_VALUES = new Set(["1", "true", "yes", "on"]);
 
@@ -223,6 +225,12 @@ export async function resolveWorktreeRunExecutionActivationState(options: {
   }
 }
 
+function normalizeGeneralMissionSettings(raw: unknown): Pick<InstanceGeneralSettings, "missions"> {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+  const parsed = missionSettingsOverrideSchema.safeParse((raw as Record<string, unknown>).missions);
+  return parsed.success ? { missions: parsed.data } : {};
+}
+
 function normalizeGeneralSettings(raw: unknown): InstanceGeneralSettings {
   const parsed = instanceGeneralSettingsStorageSchema.safeParse(raw ?? {});
   if (parsed.success) {
@@ -233,6 +241,7 @@ function normalizeGeneralSettings(raw: unknown): InstanceGeneralSettings {
       backupRetention: parsed.data.backupRetention ?? DEFAULT_BACKUP_RETENTION,
       // Absent => unrestricted; only carry through an explicit policy.
       ...(parsed.data.executionMode ? { executionMode: parsed.data.executionMode } : {}),
+      ...normalizeGeneralMissionSettings(raw),
     };
   }
   return {
@@ -284,6 +293,7 @@ export function normalizeExperimentalSettings(raw: unknown): InstanceExperimenta
       enableExternalObjects: parsed.data.enableExternalObjects ?? false,
       enableSmokeLab: parsed.data.enableSmokeLab ?? false,
       enableBuiltInAgents: parsed.data.enableBuiltInAgents ?? false,
+      enableMissions: parsed.data.enableMissions ?? false,
       enableBetaSkills: parsed.data.enableBetaSkills ?? false,
       enableSummaries: parsed.data.enableSummaries ?? false,
       enableStatusCards: parsed.data.enableStatusCards ?? false,
@@ -348,6 +358,7 @@ export function normalizeExperimentalSettings(raw: unknown): InstanceExperimenta
     enableExternalObjects: false,
     enableSmokeLab: false,
     enableBuiltInAgents: false,
+    enableMissions: false,
     enableBetaSkills: false,
     enableSummaries: false,
     enableStatusCards: false,

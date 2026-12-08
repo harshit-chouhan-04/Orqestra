@@ -146,7 +146,7 @@ describe("company routes", () => {
     expect(toCompanyRelativePath("/PAP/timeline")).toBe("/timeline");
   });
 
-  it.each(["cases", "status"])("keeps the active company on /%s navigation links", (root) => {
+  it.each(["cases", "status", "missions"])("keeps the active company on /%s navigation links", (root) => {
     expect(isBoardPathWithoutPrefix(`/${root}`)).toBe(true);
     expect(extractCompanyPrefixFromPath(`/${root}`)).toBeNull();
     expect(applyCompanyPrefix(`/${root}`, "PAP")).toBe(`/PAP/${root}`);

@@ -124,6 +124,11 @@ import {
 import { managedAgentProfileService } from "./managed-agent-profiles.js";
 import { CEO_HIRING_DENIAL_KEY, ceoHiringDenial } from "../lib/agent-permissions.js";
 import { remoteAgentProfileService } from "./remote-agent-profiles.js";
+import { MISSION_ROOT_ORIGIN_KIND, MISSION_STEP_ORIGIN_KIND } from "@paperclipai/shared";
+
+function isMissionIssueOriginKind(originKind: string | null | undefined): boolean {
+  return originKind === MISSION_ROOT_ORIGIN_KIND || originKind === MISSION_STEP_ORIGIN_KIND;
+}
 
 const EXPORT_READ_CONCURRENCY = 8;
 const EXPORT_ISSUE_READ_CONCURRENCY = 2;
@@ -4097,8 +4102,15 @@ export function companyPortabilityService(db: Db, storage?: StorageService) {
 
     const selectedProjectRows = Array.from(selectedProjects.values())
       .sort((left, right) => left.name.localeCompare(right.name));
+    // Mission root and step tasks are bound to mission rows that are not exported.
+    const missionIssueCount = Array.from(selectedIssues.values())
+      .filter((issue) => issue != null && isMissionIssueOriginKind(issue.originKind)).length;
+    if (missionIssueCount > 0) {
+      warnings.push(`Skipped ${missionIssueCount} mission task${missionIssueCount === 1 ? "" : "s"} from export.`);
+    }
     const selectedIssueRows = Array.from(selectedIssues.values())
       .filter((issue): issue is NonNullable<typeof issue> => issue != null)
+      .filter((issue) => !isMissionIssueOriginKind(issue.originKind))
       .sort((left, right) => (left.identifier ?? left.title).localeCompare(right.identifier ?? right.title));
     const selectedRoutineSummaries = Array.from(selectedRoutines.values())
       .sort((left, right) => left.title.localeCompare(right.title));

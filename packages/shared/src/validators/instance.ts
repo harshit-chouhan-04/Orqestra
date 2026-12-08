@@ -8,6 +8,7 @@ import {
 } from "../types/instance.js";
 import { feedbackDataSharingPreferenceSchema } from "./feedback.js";
 import { shapeWithoutDefaults } from "./partial.js";
+import { missionSettingsOverrideSchema } from "../missions.js";
 
 function presetSchema<T extends readonly number[]>(presets: T, label: string) {
   return z.number().refine(
@@ -31,6 +32,8 @@ export const instanceGeneralSettingsSchema = z.object({
   // Execution policy. Absent/"any" = unrestricted; "kubernetes" forces the
   // Kubernetes sandbox provider and denies local/ssh execution (cloud_tenant).
   executionMode: z.enum(["kubernetes", "any"]).optional(),
+  // Instance defaults for Missions; companies override them. See missions.ts.
+  missions: missionSettingsOverrideSchema.optional(),
 }).strict();
 
 export const patchInstanceGeneralSettingsSchema = z
@@ -82,6 +85,7 @@ export const instanceExperimentalSettingsSchema = z.object({
   enableExternalObjects: z.boolean().default(false),
   enableSmokeLab: z.boolean().default(false),
   enableBuiltInAgents: z.boolean().default(false),
+  enableMissions: z.boolean().default(false),
   enableBetaSkills: z.boolean().default(false),
   enableSummaries: z.boolean().default(false),
   enableStatusCards: z.boolean().default(false),

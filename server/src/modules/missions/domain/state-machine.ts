@@ -1,0 +1,250 @@
+import {
+  isMissionTerminalPhase,
+  type MissionPhase,
+  type MissionRequirementCode,
+  type MissionResumePhase,
+  type MissionStep,
+  type MissionStopCode,
+} from "@paperclipai/shared";
+
+export const MISSION_MAX_STEP_ATTEMPTS = 3;
+export const MISSION_MAX_PROPOSAL_REJECTIONS = 3;
+export const MISSION_MAX_PLAN_REJECTIONS = 3;
+export const MISSION_MAX_CLARIFICATION_ROUNDS = 2;
+export const MISSION_MAX_OVER_CAP_REPLANS = 1;
+/** Wait before retry attempt 2 and 3 of a step. */
+export const MISSION_STEP_RETRY_BACKOFF_MS = [60_000, 5 * 60_000, 15 * 60_000] as const;
+
+/** What the reconciler read from the database, under the mission row lock. */
+export interface MissionFacts {
+  phase: MissionPhase;
+  phaseEnteredAt: Date;
+  hasBrief: boolean;
+  /** Blocking ambiguities in the current brief revision. */
+  blockingAmbiguities: number;
+  clarificationRounds: number;
+  stepAttempts: number;
+  proposalRejections: number;
+  planRejections: number;
+  overCapReplans: number;
+  rootIssueStatus: string;
+  projectArchived: boolean;
+  requirements: readonly MissionRequirementCode[];
+  setupTimeoutMs: number;
+  stepTimeoutMs: number;
+  /** The live step issue for the current step sequence, if any. */
+  step: null | {
+    name: MissionStep;
+    issueStatus: string;
+    startedAt: Date;
+    /** A proposal was recorded for this step sequence. */
+    recorded: boolean;
+    /** A run for the step is queued or running. */
+    runActive: boolean;
+    /** When the step ended without a proposal (run failed, issue closed, or deadline). */
+    settledAt: Date | null;
+  };
+  planIsOverCap: boolean;
+  budget: { spentCents: number; reservationCents: number; planningBudgetCents: number; hardStop: boolean };
+  /** The open or most recent mission interaction for the current phase. */
+  interaction: null | {
+    kind: "clarification" | "approval";
+    status: string;
+    /** Approval only: the plan revision the confirmation targets is current. */
+    targetsCurrentPlan: boolean;
+  };
+}
+
+export type MissionEffect =
+  | { kind: "start_step"; step: MissionStep; retry: boolean }
+  | { kind: "close_step" }
+  | { kind: "open_clarification" }
+  | { kind: "open_approval" }
+  | { kind: "withdraw_interactions" };
+
+export interface MissionDecision {
+  /** Unchanged when `to` equals the current phase. */
+  to: MissionPhase;
+  code: MissionStopCode | "step_retry" | "plan_rejected" | "approval_reissued" | null;
+  resumePhase: MissionResumePhase | null;
+  effects: MissionEffect[];
+  counters: Partial<Record<"stepAttempts" | "proposalRejections" | "planRejections" | "clarificationRounds" | "overCapReplans", number>>;
+  /** The next concrete deadline that needs a pass even without a hint. */
+  nextCheckAt: Date | null;
+}
+
+const stay = (facts: MissionFacts, nextCheckAt: Date | null = null): MissionDecision =>
+  ({ to: facts.phase, code: null, resumePhase: null, effects: [], counters: {}, nextCheckAt });
+
+function stop(facts: MissionFacts, to: "blocked" | "paused", code: MissionStopCode, resumePhase: MissionResumePhase): MissionDecision {
+  return { to, code, resumePhase, effects: facts.step ? [{ kind: "close_step" }] : [], counters: {}, nextCheckAt: null };
+}
+
+function workingPhase(facts: MissionFacts): "understanding" | "planning" {
+  return facts.hasBrief ? "planning" : "understanding";
+}
+
+/** Start a step for `phase` unless the planning budget cannot cover one more run. */
+function startStep(
+  facts: MissionFacts,
+  now: Date,
+  phase: "understanding" | "planning",
+  retry: boolean,
+  extra: Partial<MissionDecision> = {},
+): MissionDecision {
+  const { spentCents, reservationCents, planningBudgetCents } = facts.budget;
+  if (spentCents + reservationCents > planningBudgetCents) {
+    return { ...stop(facts, "paused", "planning_budget_exhausted", phase), effects: facts.step ? [{ kind: "close_step" }] : [] };
+  }
+  const effects: MissionEffect[] = facts.step ? [{ kind: "close_step" }] : [];
+  effects.push({ kind: "start_step", step: phase === "understanding" ? "brief" : "plan", retry });
+  return {
+    to: phase,
+    code: extra.code ?? (retry ? "step_retry" : null),
+    resumePhase: null,
+    effects,
+    counters: { ...(retry ? { stepAttempts: facts.stepAttempts + 1 } : { stepAttempts: 1, proposalRejections: 0 }), ...extra.counters },
+    // The step starts now, so its deadline is known now; the next pass would compute the same instant.
+    nextCheckAt: new Date(now.getTime() + facts.stepTimeoutMs),
+  };
+}
+
+/**
+ * The single transition function. It returns at most one phase change and the
+ * keyed side effects that go with it; the caller applies them atomically with
+ * a phase_version compare-and-set.
+ */
+export function decideMission(facts: MissionFacts, now: Date): MissionDecision {
+  if (isMissionTerminalPhase(facts.phase)) return stay(facts);
+  if (facts.rootIssueStatus === "cancelled") {
+    return { to: "cancelled", code: "root_cancelled", resumePhase: null,
+      effects: [...(facts.step ? [{ kind: "close_step" } as const] : []), { kind: "withdraw_interactions" }], counters: {}, nextCheckAt: null };
+  }
+  if (facts.projectArchived) {
+    return { to: "failed", code: "project_archived", resumePhase: null,
+      effects: [...(facts.step ? [{ kind: "close_step" } as const] : []), { kind: "withdraw_interactions" }], counters: {}, nextCheckAt: null };
+  }
+  switch (facts.phase) {
+    case "blocked":
+    case "paused":
+      return stay(facts);
+    case "initializing":
+    case "awaiting_strategist":
+      return decideStrategistGate(facts, now);
+    case "understanding":
+    case "planning":
+      return decideWorkingStep(facts, now);
+    case "clarifying":
+      return decideClarifying(facts, now);
+    case "awaiting_approval":
+      return decideApproval(facts, now);
+    default:
+      return stay(facts);
+  }
+}
+
+function decideStrategistGate(facts: MissionFacts, now: Date): MissionDecision {
+  if (facts.requirements.includes("strategist_rejected")) return stop(facts, "blocked", "strategist_rejected", "awaiting_strategist");
+  if (facts.requirements.length) {
+    if (facts.phase === "awaiting_strategist") {
+      const deadline = new Date(facts.phaseEnteredAt.getTime() + facts.setupTimeoutMs);
+      if (now >= deadline) return stop(facts, "blocked", "strategist_setup_stalled", "awaiting_strategist");
+      return stay(facts, deadline);
+    }
+    return { to: "awaiting_strategist", code: null, resumePhase: null, effects: [], counters: {},
+      nextCheckAt: new Date(now.getTime() + facts.setupTimeoutMs) };
+  }
+  return startStep(facts, now, workingPhase(facts), false);
+}
+
+function decideWorkingStep(facts: MissionFacts, now: Date): MissionDecision {
+  const phase = facts.phase as "understanding" | "planning";
+  if (facts.budget.hardStop) return stop(facts, "paused", "budget_hard_stop", phase);
+  const step = facts.step;
+
+  if (step?.recorded) {
+    if (phase === "understanding") {
+      if (facts.blockingAmbiguities > 0) {
+        if (facts.clarificationRounds >= MISSION_MAX_CLARIFICATION_ROUNDS) {
+          return stop(facts, "blocked", "clarification_rounds_exceeded", "understanding");
+        }
+        return { to: "clarifying", code: null, resumePhase: null,
+          effects: [{ kind: "close_step" }, { kind: "open_clarification" }],
+          counters: { clarificationRounds: facts.clarificationRounds + 1 }, nextCheckAt: null };
+      }
+      return startStep(facts, now, "planning", false);
+    }
+    if (facts.planIsOverCap) {
+      if (facts.overCapReplans >= MISSION_MAX_OVER_CAP_REPLANS) return stop(facts, "blocked", "estimate_over_cap", "planning");
+      return startStep(facts, now, "planning", false, { code: "estimate_over_cap", counters: { overCapReplans: facts.overCapReplans + 1 } });
+    }
+    return { to: "awaiting_approval", code: null, resumePhase: null,
+      effects: [{ kind: "close_step" }, { kind: "open_approval" }], counters: {}, nextCheckAt: null };
+  }
+
+  if (facts.requirements.length) {
+    return { to: "awaiting_strategist", code: null, resumePhase: null,
+      effects: step ? [{ kind: "close_step" }] : [], counters: {}, nextCheckAt: new Date(now.getTime() + facts.setupTimeoutMs) };
+  }
+
+  if (facts.proposalRejections >= MISSION_MAX_PROPOSAL_REJECTIONS) {
+    return stop(facts, "blocked", phase === "understanding" ? "brief_invalid" : "plan_invalid", phase);
+  }
+
+  const expected: MissionStep = phase === "understanding" ? "brief" : "plan";
+  if (!step || step.name !== expected) return startStep(facts, now, phase, false);
+
+  const deadline = new Date(step.startedAt.getTime() + facts.stepTimeoutMs);
+  // A run still active past the deadline is bounded by its own timeout; never
+  // start a second attempt beside it.
+  const settledAt = step.settledAt ?? (now >= deadline && !step.runActive ? deadline : null);
+  if (settledAt === null) return stay(facts, now >= deadline ? new Date(now.getTime() + facts.stepTimeoutMs) : deadline);
+
+  if (facts.stepAttempts >= MISSION_MAX_STEP_ATTEMPTS) return stop(facts, "blocked", "step_attempts_exhausted", phase);
+  const backoff = MISSION_STEP_RETRY_BACKOFF_MS[Math.min(facts.stepAttempts, MISSION_STEP_RETRY_BACKOFF_MS.length) - 1] ?? 0;
+  const retryAt = new Date(settledAt.getTime() + backoff);
+  if (now < retryAt) return stay(facts, retryAt);
+  return startStep(facts, now, phase, true);
+}
+
+function decideClarifying(facts: MissionFacts, now: Date): MissionDecision {
+  const interaction = facts.interaction;
+  if (!interaction || interaction.kind !== "clarification") {
+    return { to: "clarifying", code: null, resumePhase: null, effects: [{ kind: "open_clarification" }], counters: {}, nextCheckAt: null };
+  }
+  if (interaction.status === "answered") return startStep({ ...facts, step: null }, now, "understanding", false);
+  if (interaction.status === "pending") return stay(facts);
+  return stop({ ...facts, step: null }, "blocked", "clarification_unanswered", "understanding");
+}
+
+function decideApproval(facts: MissionFacts, now: Date): MissionDecision {
+  const interaction = facts.interaction;
+  if (!interaction || interaction.kind !== "approval") {
+    return { to: "awaiting_approval", code: null, resumePhase: null, effects: [{ kind: "open_approval" }], counters: {}, nextCheckAt: null };
+  }
+  if (interaction.status === "accepted" && interaction.targetsCurrentPlan) {
+    return { to: "approved", code: null, resumePhase: null, effects: [], counters: {}, nextCheckAt: null };
+  }
+  if (interaction.status === "rejected") {
+    const rejections = facts.planRejections + 1;
+    if (rejections >= MISSION_MAX_PLAN_REJECTIONS) {
+      return { ...stop({ ...facts, step: null }, "blocked", "plan_rejection_limit", "planning"), counters: { planRejections: rejections } };
+    }
+    return startStep({ ...facts, step: null }, now, "planning", false, { code: "plan_rejected", counters: { planRejections: rejections } });
+  }
+  if (interaction.status === "pending" && interaction.targetsCurrentPlan) return stay(facts);
+  return { to: "awaiting_approval", code: "approval_reissued", resumePhase: null, effects: [{ kind: "open_approval" }], counters: {}, nextCheckAt: null };
+}
+
+/** Commands from people. Returns null when the command does not apply. */
+export function retryTarget(phase: MissionPhase, resumePhase: MissionResumePhase | null): MissionResumePhase | null {
+  return phase === "blocked" ? resumePhase ?? "awaiting_strategist" : null;
+}
+
+export function resumeTarget(phase: MissionPhase, resumePhase: MissionResumePhase | null): MissionResumePhase | null {
+  return phase === "paused" ? resumePhase ?? "understanding" : null;
+}
+
+export function canCancel(phase: MissionPhase): boolean {
+  return !isMissionTerminalPhase(phase);
+}

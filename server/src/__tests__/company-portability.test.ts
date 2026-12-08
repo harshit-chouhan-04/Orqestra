@@ -1288,6 +1288,27 @@ describe("company portability", () => {
     });
   });
 
+  it("skips mission root and step tasks from export with a warning", async () => {
+    const portability = companyPortabilityService({} as any);
+    const task = (id: string, title: string, originKind: string) => ({
+      id, identifier: id.toUpperCase(), title, description: null, projectId: null, projectWorkspaceId: null, parentId: null,
+      assigneeAgentId: null, status: "todo", priority: "medium", labelIds: [], billingCode: null,
+      executionWorkspaceSettings: null, assigneeAdapterOverrides: null, originKind,
+    });
+    issueSvc.list.mockResolvedValue([
+      task("pap-1", "Write launch task", "manual"),
+      task("pap-2", "Mission: launch page", "mission_root"),
+      task("pap-3", "Write the mission brief", "mission_step"),
+    ]);
+
+    const exported = await portability.exportBundle("company-1", {
+      include: { company: true, agents: false, projects: false, issues: true, skills: false },
+    });
+
+    expect(exported.manifest.issues.map((issue) => issue.title)).toEqual(["Write launch task"]);
+    expect(exported.warnings).toContain("Skipped 2 mission tasks from export.");
+  });
+
   it("prefetches task export records with bounded concurrency", async () => {
     const portability = companyPortabilityService({} as any);
     const issues = ["issue-1", "issue-2", "issue-3"].map((id, index) => ({
