@@ -445,7 +445,7 @@ export function InstanceExperimentalSettings() {
         <ExperimentalToggleCard
           title="Orqestra home"
           description="A simpler home for Missions: describe what you need, review a plain-language plan, start work and collect the results. Works only while Missions is on."
-          footnote="Adds Home, My Work, Discover and Team to the sidebar. Every other page stays where it is."
+          footnote="Turns on the consumer app (Home, My Work, Discover, Team, Settings) on the web hosts. The admin app does not change."
           checked={experimentalQuery.data?.enableOrqestraHome === true}
           onCheckedChange={(checked) => toggleMutation.mutate({ enableOrqestraHome: checked })}
           disabled={toggleMutation.isPending}

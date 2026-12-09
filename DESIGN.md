@@ -39,8 +39,8 @@ Existing tiers already in the token layer (~80+ tokens) — extraction maps to t
 
 ## Consumer surfaces (Orqestra)
 
-The pages under `/orqestra` (flag `enableOrqestraHome`, which requires
-`enableMissions`) serve people who are not operators: small business owners,
+The consumer app in `web/` (served on the web hosts; flag `enableOrqestraHome`,
+which requires `enableMissions`) serves people who are not operators: small business owners,
 students, freelancers and creators who describe an outcome and expect results.
 The operator stance above does not fit them. Inside these pages only:
 
@@ -51,10 +51,10 @@ The operator stance above does not fit them. Inside these pages only:
   **specialists**, agents are **team members**, the Strategist is the
   **Planner**. Launch is **Start work**, the execution budget is the **spending
   limit**, unpriced and subscription costs are **cost not known in advance**.
-  The copy lives in `ui/src/lib/orqestra/`; pages never spell these terms
+  The copy lives in `web/src/lib/`; pages never spell these terms
   themselves. Principle 7's canonical *task* still applies everywhere else.
 - **Five statuses.** Planning, Needs you, Working, Done and Stopped, mapped from
-  mission phases in one place (`ui/src/lib/orqestra/status.ts`).
+  mission phases in one place (`web/src/lib/status.ts`).
 - **Honest progress and money.** Show counts of real steps ("3 of 8 steps
   done"), never invented percentages or events. Never claim a check that did not
   run. Never promise a strict spending cap: say that a running step can pass the

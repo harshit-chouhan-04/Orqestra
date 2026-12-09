@@ -33,6 +33,7 @@ export default defineConfig({
       "packages/plugins/sandbox-providers/daytona",
       "server",
       "ui",
+      "web",
       "cli",
     ],
   },
