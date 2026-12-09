@@ -287,6 +287,8 @@ import { COMPANY_IMPORT_API_PATH } from "./routes/company-import-paths.js";
 import { apiCompression } from "./middleware/api-compression.js";
 import { apiServerTiming } from "./middleware/api-server-timing.js";
 import { instanceServerMetricsRoutes } from "./routes/instance-server-metrics.js";
+import { instanceModelPriceRoutes } from "./routes/instance-model-prices.js";
+import { openRouterPriceService, type OpenRouterPriceService } from "./services/openrouter-prices.js";
 import {
   serverMetricsAgentPreHandler,
   serverMetricsArrival,
@@ -534,6 +536,8 @@ export async function createApp(
     /** Test override for the bundled plugin catalog root. */
     bundledPluginCatalogRoot?: string;
     serverMetricsEnabled?: boolean;
+    /** The OpenRouter price list service; the server entry point starts it. */
+    openRouterPrices?: OpenRouterPriceService;
   },
 ) {
   const app = express();
@@ -986,6 +990,7 @@ export async function createApp(
     api.use(instanceDatabaseBackupRoutes(opts.databaseBackupService));
   }
   if (serverMetrics) api.use(instanceServerMetricsRoutes(serverMetrics));
+  api.use(instanceModelPriceRoutes(db, opts.openRouterPrices ?? openRouterPriceService(db)));
   const pluginRegistry = pluginRegistryService(db);
   const eventBus = createPluginEventBus();
   setPluginEventBus(eventBus);

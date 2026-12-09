@@ -143,6 +143,13 @@ describe("OpenCode local skill injection", () => {
     for (const prompt of prompts) expect(prompt).not.toContain("Execution contract:");
     expect(prompts[1]).toContain("You are agent agent-1 (OpenCode).");
     expect(prompts[1]).toContain("Connection tools:");
+    // A resumed session already has a title; a fresh one gets ours, so OpenCode
+    // makes no unreported model request to write one.
+    const [resumeArgs, freshArgs] = runProcessMock.mock.calls.map((call) => call[3] as string[]);
+    expect(resumeArgs).toContain("--session");
+    expect(resumeArgs).not.toContain("--title");
+    expect(freshArgs).not.toContain("--session");
+    expect(freshArgs[freshArgs.indexOf("--title") + 1]).toBe("Paperclip run run-context-fallback");
   });
 
   it("injects runtime skills into the configured child HOME", async () => {

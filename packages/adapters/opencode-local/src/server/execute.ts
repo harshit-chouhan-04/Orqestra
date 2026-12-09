@@ -629,6 +629,12 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
         const args = ["run", "--format", "json"];
         if (printLogs) args.push("--print-logs");
         if (resumeSessionId) args.push("--session", resumeSessionId);
+        // Without a title, OpenCode asks a second, small model to write one. That
+        // request is billed but never reported in a step_finish event, so its cost
+        // would be lost. A resumed session already has its title.
+        else if (!extraArgs.some((arg) => arg === "--title" || arg.startsWith("--title="))) {
+          args.push("--title", `Paperclip run ${runId}`);
+        }
         if (model) args.push("--model", model);
         if (variant) args.push("--variant", variant);
         // OpenCode prefers the inherited PWD over process.cwd(). Use the realized

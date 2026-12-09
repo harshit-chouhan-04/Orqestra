@@ -68,7 +68,8 @@ import {
 } from "./services/native-runtime/native-workspace-sync-retention.js";
 import { markGitRestorePointExpired } from "./services/git-restore-point-storage.js";
 import { subscribeAllCompanyLiveEvents } from "./services/live-events.js";
-import { DELIVERY_QUEUES } from "./services/delivery-work-notifications.js";
+import { DELIVERY_QUEUES, notifyDeliveryWork } from "./services/delivery-work-notifications.js";
+import { openRouterPriceService } from "./services/openrouter-prices.js";
 import { registerBudgetEnforcementWork, registerCostAccountingWork } from "./services/budget-enforcement-worker.js";
 import { caseHandoffDeliveryService } from "./services/case-handoff-delivery.js";
 import { registerScheduledWork } from "./services/scheduled-work.js";
@@ -1002,8 +1003,13 @@ async function startServerWithDatabaseTeardown(
   // createApp fills the chat Retry callback; the continuation and
   // provider-limit Retry workers read it.
   const budgetResumeDelivery: BudgetResumeDelivery = {};
+  // A new OpenRouter price list can make a waiting mission's Strategist priced.
+  const openRouterPrices = openRouterPriceService(db as any, {
+    onUpdated: () => notifyDeliveryWork(db, DELIVERY_QUEUES.missions, JSON.stringify({ reload: true })),
+  });
   const app = await createApp(db as any, {
     idleDeadlineOwners,
+    openRouterPrices,
     budgetResumeDelivery,
     prepareIdleDatabaseBackup: idleDatabaseBackupEnabled
       ? async () => (await runServerDatabaseBackup("idle")) !== null
@@ -2039,6 +2045,7 @@ async function startServerWithDatabaseTeardown(
         config.heartbeatSchedulerIntervalMs).ready);
       await step("tool_connection_health", () => registerToolConnectionHealthWork(deliveryWork, tools.scheduledHealth,
         () => !isIdleTaskDrainActive() && !isWarmStandby() && !heartbeatSchedulerStopped).ready);
+      await step("openrouter_prices", () => openRouterPrices.start());
       await step("missions_worker", () => createMissions(db).registerWorker(deliveryWork,
         () => !isIdleTaskDrainActive() && !isWarmStandby() && !heartbeatSchedulerStopped).ready);
       await step("decision_continuation_worker", () => registerDecisionContinuationWork(deliveryWork, decisionExecutor,
