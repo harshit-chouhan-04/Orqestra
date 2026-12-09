@@ -5,6 +5,7 @@ import { artifactsApi } from "../../api/artifacts";
 import { queryKeys } from "../../lib/queryKeys";
 import { buildDocumentAnnotationHash } from "../../lib/document-annotation-hash";
 import { issueUrl } from "../../lib/utils";
+import { copyTextToClipboard } from "../../lib/clipboard";
 import type { ParsedPlan } from "../../lib/orqestra/documents";
 import { requestResults } from "../../lib/orqestra/results";
 import { spendCaveats, totalSpentCents, money } from "../../lib/orqestra/spend";
@@ -48,7 +49,7 @@ function FileRow({ artifact }: { artifact: CompanyArtifact }) {
           className="min-h-11"
           onClick={async () => {
             try {
-              await navigator.clipboard.writeText(new URL(artifact.href, window.location.origin).toString());
+              await copyTextToClipboard(new URL(artifact.href, window.location.origin).toString());
               pushToast({ title: "Link copied", body: "Only people in your organization can open it.", tone: "success" });
             } catch {
               pushToast({ title: "Couldn't copy the link", tone: "error" });
