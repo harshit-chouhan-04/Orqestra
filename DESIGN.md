@@ -42,7 +42,11 @@ Existing tiers already in the token layer (~80+ tokens) — extraction maps to t
 The consumer app in `web/` (served on the web hosts; flag `enableOrqestraHome`,
 which requires `enableMissions`) serves people who are not operators: small business owners,
 students, freelancers and creators who describe an outcome and expect results.
-The operator stance above does not fit them. Inside these pages only:
+The operator stance above does not fit them. People sign in there and get their
+own workspace; they never see the admin app, which admits instance
+administrators only once the web hosts are configured. So consumer pages link
+nowhere into `ui/`: anything a consumer must do happens in `web/`. Inside these
+pages only:
 
 - **Outcome first.** Each page answers: what did I ask for, what do I get, does
   it need me, what does it cost. Results and deliverables outrank agent

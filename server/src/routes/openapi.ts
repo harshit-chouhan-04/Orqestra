@@ -2062,6 +2062,10 @@ registry.registerPath({
           .optional(),
         bootstrapStatus: z.enum(["ready", "bootstrap_pending"]).optional(),
         bootstrapInviteActive: z.boolean().optional(),
+        adminApp: z
+          .object({ adminsOnly: z.literal(true), consumerHostname: z.string() })
+          .strict()
+          .optional(),
         databaseBackup: z
           .object({
             enabled: z.boolean(),

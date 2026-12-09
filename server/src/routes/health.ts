@@ -37,6 +37,7 @@ import {
   WORKSPACE_READINESS_USER_ID_HEADER,
 } from "../auth/workspace-login-handoff.js";
 import { serverVersion } from "../version.js";
+import type { UiAppHostnames } from "../ui-app-hostnames.js";
 import { getStartupRecoveryState } from "../startup-recovery-state.js";
 import { nativeRestartRecoverySummary } from "../services/native-runtime/native-restart-recovery.js";
 import {
@@ -132,6 +133,8 @@ export function healthRoutes(
     databaseBackupHealth?: InspectDatabaseBackupHealthOptions;
     runtimeEnv?: CloudInstanceEnv;
     isWarmStandby?: () => boolean;
+    /** Set when a consumer app is configured: the board UI is then the admin app. */
+    uiApps?: UiAppHostnames | null;
   } = {
     deploymentMode: "local_trusted",
     deploymentExposure: "private",
@@ -251,6 +254,11 @@ export function healthRoutes(
     // fuller-detail fetch. Omitted entirely when nothing is hidden, so
     // deployments without the env var keep today's byte-identical responses.
     const hiddenSettings = [...getHiddenSettings(runtimeEnv)];
+    // With a consumer app configured, the board UI is the admin app: it admits
+    // instance admins only and sends everyone else to the consumer host. Host
+    // names are public (they are in every URL), so this rides every response.
+    const consumerHostname = opts.uiApps?.web[0];
+    const adminApp = consumerHostname ? { adminApp: { adminsOnly: true as const, consumerHostname } } : {};
     // serverInfo (git SHA + process start) rides on the full-details responses
     // only, so it reaches board/agent actors in authenticated mode or any caller
     // in local_trusted dev — never anonymous authenticated callers. The
@@ -288,6 +296,7 @@ export function healthRoutes(
               ...(Object.keys(preferredOnboardingModels).length ? { onboardingModels: preferredOnboardingModels } : {}),
               ...(cloud ? { cloud } : {}),
               ...(hiddenSettings.length ? { hiddenSettings } : {}),
+              ...adminApp,
             }
           : {
               status: healthStatus,
@@ -295,6 +304,7 @@ export function healthRoutes(
               commit,
               ...(cloud ? { cloud } : {}),
               ...(hiddenSettings.length ? { hiddenSettings } : {}),
+              ...adminApp,
             },
       );
       return;
@@ -313,6 +323,7 @@ export function healthRoutes(
         warmStandby: true,
         ...(cloud ? { cloud } : {}),
         ...(hiddenSettings.length ? { hiddenSettings } : {}),
+        ...adminApp,
       });
       return;
     }
@@ -430,6 +441,7 @@ export function healthRoutes(
         ...(workspaceReadiness ? { workspace: workspaceReadiness } : {}),
         ...(cloud ? { cloud } : {}),
         ...(hiddenSettings.length ? { hiddenSettings } : {}),
+        ...adminApp,
       });
       return;
     }
@@ -459,6 +471,7 @@ export function healthRoutes(
       ...(workspaceReadiness ? { workspace: workspaceReadiness } : {}),
       ...(cloud ? { cloud } : {}),
       ...(hiddenSettings.length ? { hiddenSettings } : {}),
+      ...adminApp,
     });
   });
 

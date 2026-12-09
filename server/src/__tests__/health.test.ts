@@ -80,6 +80,33 @@ describe("GET /health", () => {
     vi.restoreAllMocks();
     vi.unstubAllEnvs();
   });
+  it("tells the admin app it is for admins only when a consumer app is configured", async () => {
+    const uiApps = { web: ["orqestra.test", "www.orqestra.test"], admin: ["admin.orqestra.test"] };
+    const cases = [
+      ["local_trusted", undefined],
+      ["authenticated", undefined],
+      ["local_trusted", createHealthyDb()],
+    ] as const;
+    for (const [deploymentMode, db] of cases) {
+      const app = express();
+      app.use("/health", healthRoutes(db, {
+        deploymentMode,
+        deploymentExposure: "private",
+        authReady: true,
+        companyDeletionEnabled: true,
+        serverInfo: testServerInfo,
+        uiApps,
+      }));
+      const res = await request(app).get("/health");
+      expect(res.body.adminApp).toEqual({ adminsOnly: true, consumerHostname: "orqestra.test" });
+    }
+  });
+
+  it("omits adminApp when no consumer app is configured", async () => {
+    const res = await request(createApp()).get("/health");
+    expect(res.body).not.toHaveProperty("adminApp");
+  });
+
   it("returns 200 with status ok", async () => {
     const app = createApp();
     const res = await request(app).get("/health");

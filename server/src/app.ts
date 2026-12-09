@@ -565,6 +565,7 @@ export async function createApp(
     companyDeletionEnabled: opts.companyDeletionEnabled,
     databaseBackupHealth: opts.databaseBackupHealth,
     isWarmStandby,
+    uiApps: opts.uiApps,
   });
   const captureRawBody = (
     req: express.Request,

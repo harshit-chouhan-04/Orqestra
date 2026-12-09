@@ -20,6 +20,7 @@ import { CloudSignIn } from "@/components/CloudSignIn";
 import { useSuppressConnectionBanner } from "@/components/ConnectionStatusBanner";
 import { clearCloudSignInAttempt } from "@/lib/cloud-sign-in";
 import { BRAND_NAME } from "@/lib/brand";
+import { useSignOut } from "@/hooks/useSignOut";
 
 /** Poll while the server reports `starting`; outages are polled by `lib/connectivity`. */
 const SERVER_STARTING_POLL_MS = 5_000;
@@ -68,6 +69,44 @@ function NoBoardAccessPage() {
         <p className="mt-2 text-sm text-muted-foreground">
           Use an organization invite or sign in with an account that already belongs to this org.
         </p>
+      </Card>
+    </div>
+  );
+}
+
+/** The consumer app's home on its own host, keeping this page's scheme and port. */
+export function consumerAppUrl(consumerHostname: string, current: string = window.location.href): string {
+  const url = new URL(current);
+  url.hostname = consumerHostname;
+  url.pathname = "/";
+  url.search = "";
+  url.hash = "";
+  return url.toString();
+}
+
+function AdminsOnlyPage({ consumerHostname }: { consumerHostname: string }) {
+  const signOut = useSignOut();
+  return (
+    <div className="mx-auto max-w-xl py-10">
+      <Card className="block p-6">
+        <h1 className="text-xl font-semibold">This app is for administrators</h1>
+        <p className="mt-2 text-sm text-muted-foreground">
+          You're signed in, but this account isn't an administrator of this {BRAND_NAME} instance. Your
+          requests, results and team are in the {BRAND_NAME} app.
+        </p>
+        <div className="mt-4 flex flex-wrap gap-2">
+          <Button asChild>
+            <a href={consumerAppUrl(consumerHostname)}>Open {BRAND_NAME}</a>
+          </Button>
+          <Button variant="outline" onClick={() => signOut.mutate()} disabled={signOut.isPending}>
+            {signOut.isPending ? "Signing out…" : "Sign out"}
+          </Button>
+        </div>
+        {signOut.error ? (
+          <p className="mt-2 text-sm text-destructive" role="alert">
+            Couldn't sign out. Try again.
+          </p>
+        ) : null}
       </Card>
     </div>
   );
@@ -152,8 +191,12 @@ export function CloudAccessGate({ allowMembershipRequest = false }: { allowMembe
     healthQuery.isLoading ||
     (isAuthenticatedMode && sessionQuery.isLoading) ||
     (isAuthenticatedMode && !isBootstrapPending && !!sessionQuery.data && boardAccessQuery.isLoading);
+  // With a consumer app configured this is the admin app: only instance admins
+  // get in. The server still enforces access on every route.
+  const adminsOnly = healthQuery.data?.adminApp?.adminsOnly === true;
   const hasBoardAccess = allowMembershipRequest || !isAuthenticatedMode
-    || !!boardAccessQuery.data?.isInstanceAdmin || (boardAccessQuery.data?.companyIds.length ?? 0) > 0;
+    || !!boardAccessQuery.data?.isInstanceAdmin
+    || (!adminsOnly && (boardAccessQuery.data?.companyIds.length ?? 0) > 0);
   const canAccessBoard = !isLoading && !blockingError && !isBootstrapPending
     && (!isAuthenticatedMode || !!sessionQuery.data) && hasBoardAccess;
   useEffect(() => {
@@ -225,7 +268,8 @@ export function CloudAccessGate({ allowMembershipRequest = false }: { allowMembe
   // Private invitation pages may let signed-in nonmembers request access.
   // Their token APIs still enforce membership before granting any authority.
   if (!hasBoardAccess) {
-    return <NoBoardAccessPage />;
+    const consumerHostname = healthQuery.data?.adminApp?.consumerHostname;
+    return consumerHostname ? <AdminsOnlyPage consumerHostname={consumerHostname} /> : <NoBoardAccessPage />;
   }
 
   // Outages after the board opened are shown by the app-level

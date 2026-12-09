@@ -120,6 +120,35 @@ already has a password account is refused with `account_not_linked` until that
 email is verified, so nobody can claim another person's email first and take
 over their Google sign-in.
 
+### Consumer and admin apps (authenticated modes)
+
+To serve Orqestra to the public, give the consumer app and the admin app their
+own host names, in the config file or the environment (the environment wins):
+
+```json
+{ "server": { "apps": {
+  "web": { "hostnames": ["orqestra.example.com"] },
+  "admin": { "hostnames": ["admin.orqestra.example.com"] }
+} } }
+```
+
+- `PAPERCLIP_WEB_HOSTNAMES` and `PAPERCLIP_ADMIN_HOSTNAMES` take comma-separated
+  lists. A host may not be in both. Both lists join `allowedHostnames` and the
+  auth trusted origins.
+- Point both names at the server (or the reverse proxy in front of it). `/api`
+  answers on every host; UI pages answer only on a listed host.
+- The admin app then admits instance administrators only. Anyone else who signs
+  in there gets a page that links to the first web host name. Claim the first
+  admin on the admin host, as before.
+- In Instance settings, turn on **Personal workspace for every sign-up** so each
+  new account gets its own workspace on its first visit, and turn on Missions
+  and Orqestra in Experimental.
+- For Google sign-in, register the callback for each host people sign in on,
+  at least `https://<web host>/api/auth/callback/google`.
+
+Without web host names, the board UI is served on every host and the admin-only
+rule does not apply.
+
 ### Paperclip Cloud warm-pool identity
 
 A Cloud-managed warm-pool process initially boots under a `pool-*` origin. It
