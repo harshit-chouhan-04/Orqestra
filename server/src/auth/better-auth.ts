@@ -11,6 +11,7 @@ import {
   authVerifications,
 } from "@paperclipai/db";
 import type { Config } from "../config.js";
+import { configuredSocialProviderIds } from "./social-providers.js";
 import { afterSignUpDeps, ensurePersonalWorkspaceAfterSignUp } from "../services/personal-workspace.js";
 import { resolvePaperclipInstanceId } from "../home-paths.js";
 import {
@@ -50,9 +51,18 @@ type BetterAuthInstance = BetterAuthHandlerTarget & BetterAuthSessionResolver;
 const AUTH_COOKIE_PREFIX_FALLBACK = "default";
 const AUTH_COOKIE_PREFIX_INVALID_SEGMENTS_RE = /[^a-zA-Z0-9_-]+/g;
 
-export function legacyAccountIssuerForCreate(account: { providerId: string; issuer?: unknown }): string | null {
+/**
+ * The issuer stored with a new account. A configured social provider gets
+ * `local:oauth:<providerId>`, the value migration 0230 backfilled; providers this
+ * instance did not configure get none.
+ */
+export function legacyAccountIssuerForCreate(
+  account: { providerId: string; issuer?: unknown },
+  socialProviderIds: readonly string[] = [],
+): string | null {
   if (typeof account.issuer === "string" && account.issuer.trim()) return account.issuer;
-  return account.providerId === "credential" ? "local:credential" : null;
+  if (account.providerId === "credential") return "local:credential";
+  return socialProviderIds.includes(account.providerId) ? `local:oauth:${account.providerId}` : null;
 }
 
 export function deriveAuthCookiePrefix(instanceId = resolvePaperclipInstanceId()): string {
@@ -284,6 +294,8 @@ export function createBetterAuthInstance(db: Db, config: Config, trustedOrigins:
     publicUrl,
   });
 
+  const socialProviderIds = configuredSocialProviderIds(config.authGoogle ?? null);
+
   const authConfig = {
     baseURL: baseUrl,
     secret,
@@ -315,11 +327,25 @@ export function createBetterAuthInstance(db: Db, config: Config, trustedOrigins:
       account: {
         create: {
           before: async (account: { providerId: string; issuer?: unknown }) => ({
-            data: { ...account, issuer: legacyAccountIssuerForCreate(account) },
+            data: { ...account, issuer: legacyAccountIssuerForCreate(account, socialProviderIds) },
           }),
         },
       },
     },
+    // Google sign-in, when configured. Linking to an existing password account
+    // keeps Better Auth's default: only once that email is verified (refused
+    // with account_not_linked until then), so nobody can claim another person's
+    // email first and take over their Google sign-in.
+    ...(config.authGoogle
+      ? {
+          socialProviders: {
+            google: {
+              clientId: config.authGoogle.clientId,
+              clientSecret: config.authGoogle.clientSecret,
+            },
+          },
+        }
+      : {}),
     emailAndPassword: {
       enabled: true,
       requireEmailVerification: false,

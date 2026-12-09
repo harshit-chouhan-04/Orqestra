@@ -74,6 +74,7 @@ import {
   derivePaperclipViteHmrPort,
   type DeploymentExposure,
   type DeploymentMode,
+  type SignInOptions,
 } from "@paperclipai/shared";
 import type { InspectDatabaseBackupHealthOptions } from "./services/database-backup-health.js";
 import type { StorageService } from "./storage/types.js";
@@ -515,6 +516,8 @@ export async function createApp(
     allowedHostnames: string[];
     /** Host names for the web and admin apps; null serves the board UI on every host. */
     uiApps?: UiAppHostnames | null;
+    /** Which sign-in buttons the apps show (GET /api/auth/sign-in-options). */
+    signInOptions?: SignInOptions;
     bindHost: string;
     authPublicBaseUrl?: string;
     chatWebhookPublicBaseUrl?: string;
@@ -708,7 +711,7 @@ export async function createApp(
   app.use(runnerCallOutcomeMiddleware(db));
   app.use(connectionEventWakeRoutes(db));
   app.use(skillAccessRequestContext);
-  app.use("/api/auth", authRoutes(db));
+  app.use("/api/auth", authRoutes(db, { signInOptions: opts.signInOptions }));
   if (opts.betterAuthHandler) {
     app.all("/api/auth/{*authPath}", opts.betterAuthHandler);
   }

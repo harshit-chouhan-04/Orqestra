@@ -69,6 +69,14 @@ export const authConfigSchema = z.object({
   baseUrlMode: z.enum(AUTH_BASE_URL_MODES).default("auto"),
   publicBaseUrl: z.string().url().optional(),
   disableSignUp: z.boolean().default(false),
+  // Social sign-in. Google is on when both values are set; the env
+  // PAPERCLIP_AUTH_GOOGLE_CLIENT_ID / _SECRET wins. Prefer the env for the secret.
+  socialProviders: z.object({
+    google: z.object({
+      clientId: z.string().min(1).optional(),
+      clientSecret: z.string().min(1).optional(),
+    }).optional(),
+  }).optional(),
 }).passthrough();
 
 export const storageLocalDiskConfigSchema = z.object({

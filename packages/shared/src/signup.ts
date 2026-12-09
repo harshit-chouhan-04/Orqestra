@@ -30,3 +30,10 @@ export interface PersonalWorkspaceResponse {
   /** True when this call created it. */
   created: boolean;
 }
+
+/** `GET /api/auth/sign-in-options`: which sign-in buttons an app shows. Holds no secrets. */
+export interface SignInOptions {
+  emailPassword: boolean;
+  emailSignUp: boolean;
+  google: boolean;
+}

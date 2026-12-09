@@ -103,6 +103,23 @@ Paperclip now treats **bind** as a separate concern from auth:
 - recommended bind is `loopback` behind a reverse proxy; direct `lan/custom` is advanced
 - local stdio MCP runtime slots fail closed by default; set `PAPERCLIP_TRUSTED_MCP_RUNTIME_HOST` only when a trusted worker/runtime host is configured to supervise those processes. Remote HTTP MCP remains the preferred public-hosted path.
 
+### Google sign-in (authenticated modes)
+
+Google sign-in is off until both of these are set (the environment wins over
+`auth.socialProviders.google.{clientId, clientSecret}` in the config file;
+prefer the environment for the secret):
+
+- `PAPERCLIP_AUTH_GOOGLE_CLIENT_ID`
+- `PAPERCLIP_AUTH_GOOGLE_CLIENT_SECRET`
+
+In the Google Cloud Console client, register
+`https://<app host>/api/auth/callback/google` as an authorized redirect URI for
+each host people sign in on. `GET /api/auth/sign-in-options` tells the sign-in
+pages whether to show the Google button. A Google sign-in for an email that
+already has a password account is refused with `account_not_linked` until that
+email is verified, so nobody can claim another person's email first and take
+over their Google sign-in.
+
 ### Paperclip Cloud warm-pool identity
 
 A Cloud-managed warm-pool process initially boots under a `pool-*` origin. It

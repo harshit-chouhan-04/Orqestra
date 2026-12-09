@@ -1,3 +1,4 @@
+import { resolveGoogleAuthConfig, type GoogleAuthConfig } from "./auth/social-providers.js";
 import { resolveUiAppHostnames, type UiAppHostnames } from "./ui-app-hostnames.js";
 import { validateManagedCloudBootstrapPrerequisites, validateManagedCloudPrerequisites } from "./managed-cloud-prerequisites.js";
 import { readConfigFile, resolveDeploymentMode } from "./config-file.js";
@@ -77,6 +78,8 @@ export interface Config extends StorageConfig {
   authPublicBaseUrl: string | undefined;
   chatWebhookPublicBaseUrl: string | undefined;
   authDisableSignUp: boolean;
+  /** Google sign-in client, or null when Google sign-in is off. */
+  authGoogle?: GoogleAuthConfig | null;
   databaseMode: DatabaseMode;
   databaseUrl: string | undefined;
   databaseMigrationUrl: string | undefined;
@@ -395,6 +398,11 @@ export function loadConfig(override?: PaperclipConfig | null): Config {
       process.env.PAPERCLIP_CHAT_WEBHOOK_PUBLIC_URL,
     ),
     authDisableSignUp,
+    authGoogle: resolveGoogleAuthConfig({
+      envClientId: process.env.PAPERCLIP_AUTH_GOOGLE_CLIENT_ID,
+      envClientSecret: process.env.PAPERCLIP_AUTH_GOOGLE_CLIENT_SECRET,
+      fromFile: fileConfig?.auth?.socialProviders?.google,
+    }),
     databaseMode: fileDatabaseMode,
     databaseUrl: process.env.DATABASE_URL ?? fileDbUrl,
     databaseMigrationUrl: process.env.DATABASE_MIGRATION_URL,
