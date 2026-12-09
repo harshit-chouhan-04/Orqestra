@@ -22,6 +22,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { SecretBindingPicker, type SecretBindingValue } from "./SecretBindingPicker";
+import { BRAND_NAME } from "@/lib/brand";
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -733,7 +734,7 @@ const SecretField = React.memo(({
       label={label}
       description={
         description ||
-        "Pick an existing organization secret, or paste a raw value (Paperclip will store it as a secret on save)."
+        `Pick an existing organization secret, or paste a raw value (${BRAND_NAME} will store it as a secret on save).`
       }
       required={isRequired}
       error={error}

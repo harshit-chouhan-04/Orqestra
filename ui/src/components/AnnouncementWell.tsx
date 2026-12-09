@@ -11,6 +11,7 @@ import { useOptionalToastActions, useOptionalToastState } from "@/context/ToastC
 import { useAnnouncement } from "@/hooks/useAnnouncement";
 import { queryKeys } from "@/lib/queryKeys";
 import { AnnouncementCard } from "./AnnouncementCard";
+import { BRAND_ANNOUNCEMENTS_ENABLED, BRAND_NAME } from "@/lib/brand";
 
 // Includes the command palette, sheets and dialogs created outside DialogContext.
 export const MODAL_SELECTOR = '[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"], [aria-modal="true"]:not([data-state="closed"]), dialog[open]';
@@ -78,7 +79,7 @@ export function AnnouncementWell({ health, placement = "floating" }: { health?: 
   const toastActions = useOptionalToastActions();
   const toasts = useOptionalToastState();
   const userId = health?.deploymentMode === "local_trusted" ? "local-board" : (settled ? accountId : null);
-  const onboardingCheckCompanyId = userId && !loading && !onboardingOpen ? selectedCompanyId : null;
+  const onboardingCheckCompanyId = BRAND_ANNOUNCEMENTS_ENABLED && userId && !loading && !onboardingOpen ? selectedCompanyId : null;
   const onboardingInProgress = useOnboardingInProgress(onboardingCheckCompanyId);
   const { announcement, dismiss } = useAnnouncement({
     userId, companyId: selectedCompanyId,
@@ -93,7 +94,7 @@ export function AnnouncementWell({ health, placement = "floating" }: { health?: 
   if (!announcement || modalOpen || (toasts?.length ?? 0) > 0) return null;
   return (
     <aside
-      aria-label="Paperclip announcements"
+      aria-label={`${BRAND_NAME} announcements`}
       data-placement={placement}
       className={cn(
         "announcement-well",

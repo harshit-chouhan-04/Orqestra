@@ -49,6 +49,7 @@ const ConfigureBuiltInAgentModal = lazy(() =>
 );
 
 import { AGENT_FILTER_TABS } from "../lib/agent-filter-tabs";
+import { BRAND_NAME } from "@/lib/brand";
 export { AGENT_FILTER_TABS } from "../lib/agent-filter-tabs";
 type FilterTab = (typeof AGENT_FILTER_TABS)[number];
 
@@ -64,8 +65,8 @@ interface EnvironmentDescriptor {
 
 const localEnvironmentDescriptor: EnvironmentDescriptor = {
   label: "Local",
-  detail: "Paperclip host",
-  title: "Local - Paperclip host",
+  detail: `${BRAND_NAME} host`,
+  title: `Local - ${BRAND_NAME} host`,
 };
 
 const loadingEnvironmentDescriptor: EnvironmentDescriptor = {
@@ -132,11 +133,11 @@ function describeEnvironment(
   capabilities?: EnvironmentCapabilities | null,
 ): EnvironmentDescriptor {
   const detail = isPlatformManagedEnvironment(environment)
-    ? "Managed by Paperclip"
+    ? `Managed by ${BRAND_NAME}`
     : environment.driver === "sandbox"
       ? `${getSandboxProviderLabel(environment, capabilities)} sandbox provider`
       : environment.driver === "local"
-        ? "Paperclip host"
+        ? `${BRAND_NAME} host`
         : formatEnvironmentDriver(environment.driver);
 
   return {

@@ -19,6 +19,7 @@ import {
   validateSubmittedBrowserCode,
 } from "@/lib/onboarding-login-helpers";
 import { cn } from "@/lib/utils";
+import { BRAND_NAME } from "@/lib/brand";
 
 /**
  * Which shell a login panel draws itself in.
@@ -851,7 +852,7 @@ export function LocalProviderLoginInstructions({ adapterType, login, hostedRedir
     {ready ? <>
       <p role="status" className={cn("flex items-center gap-2 text-foreground", ANALYTICS_MASK_CLASS)}><Check className="size-4 shrink-0 text-(--status-task-icon-done)" />{login?.accountLabel ?? provider} is signed in. Click Connect to use this account.</p>
       {!showCommand && <button type="button" className="underline underline-offset-4" onClick={() => browserLogin ? login?.retry() : setShowCommand(true)}>Use a different account</button>}
-    </> : !browserLogin && <p>{isolated ? `Sign in to ${provider} for this connection on the machine running Paperclip. Your existing terminal login stays separate.` : `Connect uses your local ${provider} account on the machine running Paperclip.`}</p>}
+    </> : !browserLogin && <p>{isolated ? `Sign in to ${provider} for this connection on the machine running ${BRAND_NAME}. Your existing terminal login stays separate.` : `Connect uses your local ${provider} account on the machine running ${BRAND_NAME}.`}</p>}
     {awaitingBrowserSignIn && <p role="status" className={cn("flex items-center gap-2", onboardingSignIn && "justify-center")}>
       <Loader2 aria-hidden="true" className="size-4 shrink-0 motion-safe:animate-spin" />
       Preparing browser sign-in…

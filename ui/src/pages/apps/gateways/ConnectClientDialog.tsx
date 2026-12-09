@@ -41,6 +41,7 @@ import {
 import { gatewaysQueryKey } from "./NewGatewayDialog";
 import { describeError } from "@/api/errors";
 import { ANALYTICS_MASK_CLASS } from "@/lib/analytics/privacy";
+import { BRAND_NAME } from "@/lib/brand";
 
 type PanelKey = string;
 type ClientIcon = ComponentType<{ className?: string }>;
@@ -190,7 +191,7 @@ export function ConnectClientDialog({
                 </button>
               </TooltipTrigger>
               <TooltipContent className={cn("max-w-xs text-xs", ANALYTICS_MASK_CLASS)}>
-                Give this MCP gateway configuration to your tool. It does not give it access to Paperclip or
+                Give this MCP gateway configuration to your tool. It does not give it access to {BRAND_NAME} or
                 skills; it only gateways calls between the client and the tools exposed here.
               </TooltipContent>
             </Tooltip>

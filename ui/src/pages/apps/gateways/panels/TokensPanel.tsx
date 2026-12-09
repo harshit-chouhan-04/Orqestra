@@ -31,6 +31,7 @@ import {
 } from "../gateway-helpers";
 import { describeError } from "@/api/errors";
 import { ANALYTICS_NO_CAPTURE_CLASS } from "@/lib/analytics/privacy";
+import { BRAND_NAME } from "@/lib/brand";
 
 const DEFAULT_ACTIONS: ToolMcpGatewayTokenAction[] = ["tools/list", "tools/call"];
 const TOKEN_PAGE_SIZE = 10;
@@ -225,7 +226,7 @@ export function TokensPanel({
             Issue a reusable token for an external client. Its name is also used as the client label.
           </p>
           <p className="text-xs text-muted-foreground">
-            Paperclip creates a fresh one-hour runtime token when an agent run starts, then revokes it when the
+            {BRAND_NAME} creates a fresh one-hour runtime token when an agent run starts, then revokes it when the
             run ends. Codex can receive the same gateway through both an app connection and the managed-gateway
             path, so one run may leave two revoked rows. These are audit history, not repeated manual tokens.
           </p>

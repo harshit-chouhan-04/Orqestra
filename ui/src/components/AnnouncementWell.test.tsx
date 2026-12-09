@@ -16,6 +16,7 @@ const accountState = vi.hoisted(() => ({ userId: "user-1" as string | null, sett
 const companyState = vi.hoisted(() => ({ selectedCompanyId: "company-1" as string | null, loading: false }));
 const dialogState = vi.hoisted(() => ({ onboardingOpen: false }));
 const useAnnouncementMock = vi.hoisted(() => vi.fn(() => ({ announcement: null, dismiss: vi.fn() })));
+const brandState = vi.hoisted(() => ({ announcementsEnabled: true }));
 
 vi.mock("@/api/issues", () => ({ issuesApi: issuesApiMock }));
 vi.mock("@/api/companies-query", () => ({ useAccountIdentity: () => accountState }));
@@ -26,6 +27,12 @@ vi.mock("@/context/ToastContext", () => ({
   useOptionalToastState: () => [],
 }));
 vi.mock("@/hooks/useAnnouncement", () => ({ useAnnouncement: useAnnouncementMock }));
+vi.mock("@/lib/brand", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/brand")>()),
+  get BRAND_ANNOUNCEMENTS_ENABLED() {
+    return brandState.announcementsEnabled;
+  },
+}));
 vi.mock("@/lib/router", () => ({ useLocation: () => ({ pathname: "/issues" }) }));
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -44,6 +51,7 @@ describe("onboarding first-task gating in AnnouncementWell and GitHubStarPrompt"
     companyState.selectedCompanyId = "company-1";
     companyState.loading = false;
     dialogState.onboardingOpen = false;
+    brandState.announcementsEnabled = true;
     window.localStorage.clear();
     container = document.createElement("div");
     document.body.appendChild(container);
@@ -106,6 +114,16 @@ describe("onboarding first-task gating in AnnouncementWell and GitHubStarPrompt"
       root.render(<QueryClientProvider client={queryClient}><AnnouncementWell /></QueryClientProvider>);
     });
     expect(issuesApiMock.listCompact).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps AnnouncementWell off and skips its queries unless announcements are enabled", async () => {
+    issuesApiMock.listCompact.mockResolvedValue([]);
+    brandState.announcementsEnabled = false;
+    await act(async () => {
+      root.render(<QueryClientProvider client={queryClient}><AnnouncementWell /></QueryClientProvider>);
+    });
+    expect(issuesApiMock.listCompact).not.toHaveBeenCalled();
+    expect(useAnnouncementMock).toHaveBeenLastCalledWith(expect.objectContaining({ enabled: false }));
   });
 
   it("skips onboarding first-task and done queries in GitHubStarPrompt on Cloud or once already seen", async () => {

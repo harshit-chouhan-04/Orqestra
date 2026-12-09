@@ -20,6 +20,7 @@ import {
   type GenericConnectGuidance,
   type GenericMcpAuthMode,
 } from "@/pages/apps/generic-mcp-connect";
+import { BRAND_NAME } from "@/lib/brand";
 
 /**
  * How the server authenticates, in its own terms. Paperclip decides internally
@@ -29,13 +30,13 @@ import {
 const AUTH_OPTIONS: Array<{ mode: GenericMcpAuthMode; title: string; description: string }> = [
   {
     mode: "auto",
-    title: "Let Paperclip check",
-    description: "Paperclip asks the server what it needs and walks you through it.",
+    title: `Let ${BRAND_NAME} check`,
+    description: `${BRAND_NAME} asks the server what it needs and walks you through it.`,
   },
   {
     mode: "bearer",
     title: "Key or token",
-    description: "Paperclip sends your key as an Authorization header.",
+    description: `${BRAND_NAME} sends your key as an Authorization header.`,
   },
   {
     mode: "oauth",
@@ -98,7 +99,7 @@ export function genericMcpAuthSummary(input: {
             : "No sign-in needed. Ready to connect.";
         }
       }
-      return "Paperclip asks the server how to sign in.";
+      return `${BRAND_NAME} asks the server how to sign in.`;
     }
   }
 }
@@ -248,7 +249,7 @@ export function GenericMcpConnectStep({
         className={label ? "mt-2 h-11 font-mono" : "h-11 font-mono"}
       />
       <p className="mt-2 text-xs text-muted-foreground">
-        Grant this key access to what your agents need. Paperclip can’t increase its permissions.
+        Grant this key access to what your agents need. {BRAND_NAME} can’t increase its permissions.
       </p>
     </div>
   );
@@ -324,12 +325,12 @@ export function GenericMcpConnectStep({
       return (
         <div className="space-y-4">
           <p className="text-xs text-muted-foreground">
-            Paperclip sets sign-in up on its own whenever the server allows it. Fill these in only when the
-            server’s docs tell you to register Paperclip yourself first.
+            {BRAND_NAME} sets sign-in up on its own whenever the server allows it. Fill these in only when the
+            server’s docs tell you to register {BRAND_NAME} yourself first.
           </p>
           {callbackUrl ? (
             <div>
-              <label className="text-sm font-medium text-foreground">Paperclip callback URL</label>
+              <label className="text-sm font-medium text-foreground">{BRAND_NAME} callback URL</label>
               <div className="mt-2 flex min-w-0 flex-col gap-2 sm:flex-row">
                 <div
                   title={callbackUrl}
@@ -415,7 +416,7 @@ export function GenericMcpConnectStep({
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-muted/40 px-3 py-2">
             <div className="flex min-w-0 items-center gap-2 text-sm">
               <AppLogo name={matchedEntry.name} logoUrl={matchedEntry.branding.logoUrl} darkLogoUrl={matchedEntry.branding.darkLogoUrl} size={24} />
-              <span className="truncate">Paperclip has a guided setup for {matchedEntry.name}.</span>
+              <span className="truncate">{BRAND_NAME} has a guided setup for {matchedEntry.name}.</span>
             </div>
             <Button type="button" size="sm" variant="outline" onClick={onUseMatchedEntry}>
               Use {matchedEntry.name}

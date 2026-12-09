@@ -103,16 +103,16 @@ describe("BreadcrumbContext", () => {
     expect(renderCounts).toHaveLength(3);
   });
 
-  it("builds page titles with the selected company name before Paperclip", () => {
+  it("builds page titles with the selected company name before Orqestra", () => {
     expect(buildDocumentTitle([{ label: "Inbox" }], "Anachronist Wiki")).toBe(
-      "Inbox • Anachronist Wiki • Paperclip",
+      "Inbox • Anachronist Wiki • Orqestra",
     );
     expect(
       buildDocumentTitle(
         [{ label: "Issues", href: "/issues" }, { label: "PAP-3515" }],
         "Anachronist Wiki",
       ),
-    ).toBe("PAP-3515 • Issues • Anachronist Wiki • Paperclip");
+    ).toBe("PAP-3515 • Issues • Anachronist Wiki • Orqestra");
   });
 
   it("includes a task identifier before its name without changing breadcrumb order", () => {
@@ -121,33 +121,33 @@ describe("BreadcrumbContext", () => {
         [{ label: "Issues" }, { label: "First task prompt", identifier: "PAP-1204" }],
         "Anachronist Wiki",
       ),
-    ).toBe("PAP-1204 — First task prompt • Issues • Anachronist Wiki • Paperclip");
+    ).toBe("PAP-1204 — First task prompt • Issues • Anachronist Wiki • Orqestra");
     expect(buildDocumentTitle([{ label: "First task prompt", identifier: "  PAP-1204  " }])).toBe(
-      "PAP-1204 — First task prompt • Paperclip",
+      "PAP-1204 — First task prompt • Orqestra",
     );
   });
 
   it("keeps titles unchanged when identifiers are missing or blank", () => {
     expect(buildDocumentTitle([{ label: "First task prompt" }], "Anachronist Wiki")).toBe(
-      "First task prompt • Anachronist Wiki • Paperclip",
+      "First task prompt • Anachronist Wiki • Orqestra",
     );
     expect(buildDocumentTitle([{ label: "First task prompt", identifier: "   " }])).toBe(
-      "First task prompt • Paperclip",
+      "First task prompt • Orqestra",
     );
   });
 
   it("does not repeat an identifier that is already the label", () => {
     expect(buildDocumentTitle([{ label: "PAP-1204", identifier: "PAP-1204" }])).toBe(
-      "PAP-1204 • Paperclip",
+      "PAP-1204 • Orqestra",
     );
     expect(buildDocumentTitle([{ label: "PAP-1204", identifier: "  PAP-1204  " }])).toBe(
-      "PAP-1204 • Paperclip",
+      "PAP-1204 • Orqestra",
     );
   });
 
   it("omits blank company names from page titles", () => {
-    expect(buildDocumentTitle([{ label: "Inbox" }], "  ")).toBe("Inbox • Paperclip");
-    expect(buildDocumentTitle([], null)).toBe("Paperclip");
+    expect(buildDocumentTitle([{ label: "Inbox" }], "  ")).toBe("Inbox • Orqestra");
+    expect(buildDocumentTitle([], null)).toBe("Orqestra");
   });
 
   it("updates the document title when tasks and identifiers change", () => {
@@ -165,22 +165,22 @@ describe("BreadcrumbContext", () => {
         </BreadcrumbProvider>,
       );
     });
-    expect(document.title).toBe("Anachronist Wiki • Paperclip");
+    expect(document.title).toBe("Anachronist Wiki • Orqestra");
 
     act(() => {
       updateBreadcrumbs?.([{ label: "First task prompt", identifier: "PAP-1204" }]);
     });
-    expect(document.title).toBe("PAP-1204 — First task prompt • Anachronist Wiki • Paperclip");
+    expect(document.title).toBe("PAP-1204 — First task prompt • Anachronist Wiki • Orqestra");
 
     act(() => {
       updateBreadcrumbs?.([{ label: "First task prompt", identifier: "PAP-1205" }]);
     });
-    expect(document.title).toBe("PAP-1205 — First task prompt • Anachronist Wiki • Paperclip");
+    expect(document.title).toBe("PAP-1205 — First task prompt • Anachronist Wiki • Orqestra");
 
     act(() => {
       updateBreadcrumbs?.([{ label: "Second task prompt", identifier: "PAP-1206" }]);
     });
-    expect(document.title).toBe("PAP-1206 — Second task prompt • Anachronist Wiki • Paperclip");
+    expect(document.title).toBe("PAP-1206 — Second task prompt • Anachronist Wiki • Orqestra");
 
     act(() => {
       root.render(
@@ -189,11 +189,11 @@ describe("BreadcrumbContext", () => {
         </BreadcrumbProvider>,
       );
     });
-    expect(document.title).toBe("PAP-1206 — Second task prompt • Another Company • Paperclip");
+    expect(document.title).toBe("PAP-1206 — Second task prompt • Another Company • Orqestra");
 
     act(() => {
       updateBreadcrumbs?.([]);
     });
-    expect(document.title).toBe("Another Company • Paperclip");
+    expect(document.title).toBe("Another Company • Orqestra");
   });
 });

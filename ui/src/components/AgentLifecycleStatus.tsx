@@ -6,6 +6,7 @@ import type { Agent, AgentLifecycleState } from "@paperclipai/shared";
 import { Loader2, Pause } from "lucide-react";
 import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
+import { BRAND_NAME } from "@/lib/brand";
 
 const phases = {
   preparing: ["Preparing agent", "Required resources are being prepared. Work stays queued."],
@@ -107,6 +108,6 @@ export function AgentLifecycleStatus({ agent, onRetry, retryPending, refreshErro
     </div>}
     {phase && agent.lifecycleError && <p className="text-muted-foreground">{agent.lifecycleState === "verifying" || agent.lifecycleState === "resuming"
       ? "Retry now checks the saved configuration again immediately."
-      : "Paperclip retries automatically; Retry now checks again immediately."}</p>}
+      : `${BRAND_NAME} retries automatically; Retry now checks again immediately.`}</p>}
   </div>;
 }

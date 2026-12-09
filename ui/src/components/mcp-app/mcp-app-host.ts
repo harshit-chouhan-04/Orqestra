@@ -8,6 +8,7 @@ import {
   type McpAppResourceCsp,
 } from "@paperclipai/shared";
 import { safeExternalHttpUrl } from "../../lib/safe-url";
+import { BRAND_NAME } from "@/lib/brand";
 
 /**
  * Host side of the MCP Apps postMessage protocol (spec 2026-01-26). Pure and
@@ -135,7 +136,7 @@ export function createMcpAppHost(options: McpAppHostOptions) {
           : undefined;
         respond(message.id, {
           protocolVersion: MCP_APPS_PROTOCOL_VERSION,
-          hostInfo: { name: "Paperclip", version: "1.0.0" },
+          hostInfo: { name: BRAND_NAME, version: "1.0.0" },
           hostCapabilities: {
             openLinks: {},
             serverTools: {},
@@ -191,7 +192,7 @@ export function createMcpAppHost(options: McpAppHostOptions) {
       }
       case "ui/message": {
         if (!options.proposeMessage) {
-          fail(message.id, METHOD_NOT_FOUND, "ui/message is not supported by Paperclip");
+          fail(message.id, METHOD_NOT_FOUND, `ui/message is not supported by ${BRAND_NAME}`);
           return;
         }
         const text = readMcpAppMessageText(params);
@@ -251,7 +252,7 @@ export function createMcpAppHost(options: McpAppHostOptions) {
         return;
       }
       default:
-        fail(message.id, METHOD_NOT_FOUND, `${message.method} is not supported by Paperclip`);
+        fail(message.id, METHOD_NOT_FOUND, `${message.method} is not supported by ${BRAND_NAME}`);
     }
   }
 

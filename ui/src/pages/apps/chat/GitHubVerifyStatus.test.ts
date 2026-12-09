@@ -129,7 +129,7 @@ describe("deriveGitHubVerifyView", () => {
         key: "repositories",
         label: "Enabled repositories",
         expectedMode: "error",
-        expectedHeading: "No repositories enabled in Paperclip",
+        expectedHeading: "No repositories enabled in Orqestra",
         expectedPrimaryHref: "/apps/chat/endpoint-1/access",
         expectedPrimaryLabel: "Open Access settings",
       },

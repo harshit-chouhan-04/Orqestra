@@ -6,6 +6,7 @@ import type {
   IssueChatTranscriptEntry,
 } from "../lib/issue-chat-messages";
 import type { IssueTimelineEvent } from "../lib/issue-timeline-events";
+import { BRAND_NAME } from "@/lib/brand";
 
 export const LONG_THREAD_COMMENT_COUNT = 469;
 export const LONG_THREAD_MARKDOWN_COMMENT_COUNT = 150;
@@ -62,7 +63,7 @@ function markdownBody(index: number) {
     "",
     "- Parsed checklist item one with inline `code`",
     "- Parsed checklist item two with **bold** and _italic_ text",
-    "- Parsed checklist item three with a link to [Paperclip](/PAP/dashboard)",
+    `- Parsed checklist item three with a link to [${BRAND_NAME}](/PAP/dashboard)`,
     "",
     "| Metric | Value |",
     "| --- | ---: |",
@@ -194,7 +195,7 @@ export const issueChatLongThreadFixtureContext = {
     title: "Long-thread rendering baseline fixture",
     status: "in_progress",
     priority: "medium",
-    projectName: "Paperclip App",
+    projectName: `${BRAND_NAME} App`,
   },
   documents: [
     "Implementation Plan",

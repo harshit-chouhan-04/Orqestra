@@ -8,6 +8,7 @@ import type {
   IssueChatTranscriptEntry,
 } from "../lib/issue-chat-messages";
 import type { IssueTimelineEvent } from "../lib/issue-timeline-events";
+import { BRAND_NAME } from "@/lib/brand";
 
 function createAgent(
   id: string,
@@ -85,7 +86,7 @@ export const issueChatUxMentions: MentionOption[] = [
   },
   {
     id: "mention-project-1",
-    name: "Paperclip Board UI",
+    name: `${BRAND_NAME} Board UI`,
     kind: "project",
     projectId: "project-1",
     projectColor: "#0f766e",

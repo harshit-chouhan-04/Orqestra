@@ -40,6 +40,7 @@ import {
 import { ChatExecutionDefaults } from "./ChatExecutionDefaults";
 import { describeError } from "@/api/errors";
 import { ANALYTICS_MASK_CLASS } from "@/lib/analytics/privacy";
+import { BRAND_NAME } from "@/lib/brand";
 
 export function GitHubRepositoryAccess({
   endpointId,
@@ -443,7 +444,7 @@ function ReviewResult({ review }: { review: GitHubTaskReview }) {
           className="underline underline-offset-4"
           to={`/issues/${review.issueId}`}
         >
-          Paperclip task
+          {BRAND_NAME} task
         </Link>
         {review.summaryUrl && (
           <a

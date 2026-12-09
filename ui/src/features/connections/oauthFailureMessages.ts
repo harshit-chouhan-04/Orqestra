@@ -1,19 +1,20 @@
 import { isTransientUpstreamHttpStatus } from "@paperclipai/shared";
+import { BRAND_NAME } from "@/lib/brand";
 
 const DEFAULT_OAUTH_FAILURE_MESSAGE = "Authorization did not complete. Try again when you’re ready.";
 
 const OAUTH_PROVIDER_ERROR_COPY = new Map<string, string>([
   ["invalid_scope", "The provider rejected the requested permissions. Check your OAuth app’s configured scopes and try again."],
-  ["invalid_redirect_uri", "The provider rejected Paperclip’s callback URL. Check that the callback URL in your OAuth app matches Paperclip and try again."],
+  ["invalid_redirect_uri", `The provider rejected ${BRAND_NAME}’s callback URL. Check that the callback URL in your OAuth app matches ${BRAND_NAME} and try again.`],
   ["invalid_client", "The provider rejected this OAuth app’s client credentials. Check your client ID and secret and try again."],
   ["unauthorized_client", "The provider refused to authorize this OAuth app. Check your OAuth app configuration and try again."],
   ["invalid_grant", "The provider rejected the authorization code. Try signing in again."],
   ["invalid_request", "The provider rejected the sign-in request. Check your OAuth app settings and try again."],
-  ["invalid_client_metadata", "The provider rejected Paperclip’s client registration details. Try again or use your own OAuth app."],
-  ["invalid_software_statement", "The provider rejected Paperclip’s client registration details. Try again or use your own OAuth app."],
-  ["unapproved_software_statement", "The provider rejected Paperclip’s client registration details. Try again or use your own OAuth app."],
-  ["unsupported_grant_type", "The provider does not support the OAuth grant Paperclip uses."],
-  ["unsupported_response_type", "The provider does not support the OAuth sign-in flow Paperclip uses."],
+  ["invalid_client_metadata", `The provider rejected ${BRAND_NAME}’s client registration details. Try again or use your own OAuth app.`],
+  ["invalid_software_statement", `The provider rejected ${BRAND_NAME}’s client registration details. Try again or use your own OAuth app.`],
+  ["unapproved_software_statement", `The provider rejected ${BRAND_NAME}’s client registration details. Try again or use your own OAuth app.`],
+  ["unsupported_grant_type", `The provider does not support the OAuth grant ${BRAND_NAME} uses.`],
+  ["unsupported_response_type", `The provider does not support the OAuth sign-in flow ${BRAND_NAME} uses.`],
   ["server_error", "The provider reported an internal error. Try again shortly."],
   ["temporarily_unavailable", "The provider is temporarily unavailable. Try again shortly."],
   ["account_selection_required", "The provider requires you to select an account. Try connecting again."],
@@ -80,7 +81,7 @@ export function oauthFailureMessage(
 ): string {
   const safeProviderError = allowlistedOAuthProviderError(providerError);
   if (code === "oauth_dynamic_client_registration_failed" && safeProviderError === "invalid_redirect_uri") {
-    return "The provider rejected Paperclip’s callback URL during automatic sign-in setup. Ask the provider to allowlist Paperclip’s callback URL, or use your own OAuth client ID.";
+    return `The provider rejected ${BRAND_NAME}’s callback URL during automatic sign-in setup. Ask the provider to allowlist ${BRAND_NAME}’s callback URL, or use your own OAuth client ID.`;
   }
   if (safeProviderError && safeProviderError !== "access_denied") {
     const providerCopy = OAUTH_PROVIDER_ERROR_COPY.get(safeProviderError);
@@ -91,9 +92,9 @@ export function oauthFailureMessage(
     case "oauth_state_missing":
       return "The sign-in took too long or was already used. Try again and finish signing in within a few minutes.";
     case "oauth_session_mismatch":
-      return "Sign-in finished in a different Paperclip session. Stay signed in to Paperclip in this browser and try again.";
+      return `Sign-in finished in a different ${BRAND_NAME} session. Stay signed in to ${BRAND_NAME} in this browser and try again.`;
     case "oauth_redirect_origin_unsupported":
-      return "Sign-in returned to a different Paperclip address than the one you started from. Open Paperclip at its usual address and try again.";
+      return `Sign-in returned to a different ${BRAND_NAME} address than the one you started from. Open ${BRAND_NAME} at its usual address and try again.`;
     case "oauth_dynamic_client_registration_failed":
       if (upstreamStatus === 429) {
         return "The provider rate-limited automatic sign-in setup. Wait a moment and try again.";
@@ -101,18 +102,18 @@ export function oauthFailureMessage(
       if (isTransientUpstreamHttpStatus(upstreamStatus)) {
         return "The provider reported a temporary error during automatic sign-in setup. Try again shortly.";
       }
-      return "The provider refused Paperclip’s automatic sign-in setup. Ask the provider to allowlist Paperclip’s callback URL, or use your own OAuth client ID.";
+      return `The provider refused ${BRAND_NAME}’s automatic sign-in setup. Ask the provider to allowlist ${BRAND_NAME}’s callback URL, or use your own OAuth client ID.`;
     case "oauth_dcr_response_invalid":
       return "The provider returned an invalid response during automatic sign-in setup. Try again or use your own OAuth client ID.";
     case "oauth_metadata_failed":
-      return "Paperclip couldn’t read the provider’s sign-in settings. Confirm the server address or try again shortly.";
+      return `${BRAND_NAME} couldn’t read the provider’s sign-in settings. Confirm the server address or try again shortly.`;
     case "oauth_token_exchange_failed":
     case "oauth_token_endpoint_rejected":
     case "oauth_access_token_missing":
-      return "The provider accepted your sign-in but didn’t give Paperclip access. Try again; if it keeps happening, check that your account or organization allows this app.";
+      return `The provider accepted your sign-in but didn’t give ${BRAND_NAME} access. Try again; if it keeps happening, check that your account or organization allows this app.`;
     case "oauth_insufficient_scope":
     case "oauth_scope_grant_invalid":
-      return "The provider didn’t grant the access Paperclip asked for. Try again and approve every requested permission.";
+      return `The provider didn’t grant the access ${BRAND_NAME} asked for. Try again and approve every requested permission.`;
     case "slack_mcp_access_disabled":
       return "Slack MCP access is disabled for this app. Ask the Slack app owner to enable Model Context Protocol under Features → Agents & AI Apps, then try again.";
     case "github_installation_required":
@@ -144,7 +145,7 @@ export function oauthCallbackErrorMessage(
 ): string {
   const safeProviderError = allowlistedOAuthProviderError(providerError);
   if (code === "github_installation_required") {
-    return "GitHub access is required. Install Paperclip and grant at least one repository, then try again.";
+    return `GitHub access is required. Install ${BRAND_NAME} and grant at least one repository, then try again.`;
   }
   const specific = oauthFailureMessage(
     code && code !== "oauth_authorization_denied" ? code : null,

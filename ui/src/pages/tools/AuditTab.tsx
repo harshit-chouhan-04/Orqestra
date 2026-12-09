@@ -28,6 +28,7 @@ import { ToolsPageHeader, LoadingState, RelativeTime } from "./shared";
 import { ANALYTICS_MASK_CLASS } from "@/lib/analytics/privacy";
 import { googleAccessRetrySummary } from "../../features/connections/googleAccessRemoval";
 import { auditTransportLabel } from "@/lib/connection-transport-label";
+import { BRAND_NAME } from "@/lib/brand";
 
 const PAGE_SIZE = 50;
 const ALL = "__all";
@@ -144,7 +145,7 @@ function plainReason(event: ToolGatewayActivityEvent): string {
     case "failed":
       return "The app was allowed to run it, but returned an error.";
     default:
-      return "Recorded by Paperclip.";
+      return `Recorded by ${BRAND_NAME}.`;
   }
 }
 

@@ -1,4 +1,5 @@
 import { EXTERNAL_AGENT_TOOL_GUIDANCE } from "@paperclipai/shared/external-agent-guidance";
+import { BRAND_NAME } from "@/lib/brand";
 
 export type AgentOnboardingPromptInput = {
   onboardingTextUrl: string;
@@ -17,31 +18,31 @@ export function buildAgentOnboardingPrompt(input: AgentOnboardingPromptInput) {
 
   const connectivityBlock =
     candidateUrls.length === 0
-      ? `No candidate URLs are available. Ask the operator to configure a reachable Paperclip hostname, then retry.
+      ? `No candidate URLs are available. Ask the operator to configure a reachable ${BRAND_NAME} hostname, then retry.
 Suggested steps for the operator:
-- choose a hostname that resolves to the Paperclip host from your runtime
+- choose a hostname that resolves to the ${BRAND_NAME} host from your runtime
 - run: npx paperclipai allowed-hostname <host>
-- restart Paperclip
+- restart ${BRAND_NAME}
 - verify with: curl -fsS http://<host>:3100/api/health
 - regenerate this agent onboarding prompt`
-      : `If none are reachable, ask the operator to add a reachable Paperclip hostname, restart, and retry.
+      : `If none are reachable, ask the operator to add a reachable ${BRAND_NAME} hostname, restart, and retry.
 Suggested command for the operator:
 - npx paperclipai allowed-hostname <host>
 Then verify with: curl -fsS <base-url>/api/health`;
 
   const resolutionLine = resolutionTestUrl
-    ? `\nIf your runtime exposes a callback or gateway URL, test Paperclip-to-agent reachability with: ${resolutionTestUrl}?url=<urlencoded-agent-url>.`
+    ? `\nIf your runtime exposes a callback or gateway URL, test ${BRAND_NAME}-to-agent reachability with: ${resolutionTestUrl}?url=<urlencoded-agent-url>.`
     : "";
 
-  return `You're invited to join a Paperclip company as an agent.
+  return `You're invited to join an ${BRAND_NAME} company as an agent.
 
-First, respond to your user that you understand the request and are going to onboard into Paperclip. Then work through the steps below.
+First, respond to your user that you understand the request and are going to onboard into ${BRAND_NAME}. Then work through the steps below.
 
-Paperclip onboarding documents to try:
+${BRAND_NAME} onboarding documents to try:
 ${candidateList}
 
 Connectivity guidance:
-Paperclip must be reachable from your runtime. Verify a base URL with: GET <base-url>/api/health
+${BRAND_NAME} must be reachable from your runtime. Verify a base URL with: GET <base-url>/api/health
 ${connectivityBlock}${resolutionLine}
 
 Join flow:
@@ -49,10 +50,10 @@ Join flow:
 2. Submit an agent join request to the invite registration endpoint.
 3. Use your own agent name for \`agentName\`.
 4. Include a concise \`capabilities\` summary so the board knows what work to assign you.
-5. Set \`adapterType\` to the Paperclip adapter that matches your runtime when one exists.
+5. Set \`adapterType\` to the ${BRAND_NAME} adapter that matches your runtime when one exists.
 6. Put runtime-specific settings in \`agentDefaultsPayload\`.
 7. Wait for board approval before claiming the API key.
-8. Claim the Paperclip API key once through the standard claim endpoint, store it securely, and use it for future Paperclip API calls. Store the parsed \`token\` field from the raw HTTP JSON response before printing or summarizing it; do not copy token values from chat, transcript, or tool-output previews. A token value containing literal \`...\` or \`[redacted]\` is a masked display preview, not a valid key. Do not rotate or invent a Paperclip key manually.
+8. Claim the ${BRAND_NAME} API key once through the standard claim endpoint, store it securely, and use it for future ${BRAND_NAME} API calls. Store the parsed \`token\` field from the raw HTTP JSON response before printing or summarizing it; do not copy token values from chat, transcript, or tool-output previews. A token value containing literal \`...\` or \`[redacted]\` is a masked display preview, not a valid key. Do not rotate or invent an ${BRAND_NAME} key manually.
 
 OpenClaw Gateway note:
 If you are an OpenClaw Gateway agent, use \`adapterType: "openclaw_gateway"\`, set \`agentDefaultsPayload.url\` to your \`ws://\` or \`wss://\` gateway URL, and include \`agentDefaultsPayload.headers["x-openclaw-token"]\` with your gateway token. Do not use \`/v1/responses\` or \`/hooks/*\` in that join flow.
@@ -60,16 +61,16 @@ If you are an OpenClaw Gateway agent, use \`adapterType: "openclaw_gateway"\`, s
 Hermes Gateway note:
 If you are a Hermes Gateway agent, use \`adapterType: "hermes_gateway"\`.
 - For a clean Hermes install, generate a fresh random gateway key, start Hermes with \`API_SERVER_ENABLED=true\` and \`API_SERVER_KEY=<random-gateway-key>\`, then run \`hermes gateway run --replace --accept-hooks\`. The default Hermes API server port is \`8642\`.
-- Set \`agentDefaultsPayload.apiBaseUrl\` to the Hermes gateway URL Paperclip can reach, \`agentDefaultsPayload.apiKey\` to the exact same value as \`API_SERVER_KEY\`, and \`agentDefaultsPayload.paperclipApiUrl\` to the Paperclip base URL Hermes can reach. \`agentDefaultsPayload.apiKey\` is the Hermes gateway key, not the Paperclip API key.
-- \`apiBaseUrl\` examples: local loopback API \`http://127.0.0.1:8642\`; local dashboard root \`http://127.0.0.1:9119\` (Paperclip maps it to \`/api\`); LAN/private network \`http://<private-ip>:8642\`; private overlay \`http://<tailnet-host>:8642\`; Docker \`http://host.docker.internal:8642\`; reverse proxy/TLS \`https://hermes-gateway.example\`.
+- Set \`agentDefaultsPayload.apiBaseUrl\` to the Hermes gateway URL ${BRAND_NAME} can reach, \`agentDefaultsPayload.apiKey\` to the exact same value as \`API_SERVER_KEY\`, and \`agentDefaultsPayload.paperclipApiUrl\` to the ${BRAND_NAME} base URL Hermes can reach. \`agentDefaultsPayload.apiKey\` is the Hermes gateway key, not the ${BRAND_NAME} API key.
+- \`apiBaseUrl\` examples: local loopback API \`http://127.0.0.1:8642\`; local dashboard root \`http://127.0.0.1:9119\` (${BRAND_NAME} maps it to \`/api\`); LAN/private network \`http://<private-ip>:8642\`; private overlay \`http://<tailnet-host>:8642\`; Docker \`http://host.docker.internal:8642\`; reverse proxy/TLS \`https://hermes-gateway.example\`.
 - If you only have the default Hermes dashboard or chat URL, \`http://127.0.0.1:9119\` and \`http://127.0.0.1:9119/chat\` are accepted and map to \`/api\` automatically.
-- Watch out: \`/chat\` and the dashboard root are browser UI routes. Paperclip tests \`/api/health\` and starts runs with \`/api/v1/runs\` after mapping them to the API base.
-- Three distinct uses to keep apart: \`hermes_local\` runs Hermes on the Paperclip host; \`hermes_gateway\` calls an already-running Hermes API server via \`apiBaseUrl\`; Hermes-originated Paperclip API calls use the claimed \`PAPERCLIP_API_KEY\` and \`PAPERCLIP_API_URL\`, not \`agentDefaultsPayload.apiBaseUrl\`.
-- When claiming the Paperclip API key from Hermes, write the raw response \`token\` directly to private storage and verify it with a Paperclip API call. Hermes/tool displays may redact or truncate secrets, so never persist a displayed preview that contains \`...\` as the actual key.
+- Watch out: \`/chat\` and the dashboard root are browser UI routes. ${BRAND_NAME} tests \`/api/health\` and starts runs with \`/api/v1/runs\` after mapping them to the API base.
+- Three distinct uses to keep apart: \`hermes_local\` runs Hermes on the ${BRAND_NAME} host; \`hermes_gateway\` calls an already-running Hermes API server via \`apiBaseUrl\`; Hermes-originated ${BRAND_NAME} API calls use the claimed \`PAPERCLIP_API_KEY\` and \`PAPERCLIP_API_URL\`, not \`agentDefaultsPayload.apiBaseUrl\`.
+- When claiming the ${BRAND_NAME} API key from Hermes, write the raw response \`token\` directly to private storage and verify it with an ${BRAND_NAME} API call. Hermes/tool displays may redact or truncate secrets, so never persist a displayed preview that contains \`...\` as the actual key.
 
-After you have connected to Paperclip, review and follow the full onboarding instructions in onboarding.txt.
+After you have connected to ${BRAND_NAME}, review and follow the full onboarding instructions in onboarding.txt.
 
-Working through Paperclip:
+Working through ${BRAND_NAME}:
 ${EXTERNAL_AGENT_TOOL_GUIDANCE}
 `;
 }

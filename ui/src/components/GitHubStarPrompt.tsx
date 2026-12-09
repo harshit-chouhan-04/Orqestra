@@ -11,6 +11,7 @@ import { useLocation } from "@/lib/router";
 import { queryKeys } from "@/lib/queryKeys";
 import { MODAL_SELECTOR, useModalOpen, useOnboardingInProgress } from "./AnnouncementWell";
 import { PaperclipMark } from "./PaperclipLockup";
+import { BRAND_NAME } from "@/lib/brand";
 
 export const STAR_PROMPT_COMPLETED_TASKS = 5;
 export const STAR_PROMPT_SEEN_KEY = "paperclip.github-star-prompt.seen";
@@ -119,7 +120,7 @@ export function GitHubStarPrompt() {
           </div>
           <DialogTitle>You completed {STAR_PROMPT_COMPLETED_TASKS} tasks!</DialogTitle>
           <DialogDescription className="max-w-xs">
-            If you're enjoying Paperclip, consider giving us a star on GitHub!
+            If you're enjoying {BRAND_NAME}, consider giving us a star on GitHub!
           </DialogDescription>
         </DialogHeader>
         <div className="flex flex-col gap-2">
