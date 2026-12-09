@@ -1,12 +1,13 @@
 import { eq, sql } from "drizzle-orm";
 import { companies, type Db } from "@paperclipai/db";
-import { resolveSignupSettings, type PersonalWorkspaceResponse, type SignupWorkspaceMode } from "@paperclipai/shared";
+import { resolveCreditsSettings, resolveSignupSettings, type PersonalWorkspaceResponse, type SignupWorkspaceMode } from "@paperclipai/shared";
 import { logger } from "../middleware/logger.js";
 import { isCloudManagedInstance } from "./cloud-instance.js";
 import { instanceSettingsService } from "./instance-settings.js";
 import { accessService } from "./access.js";
 import { logActivity } from "./activity-log.js";
 import { companyService } from "./companies.js";
+import { ensureSignupGrant } from "./credits.js";
 
 /**
  * Personal workspaces (instance setting `signup.workspace` = "personal"; see
@@ -75,6 +76,12 @@ export function personalWorkspaceService(db: Db) {
       }
       await access.ensureMembership(company.id, "user", user.userId, "owner", "active");
       await access.ensureRoleDefaultGrants(company.id, user.userId, "owner", user.userId);
+      // Starting credits, once per workspace (the key makes it idempotent). Like
+      // membership it is re-applied on every call, so a workspace whose first
+      // call failed half way, or that existed before credits were turned on,
+      // still gets it on its next visit.
+      const credits = resolveCreditsSettings((await instanceSettingsService(db).getGeneral()).credits);
+      await ensureSignupGrant(tx, company.id, credits);
       return { companyId: company.id, issuePrefix: company.issuePrefix, name: company.name, created };
     });
   }

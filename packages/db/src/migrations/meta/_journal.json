@@ -3662,6 +3662,13 @@
       "when": 1796797422581,
       "tag": "0524_polite_romulus",
       "breakpoints": true
+    },
+    {
+      "idx": 525,
+      "version": "7",
+      "when": 1796829673981,
+      "tag": "0525_lumpy_johnny_storm",
+      "breakpoints": true
     }
   ]
 }

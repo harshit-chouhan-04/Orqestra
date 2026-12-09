@@ -85,6 +85,7 @@ export const HIDEABLE_GENERAL_SECTIONS = [
   "instance.general.backupRetention",
   "instance.general.feedbackDataSharingPreference",
   "instance.general.signup",
+  "instance.general.credits",
   "instance.general.signOut",
 ] as const;
 

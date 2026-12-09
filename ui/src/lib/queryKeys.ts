@@ -719,6 +719,10 @@ export const queryKeys = {
     mine: (companyId: string) =>
       ["resource-memberships", companyId, "me"] as const,
   },
+  credits: {
+    summary: (companyId: string) => ["credits", companyId, "summary"] as const,
+    ledger: (companyId: string) => ["credits", companyId, "ledger"] as const,
+  },
   instance: {
     settings: ["instance", "settings"] as const,
     generalSettings: ["instance", "general-settings"] as const,

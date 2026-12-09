@@ -23,6 +23,7 @@ import { MUSE_ASSET_VERSION, museStopBoundarySchema, museDetectorCleanupAttestat
 import { slackTestMessageSchema, slackTestMessageResultSchema, slackManagerAuthorizationSchema, slackSetupOptionsSchema, slackManagedProvisionSchema, slackManagedResultSchema, slackRegistrationSchema, slackSetupActionSchema, slackInstallAuthorizationSchema, slackRegistrationStateSchema, slackAppConfigurationSchema, slackAvatarStateSchema, slackAccountStateSchema } from "@paperclipai/shared";
 import { experimentalApiMetadata } from "./experimental-api-metadata.js";
 import { LINK_PREVIEW_BATCH_LIMIT, ATTENTION_SOURCE_KINDS } from "@paperclipai/shared";
+import { creditAdjustmentSchema } from "@paperclipai/shared";
 import { cancelMissionSchema, createMissionSchema, launchMissionSchema, missionBriefProposalSchema, missionPhaseCommandSchema, missionPlanProposalSchema, resumeMissionSchema, updateMissionSettingsSchema } from "@paperclipai/shared";
 import { agentCaseHandoffSchema, caseWorkflowDocumentTextSchema, doneCaseHandoffSchema, createWorkflowSchema, updateWorkflowSchema, listWorkflowsSchema, readWorkflowQuerySchema } from "@paperclipai/shared";
 import {
@@ -1699,6 +1700,8 @@ const BOARD_ONLY_OPERATIONS = new Set([
 ]);
 
 const INSTANCE_ADMIN_OPERATIONS = new Set([
+  // Adding or removing a workspace's credits (assertInstanceAdmin in routes/credits.ts).
+  "POST /api/companies/{companyId}/credits/adjustments",
   // Instance-wide model price catalog (assertInstanceAdmin in routes/instance-model-prices.ts).
   "GET /api/instance/model-prices/openrouter",
   "POST /api/instance/model-prices/openrouter/refresh",
@@ -7806,6 +7809,56 @@ registry.registerPath({
   summary: "Update general instance settings",
   request: { body: jsonBody(patchInstanceGeneralSettingsSchema) },
   responses: { 200: r.ok(), 400: r.badRequest, 401: r.unauthorized },
+});
+
+const creditAmountMicro = z.string().regex(/^-?\d+$/).describe("Millionths of a credit, as a decimal string");
+
+registry.registerPath({
+  method: "get",
+  path: "/api/companies/{companyId}/credits",
+  tags: ["credits"],
+  summary: "Get the workspace's credit balance",
+  description: "For workspace members. enabled is false when credits are off on this instance; the balance is then informational only.",
+  request: { params: z.object({ companyId: z.string() }) },
+  responses: {
+    200: r.ok(z.object({
+      enabled: z.boolean(),
+      balanceMicro: creditAmountMicro,
+      creditValueUsdCents: z.number(),
+      signupGrantCredits: z.number(),
+    }).strict()),
+    401: r.unauthorized,
+    403: r.forbidden,
+  },
+});
+
+registry.registerPath({
+  method: "get",
+  path: "/api/companies/{companyId}/credits/ledger",
+  tags: ["credits"],
+  summary: "List the workspace's credit history, newest first",
+  description: "For workspace members. Pass the previous page's nextCursor as cursor to read older entries.",
+  request: {
+    params: z.object({ companyId: z.string() }),
+    query: z.object({ cursor: z.string().uuid().optional(), limit: z.coerce.number().int().min(1).max(200).optional() }),
+  },
+  responses: { 200: r.ok(), 400: r.badRequest, 401: r.unauthorized, 403: r.forbidden },
+});
+
+registry.registerPath({
+  method: "post",
+  path: "/api/companies/{companyId}/credits/adjustments",
+  tags: ["credits"],
+  summary: "Add or remove a workspace's credits",
+  description: "Instance admins only. A positive amount adds credits and a negative amount removes them. Each call writes a new history entry and an activity log entry.",
+  request: { params: z.object({ companyId: z.string() }), body: jsonBody(creditAdjustmentSchema) },
+  responses: {
+    201: r.ok(z.object({ balanceMicro: creditAmountMicro }).strict()),
+    400: r.badRequest,
+    401: r.unauthorized,
+    403: r.forbidden,
+    404: r.notFound,
+  },
 });
 
 registry.registerPath({

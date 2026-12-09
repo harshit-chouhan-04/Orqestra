@@ -5,6 +5,10 @@ export const queryKeys = {
     signInOptions: ["auth", "sign-in-options"] as const,
   },
   workspace: ["workspace"] as const,
+  credits: {
+    summary: (companyId: string) => ["credits", companyId, "summary"] as const,
+    ledger: (companyId: string) => ["credits", companyId, "ledger"] as const,
+  },
   instance: {
     experimentalSettings: ["instance", "experimental-settings"] as const,
   },

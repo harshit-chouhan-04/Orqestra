@@ -3080,6 +3080,7 @@ export * from "./ai-connections.js";
 export * from "./missions.js";
 export * from "./model-prices.js";
 export * from "./signup.js";
+export * from "./credits.js";
 export * from "./ai-connection-router.js";
 export * from "./ai-connection-usage.js";
 export * from "./subscriptions.js";

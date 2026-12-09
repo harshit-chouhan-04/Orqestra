@@ -1,3 +1,4 @@
+import { CreditsPanel } from "@/components/CreditBalance";
 import { useEffect, useId, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Moon, Sun } from "lucide-react";
@@ -205,6 +206,10 @@ export function OrqestraSettings() {
       <OrqestraHeading title="Settings" />
       {selectedCompanyId ? (
         <div className="orq-reading space-y-10">
+          <section id="credits" aria-labelledby="orq-settings-credits" className="scroll-mt-6 space-y-4 rounded-2xl border border-orq-border bg-orq-raised p-5 sm:p-6">
+            <h2 id="orq-settings-credits" className="orq-display text-xl font-semibold text-orq-ink">Credits</h2>
+            <CreditsPanel />
+          </section>
           <section aria-labelledby="orq-settings-spending" className="space-y-4 rounded-2xl border border-orq-border bg-orq-raised p-5 sm:p-6">
             <h2 id="orq-settings-spending" className="orq-display text-xl font-semibold text-orq-ink">Spending</h2>
             <SpendingSettings companyId={selectedCompanyId} />

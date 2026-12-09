@@ -14,6 +14,7 @@ import { instanceSettingsApi } from "@/api/instanceSettings";
 import { QueryErrorState, useQueryView } from "@/components/QueryView";
 import { ModeBadge } from "@/components/access/ModeBadge";
 import { OpenRouterPriceListSettings } from "@/components/OpenRouterPriceListSettings";
+import { CreditsSettingsSection } from "@/components/CreditsSettings";
 import { Button } from "../components/ui/button";
 import { useBreadcrumbs } from "../context/BreadcrumbContext";
 import { queryKeys } from "../lib/queryKeys";
@@ -93,6 +94,7 @@ export function InstanceGeneralSettings({ embedded = false }: { embedded?: boole
   const showSignOut = !hiddenSettings.has("instance.general.signOut");
   const showOpenRouterPricing = !hiddenSettings.has("instance.general.openRouterPricing");
   const showSignupWorkspace = !hiddenSettings.has("instance.general.signup");
+  const showCredits = !hiddenSettings.has("instance.general.credits");
   const personalWorkspaces = generalQuery.data?.signup?.workspace === "personal";
   const visibleTopics = [
     ...(showCensorUsernameInLogs ? ["log display"] : []),
@@ -394,6 +396,15 @@ export function InstanceGeneralSettings({ embedded = false }: { embedded?: boole
           />
         </div>
       </section>
+      )}
+
+      {showCredits && (
+        <CreditsSettingsSection
+          override={generalQuery.data?.credits}
+          onChange={(credits) => updateGeneralMutation.mutate({ credits })}
+          saving={updateGeneralMutation.isPending}
+          error={actionError}
+        />
       )}
 
       {showSignOut && (

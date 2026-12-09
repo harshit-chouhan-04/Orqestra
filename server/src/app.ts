@@ -182,6 +182,7 @@ import { costRoutes } from "./routes/costs.js";
 import { agentCommentaryRoutes } from "./routes/agent-commentary.js";
 import { agentChatMessageRoutes } from "./routes/agent-chat-messages.js";
 import { meWorkspaceRoutes } from "./routes/me-workspace.js";
+import { creditRoutes } from "./routes/credits.js";
 import { activityRoutes } from "./routes/activity.js";
 import { dashboardRoutes } from "./routes/dashboard.js";
 import { attentionRoutes } from "./routes/attention.js";
@@ -820,6 +821,7 @@ export async function createApp(
   api.use(agentCommentaryRoutes(db));
   api.use(agentChatMessageRoutes(db));
   api.use(meWorkspaceRoutes(db));
+  api.use(creditRoutes(db));
   api.use(builtInAgentRoutes(db));
   api.use(missionRoutes(db));
   api.use(summarySlotRoutes(db));

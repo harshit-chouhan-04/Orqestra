@@ -1,0 +1,93 @@
+// @vitest-environment jsdom
+
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { RequireWorkspace } from "../context/WorkspaceContext";
+import { OrqestraHome } from "../pages/OrqestraHome";
+import { OrqestraSettings } from "../pages/OrqestraSettings";
+import { formatCreditChange, formatCredits, isLowBalance } from "../lib/credits";
+import { byText, click, fakeServer, render, settle, type Rendered } from "./harness";
+
+const SESSION = { session: { id: "s1", userId: "u1" }, user: { id: "u1", name: "Ada Lovelace", email: "ada@example.com" } };
+const WORKSPACE = { companyId: "c1", issuePrefix: "ADA", name: "Ada's workspace", created: false };
+const SIGNED_IN = {
+  "GET /api/auth/get-session": { body: SESSION },
+  "POST /api/me/workspace/ensure": { body: WORKSPACE },
+  "GET /api/instance/settings/experimental": { body: { enableMissions: true, enableOrqestraHome: true } },
+  "GET /api/companies/c1/missions": { body: [] },
+  "GET /api/companies/c1/mission-settings": { status: 404, body: { error: "off" } },
+};
+const credits = (balanceMicro: string, enabled = true) => ({
+  body: { enabled, balanceMicro, creditValueUsdCents: 1, signupGrantCredits: 100 },
+});
+
+let view: Rendered | null = null;
+afterEach(() => {
+  view?.unmount();
+  view = null;
+  vi.unstubAllGlobals();
+});
+
+describe("credit amounts in the consumer app", () => {
+  it("shows whole credits, and history changes with a sign", () => {
+    expect(formatCredits("1240999999")).toBe("1,240");
+    expect(formatCreditChange("100000000")).toBe("+100");
+    expect(formatCreditChange("-2341000")).toBe("−2.35");
+    expect(formatCreditChange("-2340000")).toBe("−2.34");
+    expect(formatCreditChange("500000")).toBe("+0.50");
+  });
+
+  it("calls a balance low below 20 credits or 10% of the starting grant", () => {
+    expect(isLowBalance({ balanceMicro: "19999999", signupGrantCredits: 100 })).toBe(true);
+    expect(isLowBalance({ balanceMicro: "20000000", signupGrantCredits: 100 })).toBe(false);
+    expect(isLowBalance({ balanceMicro: "40000000", signupGrantCredits: 500 })).toBe(true);
+  });
+});
+
+describe("the balance in the top bar", () => {
+  it("shows the balance when credits are on", async () => {
+    fakeServer({ ...SIGNED_IN, "GET /api/companies/c1/credits": credits("1240000000") });
+    view = render(<RequireWorkspace><OrqestraHome /></RequireWorkspace>);
+    await settle();
+    const link = view.container.querySelector('a[href="/settings#credits"]');
+    expect(link?.textContent).toBe("1,240credits");
+    expect(link?.getAttribute("aria-label")).toBe("1,240 credits. Open your credits.");
+  });
+
+  it("says when the balance is running low", async () => {
+    fakeServer({ ...SIGNED_IN, "GET /api/companies/c1/credits": credits("5000000") });
+    view = render(<RequireWorkspace><OrqestraHome /></RequireWorkspace>);
+    await settle();
+    expect(view.container.querySelector('a[href="/settings#credits"]')?.getAttribute("aria-label")).toContain("running low");
+  });
+
+  it("shows nothing when credits are off", async () => {
+    fakeServer({ ...SIGNED_IN, "GET /api/companies/c1/credits": credits("0", false) });
+    view = render(<RequireWorkspace><OrqestraHome /></RequireWorkspace>);
+    await settle();
+    expect(view.container.querySelector('a[href="/settings#credits"]')).toBeNull();
+  });
+});
+
+describe("Settings → Credits", () => {
+  it("shows the balance, its value and the history, with older entries on request", async () => {
+    const server = fakeServer({
+      ...SIGNED_IN,
+      "GET /api/companies/c1/credits": credits("97650000"),
+      "GET /api/companies/c1/credits/ledger": (call) => call.path.includes("cursor=")
+        ? { body: { entries: [{ id: "e2", kind: "grant", amountMicro: "100000000", issueId: null, issueTitle: null, heartbeatRunId: null, note: "Starting credits", createdAt: new Date().toISOString() }], nextCursor: null } }
+        : { body: { entries: [{ id: "e1", kind: "usage", amountMicro: "-2350000", issueId: "i1", issueTitle: "Write the launch post", heartbeatRunId: "r1", note: null, createdAt: new Date().toISOString() }], nextCursor: "11111111-1111-1111-1111-111111111111" } },
+    });
+    view = render(<RequireWorkspace><OrqestraSettings /></RequireWorkspace>, { path: "/settings" });
+    await settle();
+    const text = view.container.textContent ?? "";
+    expect(text).toContain("97 credits");
+    expect(text).toContain("1 credit = $0.01");
+    expect(text).toContain("Used on “Write the launch post”");
+    expect(text).toContain("−2.35");
+
+    await click(byText(view.container, "Show older", "button"));
+    await settle();
+    expect(view.container.textContent).toContain("Starting credits");
+    expect(server.calls.some((call) => call.path === "/api/companies/c1/credits/ledger?cursor=11111111-1111-1111-1111-111111111111")).toBe(true);
+  });
+});

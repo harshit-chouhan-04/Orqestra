@@ -35,6 +35,7 @@ import {
   ToggleField,
 } from "../components/agent-config-primitives";
 import { InstanceGeneralSettings } from "./InstanceGeneralSettings";
+import { CompanyCreditsSection } from "@/components/CompanyCreditsSection";
 
 export function CompanySettings() {
   const {
@@ -452,6 +453,7 @@ export function CompanySettings() {
         />
       </div>
       <AgentObservabilitySettingsSection companyId={selectedCompanyId!} />
+      <CompanyCreditsSection companyId={selectedCompanyId!} />
 
       <InstanceGeneralSettings embedded />
 

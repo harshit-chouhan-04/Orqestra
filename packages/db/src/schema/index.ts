@@ -319,3 +319,4 @@ export { boardEvents, scheduledBoardPosts, issueBatchIdempotencyKeys } from "./h
 export { missions, missionProposals, missionRoles, missionNodes } from "./missions.js";
 export { modelPriceSnapshots } from "./model_price_snapshots.js";
 export { companyMissionSettings } from "./company_mission_settings.js";
+export { creditLedgerEntries } from "./credit_ledger_entries.js";

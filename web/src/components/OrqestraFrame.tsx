@@ -1,3 +1,4 @@
+import { CreditBalance } from "./CreditBalance";
 import { useEffect, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Compass, FolderOpen, Home, LogOut, Settings, Sparkles, Users } from "lucide-react";
@@ -77,6 +78,7 @@ function TopBar() {
     <header className="flex min-h-14 items-center justify-between gap-4">
       <NavLink to="/" className="orq-focus orq-display rounded-md text-lg font-semibold text-orq-ink">Orqestra</NavLink>
       <div className="flex min-w-0 items-center gap-2">
+        <CreditBalance />
         <span className="hidden truncate text-sm text-orq-ink-muted sm:block">{user.name || user.email}</span>
         <Button variant="ghost" className="min-h-11" onClick={() => signOut.mutate()} disabled={signOut.isPending}>
           <LogOut aria-hidden="true" />Sign out

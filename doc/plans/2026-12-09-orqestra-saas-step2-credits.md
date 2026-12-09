@@ -204,8 +204,10 @@ hard-coded.
 ### 7. The starting grant
 
 `personalWorkspaceService.ensure` writes a `grant` entry with the key `signup-grant` in the
-same transaction that creates the workspace. A replay never grants twice. Existing
-workspaces get nothing on their own; an admin grants by hand.
+same transaction that ensures the workspace. A replay never grants twice. Like membership it
+is re-applied on every visit, so an existing personal workspace gets the grant once on its
+next visit after credits are turned on. Other companies get nothing on their own; an admin
+grants by hand.
 
 ### 8. API
 
@@ -225,7 +227,7 @@ OpenAPI spec (the coverage test from PR #6 enforces this).
   starting grant, or below 20 credits.
 - **Settings → Credits:**
   - the balance;
-  - "1 credit = $0.01 of model cost";
+  - "1 credit = $0.01" (not "of model cost": the markup applies first);
   - the history (granted, spent on "Request title", fee, adjustment).
 - **Settings → Model key:**
   - add or remove your own OpenRouter key;

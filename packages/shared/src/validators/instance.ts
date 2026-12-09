@@ -11,6 +11,7 @@ import { shapeWithoutDefaults } from "./partial.js";
 import { missionSettingsOverrideSchema } from "../missions.js";
 import { openRouterPricingSettingsOverrideSchema } from "../model-prices.js";
 import { signupSettingsOverrideSchema } from "../signup.js";
+import { creditsSettingsOverrideSchema } from "../credits.js";
 
 function presetSchema<T extends readonly number[]>(presets: T, label: string) {
   return z.number().refine(
@@ -40,6 +41,8 @@ export const instanceGeneralSettingsSchema = z.object({
   openRouterPricing: openRouterPricingSettingsOverrideSchema.optional(),
   // What a new sign-up gets. Absent = "none" (today). See signup.ts.
   signup: signupSettingsOverrideSchema.optional(),
+  // Workspace credits. Absent = off (today). See credits.ts.
+  credits: creditsSettingsOverrideSchema.optional(),
 }).strict();
 
 export const patchInstanceGeneralSettingsSchema = z
