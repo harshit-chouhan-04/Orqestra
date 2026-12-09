@@ -17,6 +17,7 @@ import { queryKeys } from "@/lib/queryKeys";
 import { cn } from "@/lib/utils";
 import { ANALYTICS_MASK_CLASS } from "@/lib/analytics/privacy";
 import { agentSetupHandoffStorageKey, storeAgentSetupHandoff, storedAgentSetupHandoff } from "@/lib/agent-setup-handoff-storage";
+import { BRAND_NAME } from "@/lib/brand";
 
 /**
  * Live setup progress from a person's own agent. A page that offers "Set it up
@@ -152,7 +153,7 @@ export function useAgentSetupProgress({
     expired,
     error: handoffQuery.error
       ? describeError(handoffQuery.error).body
-      : accountFailed ? "Paperclip couldn’t confirm who is signed in." : null,
+      : accountFailed ? `${BRAND_NAME} couldn’t confirm who is signed in.` : null,
     /** A refresh of the checklist failed; the last one stays on screen. */
     refreshError: query.error && progress ? describeError(query.error).body : null,
     retryRefresh: () => { void query.refetch(); },
@@ -169,7 +170,7 @@ export function agentSetupProgressInstructions(handoff: AgentSetupProgressHandof
   const checklist = JSON.stringify({ items: steps.map((step) => ({ key: step.key, title: step.title })) });
   const firstKey = steps[0]?.key ?? "step-1";
   return [
-    "Report your progress to Paperclip as you work, so I can follow along on the setup page. These requests only update this setup's checklist, and they stop working after a few hours. If one fails, keep going with the setup.",
+    `Report your progress to ${BRAND_NAME} as you work, so I can follow along on the setup page. These requests only update this setup's checklist, and they stop working after a few hours. If one fails, keep going with the setup.`,
     "",
     "1. Before you start, set your checklist (one item per step; keys use lowercase letters, numbers, - and _). Change the steps if your plan differs:",
     `   curl -sS -X PUT ${handoff.urls.checklist} ${auth} -d '${checklist}'`,

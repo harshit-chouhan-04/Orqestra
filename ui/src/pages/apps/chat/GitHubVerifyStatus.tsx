@@ -6,6 +6,7 @@ import {
   type GitHubVerificationCheck,
 } from "@paperclipai/shared";
 import { Link } from "@/lib/router";
+import { BRAND_NAME } from "@/lib/brand";
 
 export type GitHubVerifyBotContext = {
   id: string;
@@ -49,7 +50,7 @@ function verifyIssueHeading(checks: GitHubVerificationCheck[]): string {
     case "no_installation_repositories":
       return "No repositories granted on GitHub";
     case "no_enabled_repositories":
-      return "No repositories enabled in Paperclip";
+      return `No repositories enabled in ${BRAND_NAME}`;
     case "repositories_sync_failed":
       return "Could not load repositories from GitHub";
     case "installation_suspended":

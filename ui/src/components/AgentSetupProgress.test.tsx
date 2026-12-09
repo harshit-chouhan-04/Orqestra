@@ -340,7 +340,7 @@ describe("agent setup progress", () => {
     await act(async () => { root.render(<QueryClientProvider client={queryClient}><Probe /></QueryClientProvider>); });
     await flush();
     expect(client.create).not.toHaveBeenCalled();
-    expect(state!.error).toBe("Paperclip couldn’t confirm who is signed in.");
+    expect(state!.error).toBe("Orqestra couldn’t confirm who is signed in.");
     await act(async () => { state!.renew(); });
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ["auth", "session"] });
   });

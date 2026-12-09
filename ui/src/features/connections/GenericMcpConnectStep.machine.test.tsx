@@ -56,7 +56,7 @@ describe("Machine sign-in in the custom server step", () => {
     await render({ companyId: "company-1", onConnected: () => undefined });
     const option = [...container.querySelectorAll('[role="radio"]')].find((item) => item.textContent?.includes("Machine sign-in"));
     await act(async () => { (option as HTMLElement).click(); });
-    const inner = [...container.querySelectorAll('[role="radio"]')].find((item) => item.textContent === "Paperclip key (recommended)") as HTMLElement;
+    const inner = [...container.querySelectorAll('[role="radio"]')].find((item) => item.textContent === "Orqestra key (recommended)") as HTMLElement;
     await act(async () => { inner.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true })); });
     expect(container.querySelector('[data-testid="machine-sign-in-setup"]')).not.toBeNull();
     const secret = [...container.querySelectorAll('[role="radio"]')].find((item) => item.textContent === "Client secret");
@@ -87,7 +87,7 @@ describe("Browser sign-in callback URL and client fields in the custom server st
     const callbackUrl = "https://paperclip.example.test/api/tools/oauth/callback";
     const guidance = genericConnectGuidance(
       "oauth_dynamic_client_registration_failed",
-      "The authorization server rejected Paperclip's callback URL.",
+      "The authorization server rejected Orqestra's callback URL.",
       { providerError: "invalid_redirect_uri", upstreamStatus: 400 },
     );
     await act(async () => {
@@ -102,7 +102,7 @@ describe("Browser sign-in callback URL and client fields in the custom server st
         />,
       );
     });
-    expect(container.textContent).toContain("Paperclip callback URL");
+    expect(container.textContent).toContain("Orqestra callback URL");
     expect(container.textContent).toContain(callbackUrl);
     expect(container.querySelector('button[aria-label="Copy callback URL"]')).not.toBeNull();
     expect(container.querySelector("#generic-mcp-client-id")).not.toBeNull();

@@ -7,6 +7,7 @@ import { CEO, DESIGNER, TASKS, THREAD_ATTACHMENTS, THREAD_WORK_PRODUCTS } from "
 import { SupportButton } from "./AppShell";
 import { Slot } from "./Slot";
 import { AgentIdentity, ComposerShell, Mention, MessageFooter, Prose, ProseLink, TaskRef, WorkedRow } from "./thread-parts";
+import { BRAND_NAME } from "@/lib/brand";
 
 /**
  * Static mock of the task thread in the task-chat shell (the default).
@@ -94,7 +95,7 @@ export function ThreadFrame({ kit, panelOpen }: { kit: DirectionKit; panelOpen: 
                     Applied Josh Puckett’s saved critique method and recorded{" "}
                     <ProseLink to="document-interface-craft-critique">findings and before/after changes</ProseLink>. Added a cap-led cover,
                     simplified strategy hierarchy, matched A/B comparison fields and applications, and separated founder decisions.
-                    Retained the supplied logo, Paperclip reference, proposed audience and claim labels.
+                    Retained the supplied logo, {BRAND_NAME} reference, proposed audience and claim labels.
                   </li>
                   <li>
                     Uploaded and registered <ProseLink to="work-product-ic-pptx">editable PowerPoint</ProseLink>,{" "}

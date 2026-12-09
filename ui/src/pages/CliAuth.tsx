@@ -9,6 +9,7 @@ import { authApi } from "../api/auth";
 import { describeError } from "../api/errors";
 import { QueryErrorState, useQueryView } from "../components/QueryView";
 import { queryKeys } from "../lib/queryKeys";
+import { BRAND_NAME } from "@/lib/brand";
 
 function cliAuthRetryDelay(error: unknown): number {
   const body = error instanceof ApiError && error.body && typeof error.body === "object"
@@ -108,7 +109,7 @@ export function CliAuthPage() {
         <Card className="block p-6">
           <h1 className="text-xl font-semibold">CLI access approved</h1>
           <p className="mt-2 text-sm text-muted-foreground">
-            The Paperclip CLI can now finish authentication on the requesting machine.
+            The {BRAND_NAME} CLI can now finish authentication on the requesting machine.
           </p>
           <p className="mt-4 text-sm text-muted-foreground">
             Command: <span className="font-mono text-foreground">{challenge.command}</span>
@@ -152,7 +153,7 @@ export function CliAuthPage() {
   return (
     <div className="mx-auto max-w-xl py-10">
       <Card className="block p-6">
-        <h1 className="text-xl font-semibold">Approve Paperclip CLI access</h1>
+        <h1 className="text-xl font-semibold">Approve {BRAND_NAME} CLI access</h1>
         <p className="mt-2 text-sm text-muted-foreground">
           A CLI client is requesting full board access to the organizations you can access on this instance. Approve only if you started this request in your own terminal.
         </p>

@@ -60,6 +60,7 @@ import {
 import { describeError } from "@/api/errors";
 import { companyProjectsQuery } from "@/lib/company-projects-query";
 import { ANALYTICS_MASK_CLASS } from "@/lib/analytics/privacy";
+import { BRAND_NAME } from "@/lib/brand";
 
 /**
  * Extract the set of agent/project/task slugs that are "checked" based on
@@ -492,10 +493,8 @@ function generateReadmeFromSelection(
   lines.push("npx paperclipai company import this-github-url-or-folder");
   lines.push("```");
   lines.push("");
-  lines.push("See [Paperclip](https://paperclip.ing) for more information.");
-  lines.push("");
   lines.push("---");
-  lines.push(`Exported from [Paperclip](https://paperclip.ing) on ${new Date().toISOString().split("T")[0]}`);
+  lines.push(`Exported from ${BRAND_NAME} on ${new Date().toISOString().split("T")[0]}`);
   lines.push("");
 
   return lines.join("\n");

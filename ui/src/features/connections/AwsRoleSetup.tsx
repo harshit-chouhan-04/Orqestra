@@ -19,6 +19,7 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/component
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { copyTextToClipboard } from "@/lib/clipboard";
+import { BRAND_NAME } from "@/lib/brand";
 
 /** The call this step makes. Stories and tests pass in-memory fakes. */
 export interface AwsRoleSetupClient {
@@ -30,11 +31,11 @@ export const awsRoleSetupApiClient: AwsRoleSetupClient = {
 };
 
 const UNAVAILABLE_REASON: Record<Extract<AwsConnectionSetup, { available: false }>["reason"], string> = {
-  no_public_url: "This Paperclip instance has no public address, so AWS cannot reach it.",
-  not_https: "This Paperclip instance is not served over HTTPS, which AWS requires.",
-  has_port: "This Paperclip instance's address includes a port, which AWS does not allow.",
-  loopback: "This Paperclip instance runs on this computer only, so AWS cannot reach it.",
-  address_changed: "This Paperclip instance’s address changed after this connection was saved, so AWS would be set up for the old address.",
+  no_public_url: `This ${BRAND_NAME} instance has no public address, so AWS cannot reach it.`,
+  not_https: `This ${BRAND_NAME} instance is not served over HTTPS, which AWS requires.`,
+  has_port: `This ${BRAND_NAME} instance's address includes a port, which AWS does not allow.`,
+  loopback: `This ${BRAND_NAME} instance runs on this computer only, so AWS cannot reach it.`,
+  address_changed: `This ${BRAND_NAME} instance’s address changed after this connection was saved, so AWS would be set up for the old address.`,
 };
 
 /**
@@ -153,8 +154,8 @@ export function AwsRoleSetup({
   return (
     <div className="space-y-5" data-testid="aws-role-setup">
       <p className="text-sm text-foreground">
-        Paperclip saved this connection. Now create a role in your AWS account that trusts this connection only.
-        Paperclip stores no AWS keys: it proves who it is each time it needs access.
+        {BRAND_NAME} saved this connection. Now create a role in your AWS account that trusts this connection only.
+        {BRAND_NAME} stores no AWS keys: it proves who it is each time it needs access.
       </p>
 
       {error ? <InlineBanner tone="warning" title="AWS didn’t accept the connection yet">{error}</InlineBanner> : null}
@@ -231,7 +232,7 @@ export function AwsRoleSetup({
             <p className="text-sm text-muted-foreground">Your agent’s role is ready. Test the connection to finish.</p>
           ) : agentFinished && !reportedArn ? (
             <p className="text-sm text-muted-foreground">
-              Your agent finished without a role ARN Paperclip could use. Paste it under Or do it by hand.
+              Your agent finished without a role ARN {BRAND_NAME} could use. Paste it under Or do it by hand.
             </p>
           ) : null}
 
@@ -270,7 +271,7 @@ export function AwsRoleSetup({
                     {ready.accessLevel === "read_only"
                       ? "Keep the defaults: AccessPolicyArn is ReadOnlyAccess, matching this read-only connection."
                       : "Set AccessPolicyArn to the managed policy agents should have. This connection has full access, so there is no default."}{" "}
-                    If this AWS account already has an identity provider for this Paperclip address, set
+                    If this AWS account already has an identity provider for this {BRAND_NAME} address, set
                     CreateIdentityProvider to false. On the last page, tick the box that acknowledges the stack creates IAM
                     resources.
                   </li>
@@ -378,8 +379,8 @@ export function awsAgentSetupPrompt(setup: Extract<AwsConnectionSetup, { availab
     : "The connection has full access, so ask me which managed policy agents should have, then pass it as AccessPolicyArn. Do not pick one yourself.";
   return [
     setup.savedRoleArn
-      ? `Update the AWS IAM role ${setup.savedRoleArn} so Paperclip can connect to my AWS account again. Use the AWS CLI on this computer.`
-      : "Set up an AWS IAM role so Paperclip can connect to my AWS account. Use the AWS CLI on this computer.",
+      ? `Update the AWS IAM role ${setup.savedRoleArn} so ${BRAND_NAME} can connect to my AWS account again. Use the AWS CLI on this computer.`
+      : `Set up an AWS IAM role so ${BRAND_NAME} can connect to my AWS account. Use the AWS CLI on this computer.`,
     ...(progressInstructions ? ["", progressInstructions] : []),
     "",
     "Steps:",
@@ -392,10 +393,10 @@ export function awsAgentSetupPrompt(setup: Extract<AwsConnectionSetup, { availab
     `   aws cloudformation deploy --stack-name ${stack} --template-file <file> --capabilities CAPABILITY_NAMED_IAM --parameter-overrides CreateIdentityProvider=<true|false>${setup.accessLevel === "full" ? " AccessPolicyArn=<policy ARN>" : ""}`,
     `   If it fails because the role ${setup.roleName} already exists outside this stack, do not delete it. Instead update its trust policy with \`aws iam update-assume-role-policy\` to the trust policy in the template (with this account's ID and the identity provider's ARN), make sure AWSMCPSignInOAuthAccessPolicy and the access policy are attached, and use that role's ARN in step 5.`,
     progressInstructions
-      ? `5. Put the role's ARN (the stack's RoleArn output, or \`aws iam get-role --role-name ${setup.roleName} --query Role.Arn --output text\`) in your finish summary, as "Role ARN: <arn>". Paperclip fills it in from there; then I press Test connection.`
-      : `5. Give me the role's ARN (the stack's RoleArn output, or \`aws iam get-role --role-name ${setup.roleName} --query Role.Arn --output text\`), so I can paste it into Paperclip under Or do it by hand and press Test connection.`,
+      ? `5. Put the role's ARN (the stack's RoleArn output, or \`aws iam get-role --role-name ${setup.roleName} --query Role.Arn --output text\`) in your finish summary, as "Role ARN: <arn>". ${BRAND_NAME} fills it in from there; then I press Test connection.`
+      : `5. Give me the role's ARN (the stack's RoleArn output, or \`aws iam get-role --role-name ${setup.roleName} --query Role.Arn --output text\`), so I can paste it into ${BRAND_NAME} under Or do it by hand and press Test connection.`,
     "",
-    "The role trusts only this one Paperclip connection, and no AWS keys are created or shared:",
+    `The role trusts only this one ${BRAND_NAME} connection, and no AWS keys are created or shared:`,
     `- Identity provider: ${setup.issuer} (audience ${setup.audience})`,
     `- Connection subject: ${setup.subject}`,
     `- Role name: ${setup.roleName}`,

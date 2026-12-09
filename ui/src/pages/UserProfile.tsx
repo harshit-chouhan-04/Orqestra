@@ -29,6 +29,7 @@ import {
   relativeTime,
 } from "../lib/utils";
 import { taskStatusIconProps } from "@/lib/task-status-presentation";
+import { BRAND_NAME } from "@/lib/brand";
 
 const NO_COMPANY = "__none__";
 const PROFILE_SETTINGS_PATH = "/company/settings/instance/profile";
@@ -238,7 +239,7 @@ export function UserProfile() {
     () =>
       (data?.topAgents ?? []).map((row) => ({
         key: row.agentId ?? "unknown",
-        label: row.agentName ?? (row.agentId ? row.agentId.slice(0, 8) : "Paperclip services"),
+        label: row.agentName ?? (row.agentId ? row.agentId.slice(0, 8) : `${BRAND_NAME} services`),
         sublabel: "Task-linked usage",
         costCents: row.costCents,
         inputTokens: row.inputTokens,

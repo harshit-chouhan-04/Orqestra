@@ -37,6 +37,7 @@ import type { GitHubConnectionCompleteLocationState } from "./GitHubConnectionCo
 import { describeError } from "@/api/errors";
 import { ANALYTICS_MASK_CLASS } from "@/lib/analytics/privacy";
 import { cn } from "@/lib/utils";
+import { BRAND_NAME } from "@/lib/brand";
 
 /** Restrict native manifest submission to GitHub registration endpoints. */
 export function gitHubAppManifestAction(
@@ -438,7 +439,7 @@ export function GitHubChatSetup() {
             <>
               <p className="text-sm">
                 Connect GitHub account <strong className={ANALYTICS_MASK_CLASS}>{state.identity.login}</strong>{" "}
-                to your Paperclip account.
+                to your {BRAND_NAME} account.
               </p>
               {footer("Confirm my account", async () => {
                 await githubChatApi.confirmIdentity(
@@ -451,7 +452,7 @@ export function GitHubChatSetup() {
           ) : (
             <>
               <p className="text-sm text-muted-foreground">
-                Link your GitHub account so your mentions use your Paperclip
+                Link your GitHub account so your mentions use your {BRAND_NAME}
                 permissions.
               </p>
               {(accounts.data?.length ?? 0) > 0 && (

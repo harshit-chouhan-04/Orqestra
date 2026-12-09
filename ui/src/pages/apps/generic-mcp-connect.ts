@@ -6,6 +6,7 @@ import {
   paperclipPeerFromMcpUrl,
 } from "@paperclipai/shared";
 import type { ConnectionGrantKind, GenericMcpAuthMode } from "@paperclipai/shared";
+import { BRAND_NAME } from "@/lib/brand";
 
 /**
  * Logic behind the guided "Connect your own MCP server" flow (PAP-17087).
@@ -185,8 +186,8 @@ function dynamicClientRegistrationGuidance(
   const upstreamStatus = details?.upstreamStatus ?? null;
   if (providerError === "invalid_redirect_uri") {
     return {
-      title: "This server didn't allow Paperclip's callback URL",
-      body: "The server rejected Paperclip's callback URL during automatic sign-in setup. Some servers only allow approved clients or require registering an app first. Ask the provider to allowlist the callback URL below, or enter your own client ID under Browser sign-in.",
+      title: `This server didn't allow ${BRAND_NAME}'s callback URL`,
+      body: `The server rejected ${BRAND_NAME}'s callback URL during automatic sign-in setup. Some servers only allow approved clients or require registering an app first. Ask the provider to allowlist the callback URL below, or enter your own client ID under Browser sign-in.`,
       focus: "oauth_client",
     };
   }
@@ -197,7 +198,7 @@ function dynamicClientRegistrationGuidance(
   ) {
     return {
       title: "This server rejected automatic sign-in setup",
-      body: "The server rejected Paperclip's automatic sign-in registration details. Register Paperclip in the provider's settings using the callback URL below, then enter your client ID under Browser sign-in.",
+      body: `The server rejected ${BRAND_NAME}'s automatic sign-in registration details. Register ${BRAND_NAME} in the provider's settings using the callback URL below, then enter your client ID under Browser sign-in.`,
       focus: "oauth_client",
     };
   }
@@ -208,7 +209,7 @@ function dynamicClientRegistrationGuidance(
   ) {
     return {
       title: "This server refused automatic sign-in setup",
-      body: "The server did not allow Paperclip to register itself automatically. Register Paperclip in the provider's settings using the callback URL below, or enter your own client ID under Browser sign-in.",
+      body: `The server did not allow ${BRAND_NAME} to register itself automatically. Register ${BRAND_NAME} in the provider's settings using the callback URL below, or enter your own client ID under Browser sign-in.`,
       focus: "oauth_client",
     };
   }
@@ -220,7 +221,7 @@ function dynamicClientRegistrationGuidance(
     if (upstreamStatus === 429) {
       return {
         title: "The server is rate-limiting sign-in setup",
-        body: "The server asked Paperclip to slow down while setting up sign-in. Wait a moment and try again.",
+        body: `The server asked ${BRAND_NAME} to slow down while setting up sign-in. Wait a moment and try again.`,
         focus: "none",
       };
     }
@@ -232,7 +233,7 @@ function dynamicClientRegistrationGuidance(
   }
   return {
     title: "This server rejected automatic sign-in setup",
-    body: "The server wouldn't let Paperclip register itself automatically. Ask the provider to allowlist the callback URL below, or enter your own client ID under Browser sign-in.",
+    body: `The server wouldn't let ${BRAND_NAME} register itself automatically. Ask the provider to allowlist the callback URL below, or enter your own client ID under Browser sign-in.`,
     focus: "oauth_client",
   };
 }
@@ -249,7 +250,7 @@ export function genericConnectGuidance(
   message: string | null | undefined,
   details?: GenericConnectFailureDetails,
 ): GenericConnectGuidance {
-  const fallback = message?.trim() || "Paperclip couldn't connect to that address. Check it and try again.";
+  const fallback = message?.trim() || `${BRAND_NAME} couldn't connect to that address. Check it and try again.`;
   switch (code) {
     case "mcp_remote_url_missing":
     case "mcp_remote_url_invalid":
@@ -261,7 +262,7 @@ export function genericConnectGuidance(
     case "remote_http_private_endpoint":
       return {
         title: "That address is inside a private network",
-        body: "This Paperclip is reachable from the internet, so it won't call addresses on your local network. Use the server's public address instead.",
+        body: `This ${BRAND_NAME} is reachable from the internet, so it won't call addresses on your local network. Use the server's public address instead.`,
         focus: "url",
       };
     case "remote_http_dns_failed":
@@ -279,20 +280,20 @@ export function genericConnectGuidance(
       };
     case "mcp_header_rejected":
       return {
-        title: "Paperclip can't send that header",
+        title: `${BRAND_NAME} can't send that header`,
         body: fallback,
         focus: "credentials",
       };
     case "tool_access_name_conflict":
       return {
-        title: "Paperclip couldn’t name this connection",
+        title: `${BRAND_NAME} couldn’t name this connection`,
         body: "Try connecting again.",
         focus: "none",
       };
     case "oauth_challenge":
       return {
         title: "This server wants a credential",
-        body: "It asked us to authenticate but didn't offer a sign-in Paperclip can complete on its own. Add the key or headers its docs list below.",
+        body: `It asked us to authenticate but didn't offer a sign-in ${BRAND_NAME} can complete on its own. Add the key or headers its docs list below.`,
         focus: "credentials",
       };
     case "oauth_dynamic_client_registration_failed":
@@ -300,7 +301,7 @@ export function genericConnectGuidance(
     case "oauth_dcr_response_invalid":
       return {
         title: "The server returned invalid sign-in setup data",
-        body: "The server answered Paperclip's automatic sign-in setup with an unusable response. Register Paperclip in the provider's settings using the callback URL below, then enter your client ID under Browser sign-in.",
+        body: `The server answered ${BRAND_NAME}'s automatic sign-in setup with an unusable response. Register ${BRAND_NAME} in the provider's settings using the callback URL below, then enter your client ID under Browser sign-in.`,
         focus: "oauth_client",
       };
     case "oauth_dcr_not_supported":
@@ -311,13 +312,13 @@ export function genericConnectGuidance(
     case "oauth_manual_client_rebinding_required":
       return {
         title: "This server needs sign-in details you create yourself",
-        body: "Register Paperclip in the provider's settings using the callback URL below, then add the client ID and secret it gives you under Browser sign-in.",
+        body: `Register ${BRAND_NAME} in the provider's settings using the callback URL below, then add the client ID and secret it gives you under Browser sign-in.`,
         focus: "oauth_client",
       };
     case "oauth_pkce_s256_required":
       return {
-        title: "This server's sign-in isn't compatible with Paperclip",
-        body: "The server doesn't advertise the security option Paperclip requires for browser sign-in. Check whether it supports a key or custom headers instead.",
+        title: `This server's sign-in isn't compatible with ${BRAND_NAME}`,
+        body: `The server doesn't advertise the security option ${BRAND_NAME} requires for browser sign-in. Check whether it supports a key or custom headers instead.`,
         focus: "credentials",
       };
     case "oauth_metadata_failed":
@@ -337,7 +338,7 @@ export function genericConnectGuidance(
     case "oauth_access_token_missing":
       return {
         title: "The server didn't finish granting access",
-        body: "Sign-in reached the server, but it didn't return an access token Paperclip could use. Try again, or check that your account allows this app.",
+        body: `Sign-in reached the server, but it didn't return an access token ${BRAND_NAME} could use. Try again, or check that your account allows this app.`,
         focus: "none",
       };
     case "mcp_remote_http_error":
@@ -352,8 +353,8 @@ export function genericConnectGuidance(
     case "oauth_redirect_origin_unsupported":
     case "oauth_redirect_uri_invalid":
       return {
-        title: "This Paperclip needs a public HTTPS address first",
-        body: "Sign-in sends the operator back to Paperclip, so this instance has to be reachable over HTTPS. Ask your Paperclip admin to configure it.",
+        title: `This ${BRAND_NAME} needs a public HTTPS address first`,
+        body: `Sign-in sends the operator back to ${BRAND_NAME}, so this instance has to be reachable over HTTPS. Ask your ${BRAND_NAME} admin to configure it.`,
         focus: "deployment",
       };
     case "runtime_error":
@@ -364,7 +365,7 @@ export function genericConnectGuidance(
       };
     default:
       return {
-        title: "Paperclip couldn't connect",
+        title: `${BRAND_NAME} couldn't connect`,
         body: fallback,
         focus: "none",
       };

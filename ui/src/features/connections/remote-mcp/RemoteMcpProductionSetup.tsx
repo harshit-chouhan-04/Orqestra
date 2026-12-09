@@ -22,6 +22,7 @@ import { RemoteMcpConnectionSetup } from "./RemoteMcpConnectionSetup";
 import { remoteMcpProviders, type RemoteMcpProviderId } from "./providers";
 import type { RemoteMcpSetupActions, RemoteMcpSetupState } from "./types";
 import { describeError } from "@/api/errors";
+import { BRAND_NAME } from "@/lib/brand";
 
 function readAccessDraft(key: string): Partial<RemoteMcpSetupState> {
   try {
@@ -273,7 +274,7 @@ export function RemoteMcpProductionSetup({ providerId, connection, host = "page"
         } catch {
           // The connection and OAuth session already exist. Preserve them and
           // let the native sign-in link recover a blocked browser handoff.
-          edit({ notice: "Paperclip couldn’t open sign-in. Use the sign-in link below to continue." });
+          edit({ notice: `${BRAND_NAME} couldn’t open sign-in. Use the sign-in link below to continue.` });
           onPhaseChange?.("needs_retry");
         }
         return;

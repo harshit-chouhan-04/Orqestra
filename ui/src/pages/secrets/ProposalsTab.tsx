@@ -25,6 +25,7 @@ import {
   bindingSecretLabel,
   useProposalDecision,
 } from "./proposal-review";
+import { BRAND_NAME } from "@/lib/brand";
 
 const DECIDED_STATUSES = ["approved", "rejected", "expired"] as const satisfies readonly SecretProposalStatus[];
 const DECIDED_LIMIT = 10;
@@ -204,7 +205,7 @@ function PendingProposal({
                   disabled={!canDecide || decision.isBusy}
                   className="font-normal"
                 >
-                  {defaultVaultId ? null : <option value="">Paperclip</option>}
+                  {defaultVaultId ? null : <option value="">{BRAND_NAME}</option>}
                   {vaults.map((vault) => (
                     <option key={vault.id} value={vault.id}>
                       {vault.displayName}

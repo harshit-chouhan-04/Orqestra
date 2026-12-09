@@ -349,7 +349,7 @@ describe("connection intent OAuth failure reasons", () => {
   });
 
   it("explains a sign-in finished in another Paperclip session", () => {
-    expect(oauthFailureMessage("oauth_session_mismatch")).toMatch(/different Paperclip session/);
+    expect(oauthFailureMessage("oauth_session_mismatch")).toMatch(/different Orqestra session/);
   });
 
   it("ignores malformed codes and never shows a raw code", () => {
@@ -366,11 +366,11 @@ describe("connection intent OAuth failure reasons", () => {
     expect(oauthCallbackErrorMessage("denied", "oauth_authorization_denied", "invalid_scope"))
       .toMatch(/rejected the requested permissions/i);
     expect(oauthCallbackErrorMessage("denied", "oauth_authorization_denied", "invalid_redirect_uri"))
-      .toMatch(/rejected Paperclip’s callback URL/i);
+      .toMatch(/rejected Orqestra’s callback URL/i);
     expect(oauthCallbackErrorMessage("failed", "slack_mcp_access_disabled"))
       .toMatch(/Slack MCP access is disabled/i);
     expect(oauthCallbackErrorMessage("failed", "oauth_token_exchange_failed"))
-      .toMatch(/didn’t give Paperclip access/i);
+      .toMatch(/didn’t give Orqestra access/i);
     expect(oauthCallbackErrorMessage("denied", "oauth_authorization_denied", "access_denied"))
       .toBe("Authorization was cancelled or declined. Your saved connection was not changed.");
     expect(oauthCallbackErrorMessage("failed", "unknown_raw_code", "attacker_raw_text"))

@@ -26,10 +26,11 @@ import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { cn } from "../lib/utils";
 import { ThemeToggle } from "./ThemeToggle";
 import { SidebarServerInfo } from "./SidebarServerInfo";
+import { BRAND_LINKS, BRAND_NAME } from "@/lib/brand";
 
 const INVITES_PATH = "/company/settings/members?tab=invites";
-const DOCS_URL = "https://docs.paperclip.ing/";
-const FEEDBACK_URL = "https://paperclip.ing/feedback";
+const DOCS_URL = BRAND_LINKS.docs;
+const FEEDBACK_URL = BRAND_LINKS.feedback;
 
 interface SidebarAccountMenuProps {
   deploymentMode?: DeploymentMode;
@@ -239,14 +240,16 @@ export function SidebarAccountMenu({
                   onClick={closeNavigationChrome}
                 />
               ) : null}
-              <MenuAction
-                label="Documentation"
-                description="Open Paperclip docs in a new tab."
-                icon={BookOpen}
-                href={DOCS_URL}
-                external
-                onClick={() => setOpen(false)}
-              />
+              {DOCS_URL ? (
+                <MenuAction
+                  label="Documentation"
+                  description={`Open ${BRAND_NAME} docs in a new tab.`}
+                  icon={BookOpen}
+                  href={DOCS_URL}
+                  external
+                  onClick={() => setOpen(false)}
+                />
+              ) : null}
               <ThemeToggle variant="menu-action" onAfterToggle={() => setOpen(false)} />
               {deploymentMode === "authenticated" ? (
                 <button
@@ -277,7 +280,7 @@ export function SidebarAccountMenu({
         </PopoverContent>
         </Popover>
         {slackFeedback && <SidebarSlackFeedback feedback={slackFeedback} className="hover:bg-accent/50" />}
-        {!isCloud ? (
+        {!isCloud && FEEDBACK_URL ? (
           <Tooltip>
             <TooltipTrigger asChild>
               <a

@@ -27,6 +27,7 @@ import type {
   WorkspaceFileSelector,
 } from "@paperclipai/shared";
 import { companyProjectsQuery } from "@/lib/company-projects-query";
+import { BRAND_NAME } from "@/lib/brand";
 
 type BrowserSource = "current" | "other";
 
@@ -1046,7 +1047,7 @@ export function WorkspaceFileBrowser({
         title={changedFilesTemporarilyUnavailable ? "Changed files temporarily unavailable" : "Couldn't load files"}
         body={
           changedFilesTemporarilyUnavailable
-            ? "Paperclip is limiting workspace scans to keep the server responsive. Try again in a moment."
+            ? `${BRAND_NAME} is limiting workspace scans to keep the server responsive. Try again in a moment.`
             : listErrorStatus === 404
             ? "Workspace browsing isn't available for this issue."
             : describeError(listQuery.error, { action: "load workspace files" }).body

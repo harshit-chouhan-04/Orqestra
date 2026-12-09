@@ -52,6 +52,18 @@ describe("ui branding", () => {
     expect(links).toContain('rel="shortcut icon"');
   });
 
+  it("draws the product ring mark, not the upstream paperclip, in the worktree favicon", () => {
+    const { faviconHref } = getWorktreeUiBranding({
+      PAPERCLIP_IN_WORKTREE: "true",
+      PAPERCLIP_WORKTREE_NAME: "paperclip-pr-432",
+      PAPERCLIP_WORKTREE_COLOR: "#4f86f7",
+    });
+    const svg = decodeURIComponent(faviconHref!.replace("data:image/svg+xml,", ""));
+    expect(svg).toContain('fill-rule="evenodd"');
+    expect(svg).toContain("<circle");
+    expect(svg).not.toContain("m16 6-8.414");
+  });
+
   it("renders runtime branding metadata for the ui", () => {
     const meta = renderRuntimeBrandingMeta(
       getWorktreeUiBranding({

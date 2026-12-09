@@ -29,10 +29,11 @@ import { cn } from "../lib/utils";
 import { ThemeToggle } from "./ThemeToggle";
 import { SidebarServerInfo } from "./SidebarServerInfo";
 import { TruncatedText } from "./TruncatedText";
+import { BRAND_LINKS } from "@/lib/brand";
 
 const INVITES_PATH = "/company/settings/members?tab=invites";
-const DOCS_URL = "https://docs.paperclip.ing/";
-const FEEDBACK_URL = "https://paperclip.ing/feedback";
+const DOCS_URL = BRAND_LINKS.docs;
+const FEEDBACK_URL = BRAND_LINKS.feedback;
 
 interface SidebarAccountMenuProps {
   deploymentMode?: DeploymentMode;
@@ -246,13 +247,15 @@ export function SidebarAccountMenu({
                   onClick={closeNavigationChrome}
                 />
               ) : null}
-              <MenuAction
-                label="Documentation"
-                icon={BookOpen}
-                href={DOCS_URL}
-                external
-                onClick={() => setOpen(false)}
-              />
+              {DOCS_URL ? (
+                <MenuAction
+                  label="Documentation"
+                  icon={BookOpen}
+                  href={DOCS_URL}
+                  external
+                  onClick={() => setOpen(false)}
+                />
+              ) : null}
               <ThemeToggle variant="compact-menu-action" onAfterToggle={() => setOpen(false)} />
               {deploymentMode === "authenticated" ? (
                 <button
@@ -277,7 +280,7 @@ export function SidebarAccountMenu({
           </FlyoutContent>
         </Popover>
         {slackFeedback && <SidebarSlackFeedback feedback={slackFeedback} className="hover:bg-sidebar-accent" />}
-        {!isCloud ? (
+        {!isCloud && FEEDBACK_URL ? (
           <Tooltip>
             <TooltipTrigger asChild>
               <a

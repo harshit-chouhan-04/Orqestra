@@ -12,6 +12,7 @@ import reelVideo from "./assets/cap-reel.webm";
 import storefrontPreview from "./assets/storefront-preview.svg";
 import avatarCeo from "./assets/avatar-ceo.svg";
 import avatarDesigner from "./assets/avatar-designer.svg";
+import { BRAND_NAME } from "@/lib/brand";
 
 /**
  * The acmehats fixture world: the three stacks in the reference screenshots
@@ -25,7 +26,7 @@ export const CEO = "CEO";
 export const AVATARS: Record<string, string> = { [DESIGNER]: avatarDesigner, [CEO]: avatarCeo };
 
 export const TASKS = {
-  "ACM-1": "Paperclip onboarding",
+  "ACM-1": `${BRAND_NAME} onboarding`,
   "ACM-2": "Develop acmehats brand strategy and designer brief",
   "ACM-3": "Create visual directions and first acmehats brand deck",
   "ACM-4": "Write the launch email sequence",

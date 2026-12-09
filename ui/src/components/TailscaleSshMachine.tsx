@@ -8,6 +8,7 @@ import { Button } from "./ui/button";
 import { Field } from "./agent-config-primitives";
 import { cn } from "@/lib/utils";
 import { ANALYTICS_MASK_CLASS } from "@/lib/analytics/privacy";
+import { BRAND_NAME } from "@/lib/brand";
 
 export function TailscaleSshMachine(props: {
   companyId: string; connectionId: string; deviceId: string;
@@ -55,7 +56,7 @@ export function TailscaleSshMachine(props: {
     {props.deviceId ? <div className="grid gap-3">
       <Button type="button" variant="outline" disabled={pairing.isPending} onClick={() => pairing.mutate({ companyId: props.companyId, connectionId: props.connectionId, deviceId: props.deviceId, port: props.port })}>Prepare machine pairing</Button>
       {pairing.data && pairing.variables?.companyId === props.companyId && pairing.variables?.deviceId === props.deviceId && pairing.variables?.connectionId === props.connectionId && pairing.variables?.port === props.port ? <>
-        <p className="text-sm text-muted-foreground">Run this on the selected computer as the user who will run tasks. Enter the printed username, workspace, and known hosts below. Paperclip keeps the private key in its vault.</p>
+        <p className="text-sm text-muted-foreground">Run this on the selected computer as the user who will run tasks. Enter the printed username, workspace, and known hosts below. {BRAND_NAME} keeps the private key in its vault.</p>
         <textarea aria-label="Machine pairing command" readOnly rows={8} className="w-full rounded-md border border-border bg-transparent p-3 font-mono text-sm" value={pairing.data.command} />
       </> : null}
     </div> : null}

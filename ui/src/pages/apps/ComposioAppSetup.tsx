@@ -13,6 +13,7 @@ import { COMPOSIO_APP_MANAGEMENT_URL } from "@/lib/aggregator-app-setup";
 import { Link } from "@/lib/router";
 import { cn } from "@/lib/utils";
 import { ANALYTICS_MASK_CLASS } from "@/lib/analytics/privacy";
+import { BRAND_NAME } from "@/lib/brand";
 
 /** Provider authorization is performed by the backend; no task or agent run. */
 export function ComposioAppSetup({ name, toolkit, connections, onClose, onBack, onConnectNew }: {
@@ -62,7 +63,7 @@ export function ComposioAppSetup({ name, toolkit, connections, onClose, onBack, 
     </div>
     {error ? <div className="space-y-2">
       <p role="alert" className="text-sm text-destructive">{offerDirectBuffer
-        ? "Buffer requires a custom OAuth app in Composio. To connect directly, create a key in Buffer Settings → API, then choose Key or token in Paperclip."
+        ? `Buffer requires a custom OAuth app in Composio. To connect directly, create a key in Buffer Settings → API, then choose Key or token in ${BRAND_NAME}.`
         : error.message}</p>
       {offerDirectBuffer ? <Button asChild variant="outline" className="w-full">
         <Link to={`/apps/byo?${new URLSearchParams({ name: "Buffer", link: "https://mcp.buffer.com/mcp" })}`} onClick={onClose}>Connect directly to Buffer</Link>

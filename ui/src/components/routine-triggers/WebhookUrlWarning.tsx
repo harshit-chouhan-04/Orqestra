@@ -1,10 +1,11 @@
 import { InlineBanner } from "@/components/InlineBanner";
 import { webhookUrlWarningReason } from "@/lib/webhook-url-warning";
+import { BRAND_NAME, brandDocsUrl } from "@/lib/brand";
 
 const warnings = {
   loopback: {
     title: "Other apps can’t reach this localhost URL",
-    message: "This address points back to the machine sending the request. Services such as GitHub can’t use it to reach Paperclip on your computer.",
+    message: `This address points back to the machine sending the request. Services such as GitHub can’t use it to reach ${BRAND_NAME} on your computer.`,
   },
   private: {
     title: "This webhook URL appears to be private",
@@ -24,6 +25,8 @@ const warnings = {
   },
 };
 
+const HTTPS_GUIDE_URL = brandDocsUrl("reference/deploy/https/");
+
 export function WebhookUrlWarning({ url }: { url: string }) {
   const reason = webhookUrlWarningReason(url);
   if (!reason) return null;
@@ -32,7 +35,7 @@ export function WebhookUrlWarning({ url }: { url: string }) {
     <div className="space-y-2">
       <p>{warning.message}</p>
       <p>You can continue for local or private-network use. For public senders, use a publicly reachable HTTPS URL.</p>
-      <a className="underline underline-offset-4" href="https://docs.paperclip.ing/reference/deploy/https/" target="_blank" rel="noopener noreferrer">Learn how to set up HTTPS and public access</a>
+      {HTTPS_GUIDE_URL ? <a className="underline underline-offset-4" href={HTTPS_GUIDE_URL} target="_blank" rel="noopener noreferrer">Learn how to set up HTTPS and public access</a> : null}
     </div>
   </InlineBanner>;
 }

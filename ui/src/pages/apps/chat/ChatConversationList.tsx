@@ -7,6 +7,7 @@ import { formatDateTime } from "@/lib/utils";
 import { AppLogo } from "../AppLogo";
 import { ANALYTICS_MASK_CLASS } from "@/lib/analytics/privacy";
 import { cn } from "@/lib/utils";
+import { BRAND_NAME } from "@/lib/brand";
 
 export function conversationDestination(
   row: ChatConversation,
@@ -75,7 +76,7 @@ export function ChatConversationList({
                   className="break-words font-medium hover:underline"
                   to={`/issues/${row.issueId}`}
                 >
-                  {row.issueTitle ?? row.issueIdentifier ?? "Paperclip task"}
+                  {row.issueTitle ?? row.issueIdentifier ?? `${BRAND_NAME} task`}
                 </Link>
               ) : (
                 <span className="font-medium">
