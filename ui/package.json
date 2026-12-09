@@ -55,6 +55,7 @@
     "@paperclipai/adapter-utils": "workspace:*",
     "@paperclipai/hermes-paperclip-adapter": "workspace:*",
     "@paperclipai/shared": "workspace:*",
+    "@paperclipai/ui-kit": "workspace:*",
     "@radix-ui/react-slot": "^1.3.3",
     "@spekoai/client": "0.0.13",
     "@tailwindcss/typography": "^0.5.20",

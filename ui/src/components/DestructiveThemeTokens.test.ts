@@ -2,7 +2,8 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
-const stylesheet = readFileSync(fileURLToPath(new URL("../index.css", import.meta.url)), "utf8");
+// Theme tokens live in the shared kit (packages/ui-kit), the one token source.
+const stylesheet = readFileSync(fileURLToPath(new URL("../../../packages/ui-kit/src/styles/tokens.css", import.meta.url)), "utf8");
 
 function cssBlock(selector: string): string {
   const start = stylesheet.indexOf(`\n${selector} {`);

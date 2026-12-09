@@ -2,7 +2,11 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
-const css = readFileSync(resolve(import.meta.dirname, "index.css"), "utf8");
+// index.css imports the shared kit tokens first, so read them in the same order.
+const css = [
+  readFileSync(resolve(import.meta.dirname, "../../packages/ui-kit/src/styles/tokens.css"), "utf8"),
+  readFileSync(resolve(import.meta.dirname, "index.css"), "utf8"),
+].join("\n");
 
 function readCustomProperty(source: string, name: string): string | null {
   const match = source.match(new RegExp(`${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*:\\s*([^;]+);`));

@@ -1,1 +1,8 @@
 @import "tailwindcss";
+@import "@paperclipai/ui-kit/tokens.css";
+
+@layer base {
+  body {
+    @apply bg-orq-surface text-orq-ink;
+  }
+}

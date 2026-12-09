@@ -6,6 +6,8 @@ import { describe, expect, it } from "vitest";
 const uiRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const fontDir = path.join(uiRoot, "public", "fonts");
 const cssPath = path.join(uiRoot, "src", "index.css");
+// The font tokens live in the shared kit; the @font-face files stay in this app.
+const tokensPath = path.join(uiRoot, "..", "packages", "ui-kit", "src", "styles", "tokens.css");
 
 const fontFiles = ["InterVariable.woff2", "InterVariable-Italic.woff2", "PaperMono-Variable.woff2"];
 
@@ -21,7 +23,7 @@ describe("bundled UI font assets", () => {
       expect(css).toContain(`url("/fonts/${fileName}")`);
     }
 
-    expect(css).toContain('--font-sans: "InterVariable"');
+    expect(readFileSync(tokensPath, "utf8")).toContain('--font-sans: "InterVariable"');
   });
 
   it("includes redistribution notice text for the bundled Inter files", () => {
