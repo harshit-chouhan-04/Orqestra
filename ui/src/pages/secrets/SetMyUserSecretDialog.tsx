@@ -17,6 +17,7 @@ import { secretsApi } from "../../api/secrets";
 import { queryKeys } from "../../lib/queryKeys";
 import { useToastActions } from "../../context/ToastContext";
 import { describeError } from "@/api/errors";
+import { BRAND_NAME } from "@/lib/brand";
 
 // Hides the pasted value like a password field while keeping a multi-line box.
 
@@ -133,7 +134,7 @@ export function SetMyUserSecretDialog({
                   autoFocus
                 />
                 <p className="text-xs text-muted-foreground">
-                  Points to your own secret in your organization's vault. Paperclip saves the
+                  Points to your own secret in your organization's vault. {BRAND_NAME} saves the
                   reference, not the value.
                 </p>
               </div>

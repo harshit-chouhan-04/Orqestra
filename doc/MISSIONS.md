@@ -69,7 +69,9 @@ The Strategist runs a step only when every guard holds:
   `strategist_preparing` while the lifecycle driver prepares it);
 - it has a monthly budget with a hard stop;
 - it has run limits (timeout, turn cap, daily cost, concurrency);
-- its spending class can be bounded. `unpriced` models are refused.
+- its spending class can be bounded. `unpriced` models are refused. An
+  OpenCode agent on an `openrouter/<id>` model counts as `end_priced` while
+  OpenRouter's price list has the model (see [model-pricing.md](model-pricing.md)).
 
 ## Execution (M2)
 

@@ -10,6 +10,7 @@ import {
   type McpAppHostContext,
 } from "./mcp-app-host";
 import { openSafeUrl } from "@/lib/safe-url";
+import { BRAND_NAME } from "@/lib/brand";
 
 const MAX_HEIGHT = 640;
 const INITIAL_HEIGHT = 120;
@@ -104,7 +105,7 @@ export function McpAppFrame({
       locale: navigator.language,
       timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
       platform: "web",
-      userAgent: "Paperclip",
+      userAgent: BRAND_NAME,
       toolInfo: { id: viewId, tool: { name: toolName, inputSchema: { type: "object" } } },
       styles: { variables: hostStyleVariables() },
     });

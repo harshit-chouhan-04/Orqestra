@@ -27,6 +27,7 @@ import { withoutUnavailableActions } from "@/pages/apps/app-detail/action-permis
 import { McpConfigHelpDialog } from "./McpConfigHelpDialog";
 import { describeError } from "@/api/errors";
 import { oauthStartFailureMessage } from "@/features/connections/oauthFailureMessages";
+import { BRAND_NAME } from "@/lib/brand";
 
 const SAMPLE_CONFIG = `{
   "mcpServers": {
@@ -378,7 +379,7 @@ export function PasteConfigTab({ companyId }: { companyId: string }) {
             })}
             {drafts.some((d) => draftConnectUrl(d)) ? (
               <p className="text-xs text-muted-foreground">
-                Checking a remote app creates a draft connection, stores any header replacements as Paperclip secrets,
+                Checking a remote app creates a draft connection, stores any header replacements as {BRAND_NAME} secrets,
                 and runs health/catalog discovery before activation.
               </p>
             ) : (

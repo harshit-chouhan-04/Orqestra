@@ -10,8 +10,9 @@ import { ToggleSwitch } from "@/components/ui/toggle-switch";
 import { AppLogo } from "@/pages/apps/AppLogo";
 import { ANALYTICS_MASK_CLASS } from "@/lib/analytics/privacy";
 import { cn } from "@/lib/utils";
+import { BRAND_LINKS } from "@/lib/brand";
 
-export const GOOGLE_WORKSPACE_PRIVACY_POLICY_URL = "https://paperclip.ing/privacy";
+export const GOOGLE_WORKSPACE_PRIVACY_POLICY_URL = BRAND_LINKS.privacyPolicy;
 
 export function GoogleWorkspaceServiceFields({ value, onChange }: {
   value: GoogleWorkspaceServiceSelection;
@@ -111,11 +112,11 @@ function ServicePicker({ onContinue, onCancel, initial = GOOGLE_WORKSPACE_DEFAUL
         <DialogDescription className="sr-only">Choose the Google services to connect.</DialogDescription>
       </DialogHeader>
       <GoogleWorkspaceServiceFields value={selection} onChange={setSelection} />
-      <p className="text-sm text-muted-foreground">
+      {GOOGLE_WORKSPACE_PRIVACY_POLICY_URL ? <p className="text-sm text-muted-foreground">
         <a href={GOOGLE_WORKSPACE_PRIVACY_POLICY_URL} target="_blank" rel="noopener noreferrer" className="underline">
           Read our privacy policy, including how we meet Google's Limited Use requirements<span className="sr-only"> (opens in a new tab)</span>
         </a>
-      </p>
+      </p> : null}
       {empty && <p role="status" className="text-xs text-muted-foreground">Select at least one service to continue.</p>}
       <footer className="flex items-center justify-between gap-3 pt-4">
         <Button variant="ghost" onClick={() => onCancel(selection)}>Cancel</Button>

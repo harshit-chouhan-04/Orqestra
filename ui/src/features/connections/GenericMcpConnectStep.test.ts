@@ -10,7 +10,7 @@ describe("genericMcpAuthSummary", () => {
   const base = { headers: [newCustomHeaderRow()], oauthClientId: "" };
 
   it("states each sign-in choice in plain words", () => {
-    expect(genericMcpAuthSummary({ ...base, authMode: "auto" })).toBe("Paperclip asks the server how to sign in.");
+    expect(genericMcpAuthSummary({ ...base, authMode: "auto" })).toBe("Orqestra asks the server how to sign in.");
     expect(genericMcpAuthSummary({ ...base, authMode: "none" })).toBe(
       "No sign-in. The server is open to anyone with the address.",
     );

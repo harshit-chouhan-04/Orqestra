@@ -723,6 +723,7 @@ export const queryKeys = {
     settings: ["instance", "settings"] as const,
     generalSettings: ["instance", "general-settings"] as const,
     experimentalSettings: ["instance", "experimental-settings"] as const,
+    openRouterPrices: ["instance", "model-prices", "openrouter"] as const,
   },
   health: ["health"] as const,
   stagingCommit: ["staging-commit"] as const,

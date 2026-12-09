@@ -12,6 +12,7 @@ import { AppLogo } from "./AppLogo";
 import { TailscaleDeviceSignIn } from "./TailscaleDeviceSignIn";
 import { ANALYTICS_MASK_CLASS } from "@/lib/analytics/privacy";
 import { cn } from "@/lib/utils";
+import { BRAND_NAME } from "@/lib/brand";
 
 export const TAILSCALE_CONNECTOR_PATH = "/apps/tailscale";
 
@@ -75,7 +76,7 @@ export function TailscaleConnector() {
   const retryConnection = connections.data?.find(connection => connection.id === searchParams.get("tailscale_connection"));
   return <div className="max-w-3xl space-y-6 pb-8">
     <header className="flex items-center gap-3"><AppLogo name="Tailscale" brandKey="tailscale" size={36} /><h1 className="text-xl font-semibold">Tailscale</h1></header>
-    <p className="text-sm text-muted-foreground">Give Paperclip access to your tailnet, then choose one of its machines when creating an SSH environment. Agents can use any harness supported by that environment.</p>
+    <p className="text-sm text-muted-foreground">Give {BRAND_NAME} access to your tailnet, then choose one of its machines when creating an SSH environment. Agents can use any harness supported by that environment.</p>
     {connections.isPending && <p className="text-sm text-muted-foreground">Loading tailnet connections…</p>}
     {returnError && <div role="alert" className="space-y-3"><p className="text-sm text-destructive">{returnError}</p>{retryConnection && <Button variant="outline" disabled={connect.isPending} onClick={() => start(retryConnection.id)}>Try again</Button>}</div>}
     {error && <div role="alert" className="space-y-3"><p className="text-sm text-destructive">{describeError(error, { action: "connect Tailscale" }).body}</p><Button variant="outline" onClick={() => void connections.refetch()}>Refresh connections</Button></div>}

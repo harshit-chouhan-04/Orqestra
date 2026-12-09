@@ -4,6 +4,8 @@
  * Pure SVG output — no browser/Playwright needed. PNG via sharp.
  */
 
+import { BRAND_NAME } from "../brand.js";
+
 export interface OrgNode {
   id: string;
   name: string;
@@ -555,12 +557,14 @@ function treeBounds(ln: LayoutNode): { minX: number; minY: number; maxX: number;
   return { minX, minY, maxX, maxY };
 }
 
-// Paperclip logo: scaled icon (~16px) + wordmark (13px), vertically centered
+// Product logo: ring mark (~16px) + wordmark (13px), vertically centered.
+// The constant keeps its upstream name so merges stay simple.
 const PAPERCLIP_LOGO_SVG = `<g>
   <g transform="scale(0.72)" transform-origin="0 0">
-    <path stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" fill="none" d="m18 4-8.414 8.586a2 2 0 0 0 2.829 2.829l8.414-8.586a4 4 0 1 0-5.657-5.657l-8.379 8.551a6 6 0 1 0 8.485 8.485l8.379-8.551"/>
+    <path fill="currentColor" fill-rule="evenodd" d="M11 1.5a9.5 9.5 0 1 0 0 19a9.5 9.5 0 1 0 0-19zM11 4.25a6.75 6.75 0 1 1 0 13.5a6.75 6.75 0 1 1 0-13.5z"/>
+    <circle cx="11" cy="11" r="3" fill="currentColor"/>
   </g>
-  <text x="22" y="11.5" font-family="system-ui, -apple-system, sans-serif" font-size="13" font-weight="600" fill="currentColor">Paperclip</text>
+  <text x="22" y="11.5" font-family="system-ui, -apple-system, sans-serif" font-size="13" font-weight="600" fill="currentColor">${svgEscape(BRAND_NAME)}</text>
 </g>`;
 
 // ── Public API ───────────────────────────────────────────────────

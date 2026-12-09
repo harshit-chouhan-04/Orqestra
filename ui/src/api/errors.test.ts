@@ -68,7 +68,7 @@ describe("classifyError", () => {
 
   it("does not classify a structured upstream MCP/OAuth 502 from Paperclip as a Paperclip outage", () => {
     const dcrError = apiError(502, {
-      error: "The authorization server rejected Paperclip's callback URL.",
+      error: "The authorization server rejected Orqestra's callback URL.",
       code: "oauth_dynamic_client_registration_failed",
       details: {
         code: "oauth_dynamic_client_registration_failed",
@@ -122,7 +122,7 @@ describe("isConnectivityError", () => {
     expect(isConnectivityError(apiError(503))).toBe(true);
     expect(isConnectivityError(apiError(404, { error: "tenant_app_unavailable" }))).toBe(true);
     expect(isConnectivityError(apiError(502, {
-      error: "The authorization server rejected Paperclip's callback URL.",
+      error: "The authorization server rejected Orqestra's callback URL.",
       details: { code: "oauth_dynamic_client_registration_failed", providerError: "invalid_redirect_uri" },
     }))).toBe(false);
     expect(isConnectivityError(apiError(502, {
@@ -160,18 +160,18 @@ describe("describeError", () => {
   it("uses the shared transient copy for outages", () => {
     expect(describeError(new ApiUnavailableError(502))).toEqual({
       title: "Connection interrupted",
-      body: "Paperclip is temporarily unavailable. Please try again in a moment.",
+      body: "Orqestra is temporarily unavailable. Please try again in a moment.",
       retryable: true,
     });
     expect(describeError(apiError(503, { error: "tenant_app_unavailable" }))).toMatchObject({
-      title: "Reconnecting to Paperclip",
+      title: "Reconnecting to Orqestra",
       retryable: true,
     });
   });
 
   it("preserves Paperclip's message for structured upstream 502 errors and derives retryability accurately", () => {
     const rejectedDcr = apiError(502, {
-      error: "The authorization server rejected Paperclip's callback URL.",
+      error: "The authorization server rejected Orqestra's callback URL.",
       details: {
         code: "oauth_dynamic_client_registration_failed",
         providerError: "invalid_redirect_uri",
@@ -180,7 +180,7 @@ describe("describeError", () => {
     });
     expect(describeError(rejectedDcr, { action: "connect this server" })).toEqual({
       title: "Couldn't connect this server",
-      body: "The authorization server rejected Paperclip's callback URL.",
+      body: "The authorization server rejected Orqestra's callback URL.",
       retryable: false,
     });
 
@@ -274,7 +274,7 @@ describe("ApiError", () => {
   it("keeps the raw body.error as code and a readable message", () => {
     const error = apiError(503, { error: "tenant_app_unavailable" });
     expect(error.code).toBe("tenant_app_unavailable");
-    expect(error.message).toBe("Paperclip is restarting or updating. Please try again in a moment.");
+    expect(error.message).toBe("Orqestra is restarting or updating. Please try again in a moment.");
   });
 
   it("passes a readable server message through unchanged", () => {

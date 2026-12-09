@@ -1,7 +1,7 @@
 import type { MissionSpendingClass } from "@paperclipai/shared";
 
 /** Whether the server's reviewed rate cards can price this provider/model. */
-export type ModelPricingLookup = (provider: "anthropic" | "openai", model: string | null) => boolean;
+export type ModelPricingLookup = (provider: "anthropic" | "openai" | "openrouter", model: string | null) => boolean;
 
 export interface SpendingClassInput {
   adapterType: string;
@@ -19,8 +19,10 @@ export interface SpendingClassInput {
  *   is OpenAI itself (OpenRouter, a proxy or any other base URL is unpriced);
  *   otherwise a ChatGPT login.
  * - gemini_local: GEMINI_API_KEY / GOOGLE_API_KEY -> no rate card; otherwise a login.
- * - opencode_local: billing is `metered_api` with a key and `unknown` without
- *   one, and cost is reported only by some providers, so it is unpriced.
+ * - opencode_local: an `openrouter/<id>` model with OPENROUTER_API_KEY is priced
+ *   from OpenRouter's list when the run ends, if the list has the model;
+ *   anything else is unpriced, because OpenCode reports its own catalog's
+ *   price, or 0 for a model it does not know.
  * Anything unrecognised is unpriced, so the Strategist refuses it.
  */
 export function predictSpendingClass(input: SpendingClassInput, isPriced: ModelPricingLookup): MissionSpendingClass {
@@ -43,6 +45,10 @@ export function predictSpendingClass(input: SpendingClassInput, isPriced: ModelP
       if (apiKey(["OPENAI_API_KEY"])) return isPriced("openai", model) ? "end_priced" : "unpriced";
       return "subscription";
     }
+    case "opencode_local":
+      return model?.startsWith("openrouter/") && env.has("OPENROUTER_API_KEY") && isPriced("openrouter", model)
+        ? "end_priced"
+        : "unpriced";
     case "gemini_local":
       return apiKey(["GEMINI_API_KEY", "GOOGLE_API_KEY"]) ? "unpriced" : "subscription";
     default:

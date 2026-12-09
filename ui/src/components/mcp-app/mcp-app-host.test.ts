@@ -35,7 +35,7 @@ describe("createMcpAppHost", () => {
     host.receive({ jsonrpc: "2.0", id: 1, method: "ui/initialize", params: { protocolVersion: "2026-01-26" } });
     await flush();
     expect(posted).toHaveLength(1);
-    expect(posted[0]).toMatchObject({ id: 1, result: { protocolVersion: "2026-01-26", hostInfo: { name: "Paperclip" }, hostContext: { theme: "dark" } } });
+    expect(posted[0]).toMatchObject({ id: 1, result: { protocolVersion: "2026-01-26", hostInfo: { name: "Orqestra" }, hostContext: { theme: "dark" } } });
     host.hostContextChanged({ theme: "light" });
     expect(posted).toHaveLength(1);
   });

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { inferOpenAiCompatibleBiller } from "@paperclipai/adapter-utils";
 import { resolveClaudeBillingType } from "@paperclipai/adapter-claude-local/server";
 import { resolveCodexBillingType } from "@paperclipai/adapter-codex-local/server";
@@ -14,6 +14,7 @@ import { describeEstimate, estimateMission } from "./domain/estimator.js";
 import { decideMission, MISSION_MAX_STEP_ATTEMPTS, MISSION_STAFFING_RECHECK_MS, type MissionExecutionFacts, type MissionFacts } from "./domain/state-machine.js";
 import { copyCredentialEnv, nodeIssueDescription, orderNodes, renderMissionReport, roleInstructions } from "./domain/execution.js";
 import { isModelPriced, priceResolvedModel } from "./adapters/pricing.js";
+import { resetOpenRouterPricesForTests, setOpenRouterPricesForTests } from "../../services/openrouter-prices.js";
 import { canonicalJson, extractMissionData, renderBriefDocument, renderPlanDocument } from "./domain/render.js";
 
 const settings = (): MissionSettings => structuredClone(MISSION_SETTINGS_DEFAULTS) as MissionSettings;
@@ -210,6 +211,41 @@ describe("spending class prediction (S3 parity with adapter billing)", () => {
     expect(real("claude_local", "not-a-claude-model", { ANTHROPIC_API_KEY: "k" })).toBe("unpriced");
     expect(real("codex_local", "gpt-6-sol", { OPENAI_API_KEY: "k" })).toBe("end_priced");
     expect(real("codex_local", "gpt-unknown", { OPENAI_API_KEY: "k" })).toBe("unpriced");
+  });
+
+  describe("OpenRouter through OpenCode (doc/plans/2026-12-08-openrouter-pricing.md)", () => {
+    const LIST = { "anthropic/claude-sonnet-5": ["0.000002", "0.00001", "0.0000002", "0.0000025"] as const };
+    const key = { OPENROUTER_API_KEY: { type: "secret_ref", secretId: "s" } };
+    const classOf = (model: string, env: Record<string, unknown> = key) =>
+      predictSpendingClass({ adapterType: "opencode_local", adapterConfig: { env, model }, connectionMethod: null }, isModelPriced);
+    afterEach(() => resetOpenRouterPricesForTests());
+
+    it("is priced at run end when the OpenRouter list has the model", () => {
+      setOpenRouterPricesForTests({ prices: LIST, retrievedAt: new Date() });
+      expect(classOf("openrouter/anthropic/claude-sonnet-5")).toBe("end_priced");
+    });
+
+    it("is unpriced without the key, without the model in the list, or with a stale list", () => {
+      setOpenRouterPricesForTests({ prices: LIST, retrievedAt: new Date() });
+      expect(classOf("openrouter/anthropic/claude-sonnet-5", {})).toBe("unpriced");
+      expect(classOf("openrouter/unknown/model")).toBe("unpriced");
+      expect(classOf("anthropic/claude-sonnet-5")).toBe("unpriced");
+      setOpenRouterPricesForTests({ prices: LIST, retrievedAt: new Date(Date.now() - 200 * 60 * 60 * 1000) });
+      expect(classOf("openrouter/anthropic/claude-sonnet-5")).toBe("unpriced");
+    });
+
+    it("keeps Codex through OpenRouter unpriced", () => {
+      setOpenRouterPricesForTests({ prices: LIST, retrievedAt: new Date() });
+      expect(predictSpendingClass({ adapterType: "codex_local", adapterConfig: { env: { OPENROUTER_API_KEY: "k" }, model: "anthropic/claude-sonnet-5" }, connectionMethod: null }, isModelPriced)).toBe("unpriced");
+    });
+
+    it("estimates with the same list price the run is charged", () => {
+      setOpenRouterPricesForTests({ prices: LIST, retrievedAt: new Date() });
+      const resolved = { adapterType: "opencode_local", model: "openrouter/anthropic/claude-sonnet-5" } as Parameters<typeof priceResolvedModel>[0];
+      // 1M input at $2 + 1M output at $10 = $12.
+      expect(priceResolvedModel(resolved, { inputTokens: 1_000_000, outputTokens: 1_000_000 })).toBe(1_200);
+      expect(priceResolvedModel({ ...resolved, model: "openrouter/unknown/model" }, { inputTokens: 1, outputTokens: 1 })).toBeNull();
+    });
   });
 
   it("flags a run whose cost events contradict the prediction", () => {

@@ -25,6 +25,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Check, Copy, MoreHorizontal, ThumbsDown, ThumbsUp, X } from "lucide-react";
+import { BRAND_NAME } from "@/lib/brand";
 
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
 

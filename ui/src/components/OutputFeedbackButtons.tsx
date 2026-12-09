@@ -12,6 +12,7 @@ import {
 } from "@/components/ui/dialog";
 import { ThumbsDown, ThumbsUp } from "lucide-react";
 import { cn } from "../lib/utils";
+import { BRAND_NAME } from "@/lib/brand";
 
 export function OutputFeedbackButtons({
   activeVote,

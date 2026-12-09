@@ -1,13 +1,14 @@
 import animatedHero from "../../../announcements/examples/animated/assets/78bafb6adbfd9da899cdbb5d934b4c0b9df5d419d6f0a5104a87a7b25dcc6bd8.html?raw";
 import type { Announcement } from "@paperclipai/shared";
+import { BRAND_NAME } from "@/lib/brand";
 
 /** Design guide / Storybook only. Never a runtime feed fallback. */
 export const announcementPreview: Announcement = {
   id: "preview-work-together",
-  eyebrow: "New in Paperclip",
+  eyebrow: `New in ${BRAND_NAME}`,
   title: "Give your next idea a team",
-  description: "Bring agents, projects, and work together. Set the direction, then follow your team’s progress in Paperclip.",
-  image: { path: `assets/${"0".repeat(64)}.png`, alt: "Paperclip — ideas become work" },
+  description: `Bring agents, projects, and work together. Set the direction, then follow your team’s progress in ${BRAND_NAME}.`,
+  image: { path: `assets/${"0".repeat(64)}.png`, alt: `${BRAND_NAME} — ideas become work` },
   secondaryLink: { kind: "external", label: "Learn more", url: "https://paperclip.ing" },
   primaryAction: { kind: "route", label: "Explore your projects", path: "/projects" },
 };

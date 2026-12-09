@@ -9,6 +9,9 @@ JSON on demand and renders it with native components.
 - `PAPERCLIP_ANNOUNCEMENTS_ENABLED=false` disables fetching and display.
 - `PAPERCLIP_ANNOUNCEMENTS_FEED_URL` overrides the public HTTPS manifest URL.
   Credentials, query strings, private destinations and redirects are rejected.
+- The board UI shows the feed only when it is built with
+  `VITE_BRAND_ANNOUNCEMENTS_ENABLED=true` (see [BRANDING.md](BRANDING.md)). Point
+  the feed URL at your own feed before turning it on.
 
 Announcements are independent of telemetry. Feed/media requests originate from
 the instance without account IDs, company data, cookies or event tracking. The

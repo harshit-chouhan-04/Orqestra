@@ -7,6 +7,7 @@ import { planToolChanges } from "./tools";
 import { planChannelChanges } from "./channels";
 import { requireItem, unique, type ConfigurationStep, type AddConfigurationStep } from "./steps";
 import { resolveAgentConfiguration } from "./resolve";
+import { BRAND_NAME } from "@/lib/brand";
 
 export interface ConfigurationReceipt { label: string; id: string; token?: string }
 export class ConfigurationSaveInterrupted extends Error {
@@ -32,7 +33,7 @@ function planInstructions(snapshot: AgentConfigurationSnapshot, document: AgentC
   if (bundleChanged) {
     if (!equal(previous.files, next.files)) throw new Error("Save the instructions location or entry file first, then edit the files loaded from that location.");
     if (next.mode === "managed" && previous.mode === "managed" && next.rootPath !== previous.rootPath) {
-      throw new Error("The managed instructions root is assigned by Paperclip. Choose external mode to use another folder.");
+      throw new Error(`The managed instructions root is assigned by ${BRAND_NAME}. Choose external mode to use another folder.`);
     }
     add("Instructions location (load the destination files)", () => agentsApi.updateInstructionsBundle(snapshot.agent.id, {
       ...(next.mode ? { mode: next.mode } : {}), rootPath: next.rootPath, entryFile: next.entryFile,

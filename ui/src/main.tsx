@@ -40,6 +40,7 @@ import { adoptHardLoadChatBootstrap } from "./lib/issue-chat-bootstrap";
 import { hasPendingWrites, subscribePendingWrites } from "./lib/reload-safety";
 import "@mdxeditor/editor/style.css";
 import "./index.css";
+import { BRAND_NAME } from "@/lib/brand";
 
 initPluginBridge(React, ReactDOM);
 
@@ -127,7 +128,7 @@ function CompanyLinkPreviews({ children }: { children: React.ReactNode }) {
 }
 
 const rootElement = document.getElementById("root");
-if (!rootElement) throw new Error("Paperclip root element is missing");
+if (!rootElement) throw new Error(`${BRAND_NAME} root element is missing`);
 
 getOrCreatePaperclipReactRoot(window, rootElement).render(
   <StrictMode>

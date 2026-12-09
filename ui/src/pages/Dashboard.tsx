@@ -39,6 +39,7 @@ import type { Agent, CompactIssue, Issue, IssueSummary } from "@paperclipai/shar
 import { PluginSlotOutlet } from "@/plugins/slots";
 import { SmokeLabDashboardCard } from "../components/SmokeLabDashboardCard";
 import { taskStatusIconProps } from "@/lib/task-status-presentation";
+import { BRAND_NAME } from "@/lib/brand";
 
 const DASHBOARD_ACTIVITY_LIMIT = 10;
 const DASHBOARD_RECENT_TASK_LIMIT = 10;
@@ -303,7 +304,7 @@ export function Dashboard() {
       return (
         <EmptyState
           icon={LayoutDashboard}
-          message="Welcome to Paperclip. Set up your first organization and agent to get started."
+          message={`Welcome to ${BRAND_NAME}. Set up your first organization and agent to get started.`}
           action="Get Started"
           onAction={openOnboarding}
         />

@@ -16,6 +16,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 import { copyTextToClipboard } from "@/lib/clipboard";
+import { BRAND_NAME } from "@/lib/brand";
 
 /** The calls this setup makes. Stories pass in-memory fakes. */
 export interface MachineSignInClient {
@@ -53,13 +54,13 @@ function writeDraftId(key: string, connectionId: string | null) {
 const METHOD_OPTIONS: Array<{ method: MachineSignInMethod; label: string; hint: string }> = [
   {
     method: "paperclip_key",
-    label: "Paperclip key (recommended)",
-    hint: "Paperclip creates a key and keeps its private half. You register the public key with the provider; nothing secret is copied.",
+    label: `${BRAND_NAME} key (recommended)`,
+    hint: `${BRAND_NAME} creates a key and keeps its private half. You register the public key with the provider; nothing secret is copied.`,
   },
   {
     method: "client_secret",
     label: "Client secret",
-    hint: "For providers that only issue a secret. Paperclip stores it securely and never shows it again.",
+    hint: `For providers that only issue a secret. ${BRAND_NAME} stores it securely and never shows it again.`,
   },
 ];
 
@@ -189,7 +190,7 @@ export function MachineSignInSetup({
     <div className="space-y-5" data-testid="machine-sign-in-setup">
       <p className="text-xs text-muted-foreground">
         For automation your organization owns. Agents use this connection as the provider client you set up for
-        Paperclip, not as any person. Only shared connections can use machine sign-in.
+        {BRAND_NAME}, not as any person. Only shared connections can use machine sign-in.
       </p>
 
       {error ? <InlineBanner tone="warning" title="Machine sign-in didn’t work">{error}</InlineBanner> : null}
@@ -199,7 +200,7 @@ export function MachineSignInSetup({
           <div
             className="flex flex-wrap gap-2"
             role="radiogroup"
-            aria-label="How Paperclip proves who it is"
+            aria-label={`How ${BRAND_NAME} proves who it is`}
             onKeyDown={(event) => {
               const step = event.key === "ArrowRight" || event.key === "ArrowDown" ? 1
                 : event.key === "ArrowLeft" || event.key === "ArrowUp" ? -1 : 0;
@@ -229,7 +230,7 @@ export function MachineSignInSetup({
             ))}
           </div>
           <p className="text-xs text-muted-foreground">{METHOD_OPTIONS.find((option) => option.method === method)?.hint}</p>
-          <Field id="machine-sign-in-service" label="Sign-in service" hint={`Leave blank and Paperclip asks ${host} where to sign in. Otherwise enter the address or token URL from the provider’s docs.`}>
+          <Field id="machine-sign-in-service" label="Sign-in service" hint={`Leave blank and ${BRAND_NAME} asks ${host} where to sign in. Otherwise enter the address or token URL from the provider’s docs.`}>
             <Input id="machine-sign-in-service" value={signInService} onChange={(event) => setSignInService(event.target.value)} placeholder="Found automatically" autoComplete="off" className="h-11 font-mono" />
           </Field>
           <Field id="machine-sign-in-client-id" label="Client ID" hint={method === "paperclip_key" ? "You can add this after registering the key." : undefined}>
@@ -249,14 +250,14 @@ export function MachineSignInSetup({
           {publicKey ? (
             <div className="space-y-3">
               <p className="text-sm text-foreground">
-                Register this public key with the provider for the Paperclip client. It isn’t secret, so you can paste it
+                Register this public key with the provider for the {BRAND_NAME} client. It isn’t secret, so you can paste it
                 into the provider’s console or send it to whoever manages it.
               </p>
               <PublicKeyBlock label="Public key (PEM)" value={publicKey.pem} />
               <PublicKeyBlock label="Public key (JSON)" value={JSON.stringify(publicKey.jwk, null, 2)} />
             </div>
           ) : null}
-          <Field id="machine-sign-in-client-id-confirm" label="Client ID" hint="The ID the provider shows for the Paperclip client.">
+          <Field id="machine-sign-in-client-id-confirm" label="Client ID" hint={`The ID the provider shows for the ${BRAND_NAME} client.`}>
             <Input id="machine-sign-in-client-id-confirm" value={clientId} onChange={(event) => setClientId(event.target.value)} autoComplete="off" className="h-11 font-mono" />
           </Field>
           {setup.machineSignIn.method === "client_secret" ? (

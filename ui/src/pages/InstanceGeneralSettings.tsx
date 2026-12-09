@@ -13,14 +13,16 @@ import { healthApi } from "@/api/health";
 import { instanceSettingsApi } from "@/api/instanceSettings";
 import { QueryErrorState, useQueryView } from "@/components/QueryView";
 import { ModeBadge } from "@/components/access/ModeBadge";
+import { OpenRouterPriceListSettings } from "@/components/OpenRouterPriceListSettings";
 import { Button } from "../components/ui/button";
 import { useBreadcrumbs } from "../context/BreadcrumbContext";
 import { queryKeys } from "../lib/queryKeys";
 import { ToggleSwitch } from "@/components/ui/toggle-switch";
 import { cn } from "../lib/utils";
 import { useSignOut } from "@/hooks/useSignOut";
+import { BRAND_LINKS, BRAND_NAME } from "@/lib/brand";
 
-const FEEDBACK_TERMS_URL = import.meta.env.VITE_FEEDBACK_TERMS_URL?.trim() || "https://paperclip.ing/tos";
+const FEEDBACK_TERMS_URL = BRAND_LINKS.feedbackTerms;
 
 export function InstanceGeneralSettings({ embedded = false }: { embedded?: boolean }) {
   const { setBreadcrumbs } = useBreadcrumbs();
@@ -57,6 +59,7 @@ export function InstanceGeneralSettings({ embedded = false }: { embedded?: boole
       setActionError(null);
       signOutMutation.reset();
       await queryClient.invalidateQueries({ queryKey: queryKeys.instance.generalSettings });
+      await queryClient.invalidateQueries({ queryKey: queryKeys.instance.openRouterPrices });
     },
     onError: (error) => {
       setActionError(describeError(error).body);
@@ -88,6 +91,7 @@ export function InstanceGeneralSettings({ embedded = false }: { embedded?: boole
   const showBackupRetention = !hiddenSettings.has("instance.general.backupRetention");
   const showFeedbackDataSharing = !hiddenSettings.has("instance.general.feedbackDataSharingPreference");
   const showSignOut = !hiddenSettings.has("instance.general.signOut");
+  const showOpenRouterPricing = !hiddenSettings.has("instance.general.openRouterPricing");
   const visibleTopics = [
     ...(showCensorUsernameInLogs ? ["log display"] : []),
     ...(showBackupRetention ? ["backup retention"] : []),
@@ -360,13 +364,21 @@ export function InstanceGeneralSettings({ embedded = false }: { embedded?: boole
 
       )}
 
+      {showOpenRouterPricing && (
+        <OpenRouterPriceListSettings
+          override={generalQuery.data?.openRouterPricing}
+          onChange={(openRouterPricing) => updateGeneralMutation.mutate({ openRouterPricing })}
+          saving={updateGeneralMutation.isPending}
+        />
+      )}
+
       {showSignOut && (
       <section>
         <div className="flex items-start justify-between gap-4">
           <div className="space-y-1.5">
             <h2 className="text-sm font-semibold">Sign out</h2>
             <p className="max-w-2xl text-sm text-muted-foreground">
-              Sign out of this Paperclip instance. You will be redirected to the login page.
+              Sign out of this {BRAND_NAME} instance. You will be redirected to the login page.
             </p>
           </div>
           <Button

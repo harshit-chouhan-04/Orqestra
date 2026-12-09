@@ -2,9 +2,9 @@ import { AlertTriangle, ExternalLink } from "lucide-react";
 import type { AgentPermissions } from "@paperclipai/shared";
 import { getTrustPreset } from "@/lib/trust-policy-ui";
 import { Button } from "@/components/ui/button";
+import { brandDocsUrl } from "@/lib/brand";
 
-export const LOW_TRUST_AGENT_GUIDE =
-  "https://docs.paperclip.ing/administration/trust-and-low-trust-review/";
+export const LOW_TRUST_AGENT_GUIDE = brandDocsUrl("administration/trust-and-low-trust-review/");
 
 export function GitHubAgentTrustWarning({
   agent,
@@ -41,15 +41,17 @@ export function GitHubAgentTrustWarning({
           Change {agent.name} to a low trust agent
         </Button>
       )}
-      <a
-        className="inline-flex items-center gap-1 underline underline-offset-4"
-        href={LOW_TRUST_AGENT_GUIDE}
-        target="_blank"
-        rel="noreferrer"
-      >
-        Learn about low-trust agents
-        <ExternalLink className="size-3.5" />
-      </a>
+      {LOW_TRUST_AGENT_GUIDE ? (
+        <a
+          className="inline-flex items-center gap-1 underline underline-offset-4"
+          href={LOW_TRUST_AGENT_GUIDE}
+          target="_blank"
+          rel="noreferrer"
+        >
+          Learn about low-trust agents
+          <ExternalLink className="size-3.5" />
+        </a>
+      ) : null}
     </div>
   );
 }

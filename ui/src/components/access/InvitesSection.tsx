@@ -11,6 +11,7 @@ import { queryKeys } from "@/lib/queryKeys";
 import { copyTextToClipboard } from "@/lib/clipboard";
 import { Badge } from "@/components/ui/badge";
 import { describeError } from "@/api/errors";
+import { BRAND_NAME } from "@/lib/brand";
 
 const inviteRoleOptions = [
   {
@@ -250,7 +251,7 @@ export function InvitesSection() {
                 ) : null}
               </div>
               <div className="text-sm text-muted-foreground">
-                This URL includes the current Paperclip domain returned by the server.
+                This URL includes the current {BRAND_NAME} domain returned by the server.
               </div>
             </div>
             <label className="block space-y-1">
