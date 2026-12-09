@@ -106,9 +106,16 @@ and a database trigger rejects `UPDATE` and `DELETE`.
     AI connection, or a subscription.
   - The run cost accounting copies it to the row.
   - Service usage (fast responses, decisions, summaries) is `platform` when it runs on our
-    key.
+    key. Until slice 3 routes service calls through our key, those rows are `unknown` (or
+    `subscription`), so nothing is charged for them yet.
+  - The server decides `paid_by`; a reported receipt cannot set it. Order: the writer's own
+    knowledge, then the run's `contextSnapshot.paidBy`, then a subscription billing type, then
+    the run's AI connection (`subscription` or `workspace`), else `unknown`.
+  - A zero-cost platform row still gets a `usage` entry, so a later correction knows its rate.
+    The history hides zero charges.
 - **Corrections:** a row in `cost_adjustments` writes a matching `adjustment` entry with
-  key `correction:<adjustmentId>`.
+  key `correction:<adjustmentId>`. It moves the row's charge to the corrected amount at the
+  rate of the original `usage` entry. A row that was never charged stays uncharged.
 - **What gets charged:** all model usage in the workspace that our key paid for, including
   fast responses and summaries. The person sees each charge, so nothing is hidden. This
   resolves the "two charges per chat turn" question: both are real usage.

@@ -33,7 +33,8 @@ export const creditLedgerEntries = pgTable(
   },
   (table) => ({
     companyKeyUq: uniqueIndex("credit_ledger_entries_company_key_uq").on(table.companyId, table.idempotencyKey),
-    costEventUq: uniqueIndex("credit_ledger_entries_cost_event_uq").on(table.costEventId),
+    // One usage charge per cost row; corrections of that row point at it too.
+    costEventUsageUq: uniqueIndex("credit_ledger_entries_cost_event_usage_uq").on(table.costEventId).where(sql`${table.kind} = 'usage'`),
     companyCreatedIdx: index("credit_ledger_entries_company_created_idx").on(table.companyId, table.createdAt, table.id),
     kindCheck: check(
       "credit_ledger_entries_kind_check",

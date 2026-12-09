@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { centsToUnits, MONEY_SCALE, type MoneyInput } from "./money.js";
 
 /**
  * Workspace credits (doc/plans/2026-12-09-orqestra-saas-step2-credits.md).
@@ -19,6 +20,39 @@ export const CREDIT_LEDGER_KINDS = [
   "refund",
 ] as const;
 export type CreditLedgerKind = (typeof CREDIT_LEDGER_KINDS)[number];
+
+/**
+ * Who paid for a cost row (`cost_events.paid_by`). Only `platform` (Orqestra's
+ * own model key) is charged in credits; the server sets it, never the reporter.
+ */
+export const COST_PAID_BY = ["platform", "workspace", "subscription", "unknown"] as const;
+export type CostPaidBy = (typeof COST_PAID_BY)[number];
+
+/** The rate a charge used, kept on its ledger entry so later changes never rewrite history. */
+export interface CreditRate {
+  markup: number;
+  creditValueUsdCents: number;
+}
+
+const RATE_SCALE = 1_000_000n;
+
+function rateUnits(value: number): bigint {
+  return BigInt(Math.round(value * Number(RATE_SCALE)));
+}
+
+/**
+ * Micro-credits for a model cost in US cents: cost × markup ÷ credit value.
+ * Exact integer arithmetic, rounded up to a whole micro-credit, never down.
+ */
+export function costCentsToCreditMicro(costCents: MoneyInput, rate: CreditRate): bigint {
+  const units = centsToUnits(costCents);
+  if (units < 0n) throw new RangeError("cost must not be negative");
+  const value = rateUnits(rate.creditValueUsdCents);
+  if (value <= 0n) throw new RangeError("credit value must be positive");
+  const numerator = units * rateUnits(rate.markup) * MICRO_PER_CREDIT;
+  const denominator = value * MONEY_SCALE;
+  return (numerator + denominator - 1n) / denominator;
+}
 
 const nonNegativeCredits = z.number().finite().min(0).max(1_000_000_000);
 
@@ -132,6 +166,8 @@ export interface CreditLedgerEntryView {
   issueId: string | null;
   issueTitle: string | null;
   heartbeatRunId: string | null;
+  /** For usage: what the model cost was for (`agent`, `fast_response`, `decision`, ...). */
+  usageKind: string | null;
   note: string | null;
   createdAt: string;
 }

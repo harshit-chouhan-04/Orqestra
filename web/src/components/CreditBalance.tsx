@@ -4,7 +4,7 @@ import { Coins } from "lucide-react";
 import { Button } from "@paperclipai/ui-kit/button";
 import { creditsApi } from "@/api/credits";
 import { useWorkspace } from "@/context/WorkspaceContext";
-import { CREDIT_KIND_LABEL, creditValueLine, formatCreditChange, formatCredits, isLowBalance } from "@/lib/credits";
+import { creditEntryTitle, creditValueLine, formatCreditChange, formatCredits, isLowBalance } from "@/lib/credits";
 import { queryKeys } from "@/lib/queryKeys";
 import { timeAgo } from "@/lib/timeAgo";
 import { cn } from "@/lib/utils";
@@ -85,8 +85,7 @@ export function CreditsPanel() {
               <li key={entry.id} className="flex items-center justify-between gap-4 px-4 py-3">
                 <div className="min-w-0">
                   <p className="truncate text-sm text-orq-ink">
-                    {CREDIT_KIND_LABEL[entry.kind]}
-                    {entry.issueTitle ? ` on “${entry.issueTitle}”` : null}
+                    {creditEntryTitle(entry)}
                   </p>
                   <p className="truncate text-xs text-orq-ink-muted">{timeAgo(entry.createdAt)}{entry.note ? ` · ${entry.note}` : ""}</p>
                 </div>

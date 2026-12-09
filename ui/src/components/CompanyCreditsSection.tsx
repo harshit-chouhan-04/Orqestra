@@ -115,7 +115,7 @@ export function CompanyCreditsSection({ companyId }: { companyId: string }) {
             {ledger.data.entries.map((entry) => (
               <li key={entry.id} className="flex items-center justify-between gap-3 py-2">
                 <div className="min-w-0">
-                  <div>{KIND_LABEL[entry.kind]}{entry.issueTitle ? ` · ${entry.issueTitle}` : ""}</div>
+                  <div>{KIND_LABEL[entry.kind]}{entry.kind === "usage" && entry.usageKind && entry.usageKind !== "agent" ? ` (${entry.usageKind.replace(/_/g, " ")})` : ""}{entry.issueTitle ? ` · ${entry.issueTitle}` : ""}</div>
                   <div className="truncate text-xs text-muted-foreground">
                     {timeAgo(entry.createdAt)}{entry.note ? ` · ${entry.note}` : ""}
                   </div>

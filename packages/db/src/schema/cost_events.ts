@@ -31,6 +31,8 @@ export const costEvents = pgTable(
     provider: text("provider").notNull(),
     biller: text("biller").notNull().default("unknown"),
     billingType: text("billing_type").notNull().default("unknown"),
+    /** Who paid: `platform` (Orqestra's key, charged in credits), `workspace`, `subscription` or `unknown`. Set by the server. */
+    paidBy: text("paid_by").notNull().default("unknown"),
     costStatus: text("cost_status").notNull().default("reported"),
     model: text("model").notNull(),
     inputTokens: integer("input_tokens").notNull().default(0),
@@ -42,6 +44,7 @@ export const costEvents = pgTable(
   },
   (table) => ({
     usageKindCheck: check("cost_events_usage_kind_check", sql`${table.usageKind} in ('decision', 'fast_response', 'prompt_injection', 'responsibility_summary') or (${table.usageKind} = 'agent' and ${table.agentId} is not null)`),
+    paidByCheck: check("cost_events_paid_by_check", sql`${table.paidBy} in ('platform', 'workspace', 'subscription', 'unknown')`),
     receiptUniqueIdx: uniqueIndex("cost_events_company_receipt_idx").on(table.companyId, table.idempotencyKey),
     providerRequestIdx: index("cost_events_provider_request_idx").on(table.companyId, table.biller, table.providerRequestId),
     nonnegativeAmounts: check("cost_events_nonnegative_amounts", sql`${table.costCents} >= 0 and ${table.inputTokens} >= 0 and ${table.cachedInputTokens} >= 0 and ${table.outputTokens} >= 0`),

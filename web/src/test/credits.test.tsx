@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { RequireWorkspace } from "../context/WorkspaceContext";
 import { OrqestraHome } from "../pages/OrqestraHome";
 import { OrqestraSettings } from "../pages/OrqestraSettings";
-import { formatCreditChange, formatCredits, isLowBalance } from "../lib/credits";
+import { creditEntryTitle, formatCreditChange, formatCredits, isLowBalance } from "../lib/credits";
 import { byText, click, fakeServer, render, settle, type Rendered } from "./harness";
 
 const SESSION = { session: { id: "s1", userId: "u1" }, user: { id: "u1", name: "Ada Lovelace", email: "ada@example.com" } };
@@ -43,6 +43,16 @@ describe("credit amounts in the consumer app", () => {
   });
 });
 
+describe("history lines", () => {
+  it("names what a charge was for", () => {
+    const base = { kind: "usage" as const, issueTitle: "Launch post" };
+    expect(creditEntryTitle({ ...base, usageKind: "agent" })).toBe("Used on “Launch post”");
+    expect(creditEntryTitle({ ...base, usageKind: "fast_response" })).toBe("Quick reply on “Launch post”");
+    expect(creditEntryTitle({ kind: "usage", usageKind: "responsibility_summary", issueTitle: null })).toBe("Summary");
+    expect(creditEntryTitle({ kind: "grant", usageKind: null, issueTitle: null })).toBe("Credits added");
+  });
+});
+
 describe("the balance in the top bar", () => {
   it("shows the balance when credits are on", async () => {
     fakeServer({ ...SIGNED_IN, "GET /api/companies/c1/credits": credits("1240000000") });
@@ -74,8 +84,8 @@ describe("Settings → Credits", () => {
       ...SIGNED_IN,
       "GET /api/companies/c1/credits": credits("97650000"),
       "GET /api/companies/c1/credits/ledger": (call) => call.path.includes("cursor=")
-        ? { body: { entries: [{ id: "e2", kind: "grant", amountMicro: "100000000", issueId: null, issueTitle: null, heartbeatRunId: null, note: "Starting credits", createdAt: new Date().toISOString() }], nextCursor: null } }
-        : { body: { entries: [{ id: "e1", kind: "usage", amountMicro: "-2350000", issueId: "i1", issueTitle: "Write the launch post", heartbeatRunId: "r1", note: null, createdAt: new Date().toISOString() }], nextCursor: "11111111-1111-1111-1111-111111111111" } },
+        ? { body: { entries: [{ id: "e2", kind: "grant", amountMicro: "100000000", issueId: null, issueTitle: null, heartbeatRunId: null, usageKind: null, note: "Starting credits", createdAt: new Date().toISOString() }], nextCursor: null } }
+        : { body: { entries: [{ id: "e1", kind: "usage", amountMicro: "-2350000", issueId: "i1", issueTitle: "Write the launch post", heartbeatRunId: "r1", usageKind: "agent", note: null, createdAt: new Date().toISOString() }], nextCursor: "11111111-1111-1111-1111-111111111111" } },
     });
     view = render(<RequireWorkspace><OrqestraSettings /></RequireWorkspace>, { path: "/settings" });
     await settle();

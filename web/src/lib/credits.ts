@@ -1,4 +1,4 @@
-import { MICRO_PER_CREDIT, type CompanyCreditsResponse, type CreditLedgerKind } from "@paperclipai/shared";
+import { MICRO_PER_CREDIT, type CompanyCreditsResponse, type CreditLedgerEntryView, type CreditLedgerKind } from "@paperclipai/shared";
 
 /** Whole credits for display, rounded down, with thousands separators: "1,240". */
 export function formatCredits(micro: string | bigint): string {
@@ -35,6 +35,20 @@ export const CREDIT_KIND_LABEL: Record<CreditLedgerKind, string> = {
   plan_refill: "Monthly credits",
   refund: "Refund",
 };
+
+/** Charges for work outside an agent's run, named for what the person saw happen. */
+const SERVICE_USAGE_LABEL: Record<string, string> = {
+  fast_response: "Quick reply",
+  decision: "Decision",
+  responsibility_summary: "Summary",
+  prompt_injection: "Safety check",
+};
+
+/** One history line: "Used on “Launch post”", "Quick reply on “Launch post”", "Credits added". */
+export function creditEntryTitle(entry: Pick<CreditLedgerEntryView, "kind" | "usageKind" | "issueTitle">): string {
+  const label = (entry.kind === "usage" && entry.usageKind && SERVICE_USAGE_LABEL[entry.usageKind]) || CREDIT_KIND_LABEL[entry.kind];
+  return entry.issueTitle ? `${label} on “${entry.issueTitle}”` : label;
+}
 
 /** "1 credit = $0.01" for the configured value. Not "of model cost": the markup applies first. */
 export function creditValueLine(creditValueUsdCents: number): string {

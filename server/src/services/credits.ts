@@ -1,13 +1,16 @@
 import { randomUUID } from "node:crypto";
-import { and, desc, eq, sql } from "drizzle-orm";
-import { creditLedgerEntries, issues, type Db } from "@paperclipai/db";
+import { and, desc, eq, ne, or, sql } from "drizzle-orm";
+import { costEvents, creditLedgerEntries, issues, type Db } from "@paperclipai/db";
 import {
+  costCentsToCreditMicro,
   creditsToMicro,
   resolveCreditsSettings,
   type CompanyCreditsResponse,
   type CreditLedgerKind,
   type CreditLedgerPage,
+  type CreditRate,
   type CreditsSettings,
+  type MoneyInput,
 } from "@paperclipai/shared";
 import { instanceSettingsService } from "./instance-settings.js";
 
@@ -79,6 +82,78 @@ export async function ensureSignupGrant(db: DbOrTx, companyId: string, settings:
   });
 }
 
+export async function loadCreditsSettings(db: Db): Promise<CreditsSettings> {
+  return resolveCreditsSettings((await instanceSettingsService(db).getGeneral()).credits);
+}
+
+export const usageCreditKey = (costEventId: string) => `usage:${costEventId}`;
+
+/**
+ * Charges a cost row that Orqestra's own key paid for, in the transaction that
+ * wrote it. Rows paid any other way, or written while credits are off, are never
+ * charged. The key `usage:<costEventId>` makes a replay charge nothing.
+ * A zero-cost row still gets an entry, so a later correction knows its rate.
+ */
+export async function chargeUsageForCostEvent(
+  db: Db,
+  event: { id: string; companyId: string; paidBy: string; heartbeatRunId: string | null; issueId: string | null },
+  costCents: MoneyInput,
+  settings?: CreditsSettings,
+): Promise<boolean> {
+  if (event.paidBy !== "platform") return false;
+  const resolved = settings ?? await loadCreditsSettings(db);
+  if (!resolved.enabled) return false;
+  const rate: CreditRate = { markup: resolved.markup, creditValueUsdCents: resolved.creditValueUsdCents };
+  return writeCreditEntry(db, {
+    companyId: event.companyId,
+    kind: "usage",
+    amountMicro: -costCentsToCreditMicro(costCents, rate),
+    idempotencyKey: usageCreditKey(event.id),
+    costEventId: event.id,
+    heartbeatRunId: event.heartbeatRunId,
+    issueId: event.issueId,
+    rate: { ...rate, costCents: String(costCents) },
+  });
+}
+
+/**
+ * A corrected cost row (`cost_adjustments`) moves its charge to the corrected
+ * amount, at the rate of the original charge. Rows that were never charged
+ * stay uncharged. The caller holds the cost row's lock.
+ */
+export async function chargeCreditCorrection(
+  db: Db,
+  input: { companyId: string; costEventId: string; adjustmentId: string; correctedCents: MoneyInput },
+): Promise<boolean> {
+  const [usage] = await db.select().from(creditLedgerEntries).where(and(
+    eq(creditLedgerEntries.companyId, input.companyId),
+    eq(creditLedgerEntries.costEventId, input.costEventId),
+    eq(creditLedgerEntries.kind, "usage"),
+  ));
+  if (!usage) return false;
+  const stored = usage.rate ?? {};
+  const rate: CreditRate = { markup: Number(stored.markup), creditValueUsdCents: Number(stored.creditValueUsdCents) };
+  if (!(rate.markup > 0) || !(rate.creditValueUsdCents > 0)) return false;
+  const [charged] = await db.select({ total: sql<string>`coalesce(sum(${creditLedgerEntries.amountMicro}), 0)::text` })
+    .from(creditLedgerEntries).where(and(
+      eq(creditLedgerEntries.companyId, input.companyId),
+      eq(creditLedgerEntries.costEventId, input.costEventId),
+    ));
+  const delta = -costCentsToCreditMicro(input.correctedCents, rate) - BigInt(charged?.total ?? "0");
+  if (delta === 0n) return false;
+  return writeCreditEntry(db, {
+    companyId: input.companyId,
+    kind: "adjustment",
+    amountMicro: delta,
+    idempotencyKey: `correction:${input.adjustmentId}`,
+    costEventId: input.costEventId,
+    heartbeatRunId: usage.heartbeatRunId,
+    issueId: usage.issueId,
+    rate: { ...rate, costCents: String(input.correctedCents) },
+    note: "Charge corrected",
+  });
+}
+
 /** A ledger page cursor is the id of the last entry shown. */
 export function decodeLedgerCursor(raw: unknown): string | null {
   return typeof raw === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(raw) ? raw : null;
@@ -115,13 +190,17 @@ export function creditsService(db: Db) {
           issueId: creditLedgerEntries.issueId,
           issueTitle: issues.title,
           heartbeatRunId: creditLedgerEntries.heartbeatRunId,
+          usageKind: costEvents.usageKind,
           note: creditLedgerEntries.note,
           createdAt: creditLedgerEntries.createdAt,
         })
         .from(creditLedgerEntries)
         .leftJoin(issues, and(eq(issues.id, creditLedgerEntries.issueId), eq(issues.companyId, companyId)))
+        .leftJoin(costEvents, and(eq(costEvents.id, creditLedgerEntries.costEventId), eq(costEvents.companyId, companyId)))
         .where(and(
           eq(creditLedgerEntries.companyId, companyId),
+          // A zero charge only anchors a later correction; it is not history.
+          or(ne(creditLedgerEntries.kind, "usage"), ne(creditLedgerEntries.amountMicro, 0n)),
           // Compared in the database, at full timestamp precision.
           cursor
             ? sql`(${creditLedgerEntries.createdAt}, ${creditLedgerEntries.id}) < (
@@ -141,6 +220,7 @@ export function creditsService(db: Db) {
           issueId: row.issueId,
           issueTitle: row.issueTitle ?? null,
           heartbeatRunId: row.heartbeatRunId,
+          usageKind: row.usageKind ?? null,
           note: row.note,
           createdAt: row.createdAt.toISOString(),
         })),

@@ -3669,6 +3669,13 @@
       "when": 1796829673981,
       "tag": "0525_lumpy_johnny_storm",
       "breakpoints": true
+    },
+    {
+      "idx": 526,
+      "version": "7",
+      "when": 1796836623097,
+      "tag": "0526_fancy_shinobi_shaw",
+      "breakpoints": true
     }
   ]
 }
