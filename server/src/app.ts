@@ -279,6 +279,8 @@ import { pluginRegistryService } from "./services/plugin-registry.js";
 import { createHostClientHandlers } from "@paperclipai/plugin-sdk";
 import type { BetterAuthSessionResult } from "./auth/better-auth.js";
 import { createCachedViteHtmlRenderer } from "./vite-html-renderer.js";
+import type { UiAppHostnames } from "./ui-app-hostnames.js";
+import { createStaticWebUiRouter, createViteDevWebUiRouter, findWebUiDist, uiAppDispatcher, type ViteDevWebUi } from "./ui-apps.js";
 import {
   DEFAULT_JSON_BODY_LIMIT,
   PORTABLE_JSON_BODY_LIMIT,
@@ -508,6 +510,8 @@ export async function createApp(
     deploymentMode: DeploymentMode;
     deploymentExposure: DeploymentExposure;
     allowedHostnames: string[];
+    /** Host names for the web and admin apps; null serves the board UI on every host. */
+    uiApps?: UiAppHostnames | null;
     bindHost: string;
     authPublicBaseUrl?: string;
     chatWebhookPublicBaseUrl?: string;
@@ -1074,6 +1078,7 @@ export async function createApp(
     null;
   let viteDevServer: { close(): Promise<void> } | null = null;
   let viteHmrServer: HttpServer | null = null;
+  let webUiDevServer: ViteDevWebUi | null = null;
   const loader = pluginLoader(
     db,
     {
@@ -1366,7 +1371,28 @@ export async function createApp(
     staticUi.use(vite.middlewares);
   }
 
-  app.use(staticUi);
+  let webUiRouter: express.RequestHandler | undefined;
+  if (opts.uiApps && opts.uiMode === "static") {
+    const webDist = findWebUiDist([path.resolve(__dirname, "../web-dist"), path.resolve(__dirname, "../../web/dist")]);
+    if (webDist) webUiRouter = createStaticWebUiRouter(webDist);
+    else console.warn("[paperclip] Web app dist not found; web hosts get 404");
+  }
+  if (opts.uiApps && opts.uiMode === "vite-dev") {
+    const configuredWebHmrPort = Number(process.env.PAPERCLIP_WEB_VITE_HMR_PORT);
+    webUiDevServer = await createViteDevWebUiRouter({
+      webRoot: path.resolve(__dirname, "../../web"),
+      hmrPort: Number.isInteger(configuredWebHmrPort) && configuredWebHmrPort > 0
+        ? configuredWebHmrPort
+        : undefined,
+      bindHost: opts.bindHost,
+      hmrHost: resolveViteHmrHost(opts.bindHost),
+      allowedHosts: privateHostnameGateEnabled ? Array.from(privateHostnameAllowSet) : undefined,
+    });
+    webUiRouter = webUiDevServer.router;
+  }
+  app.use(opts.uiApps && opts.uiMode !== "none"
+    ? uiAppDispatcher(opts.uiApps, { web: webUiRouter, admin: staticUi })
+    : staticUi);
   app.use(errorHandler);
 
   // A build whose asset names collide with different published bytes refuses
@@ -1552,6 +1578,7 @@ export async function createApp(
         devWatcher?.close();
         viteHtmlRenderer?.dispose();
         void viteDevServer?.close().catch(() => undefined);
+        void webUiDevServer?.close().catch(() => undefined);
         viteHmrServer?.close();
         hostServiceCleanup.disposeAll();
         hostServiceCleanup.teardown();

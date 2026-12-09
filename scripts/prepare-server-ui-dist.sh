@@ -32,3 +32,21 @@ fi
 rm -rf "$SERVER_UI_DIST"
 cp -r "$UI_DIST" "$SERVER_UI_DIST"
 echo "  -> Copied ui/dist to server/ui-dist"
+
+# The consumer app (web/) ships next to the board UI. The server serves it only
+# on the hosts named in server.apps.web, so packaging it is harmless otherwise.
+WEB_DIST="$REPO_ROOT/web/dist"
+SERVER_WEB_DIST="$REPO_ROOT/server/web-dist"
+if [ "$should_reuse_existing_ui_dist" = true ] && [ -f "$WEB_DIST/index.html" ]; then
+  echo "  -> Reusing existing @paperclipai/web dist output"
+else
+  echo "  -> Building @paperclipai/web..."
+  pnpm --dir "$REPO_ROOT" --filter @paperclipai/web build
+fi
+if [ ! -f "$WEB_DIST/index.html" ]; then
+  echo "Error: web build output missing at $WEB_DIST/index.html"
+  exit 1
+fi
+rm -rf "$SERVER_WEB_DIST"
+cp -r "$WEB_DIST" "$SERVER_WEB_DIST"
+echo "  -> Copied web/dist to server/web-dist"

@@ -1,3 +1,4 @@
+import { resolveUiAppHostnames, type UiAppHostnames } from "./ui-app-hostnames.js";
 import { validateManagedCloudBootstrapPrerequisites, validateManagedCloudPrerequisites } from "./managed-cloud-prerequisites.js";
 import { readConfigFile, resolveDeploymentMode } from "./config-file.js";
 import { isCloudManagedInstance } from "./services/cloud-instance.js";
@@ -70,6 +71,8 @@ export interface Config extends StorageConfig {
   host: string;
   port: number;
   allowedHostnames: string[];
+  /** Host names per UI app; null serves the board UI on every host (see `ui-apps.ts`). */
+  uiApps: UiAppHostnames | null;
   authBaseUrlMode: AuthBaseUrlMode;
   authPublicBaseUrl: string | undefined;
   chatWebhookPublicBaseUrl: string | undefined;
@@ -260,11 +263,17 @@ export function loadConfig(override?: PaperclipConfig | null): Config {
       }
     })()
     : null;
+  const uiApps = resolveUiAppHostnames({
+    webFromEnv: process.env.PAPERCLIP_WEB_HOSTNAMES,
+    adminFromEnv: process.env.PAPERCLIP_ADMIN_HOSTNAMES,
+    fromFile: fileConfig?.server.apps,
+  });
   const allowedHostnames = Array.from(
     new Set(
       [
         ...(allowedHostnamesFromEnv ?? fileConfig?.server.allowedHostnames ?? []),
         ...(publicUrlHostname ? [publicUrlHostname] : []),
+        ...(uiApps ? [...uiApps.web, ...uiApps.admin] : []),
       ]
         .map((value) => value.trim().toLowerCase())
         .filter(Boolean),
@@ -379,6 +388,7 @@ export function loadConfig(override?: PaperclipConfig | null): Config {
     host: resolvedBind.host,
     port: Number(process.env.PORT) || fileConfig?.server.port || 3100,
     allowedHostnames,
+    uiApps,
     authBaseUrlMode,
     authPublicBaseUrl,
     chatWebhookPublicBaseUrl: parseChatWebhookPublicBaseUrl(

@@ -54,6 +54,15 @@ export const serverConfigSchema = z.object({
   port: z.number().int().min(1).max(65535).default(3100),
   allowedHostnames: z.array(z.string().min(1)).default([]),
   serveUi: z.boolean().default(true),
+  /**
+   * Optional: serve two UI apps chosen by request host. `web` is the consumer
+   * app (`web/`), `admin` the board UI (`ui/`). Absent or with no web host
+   * names, the board UI is served on every host, as before.
+   */
+  apps: z.object({
+    web: z.object({ hostnames: z.array(z.string().min(1)).default([]) }).default({ hostnames: [] }),
+    admin: z.object({ hostnames: z.array(z.string().min(1)).default([]) }).default({ hostnames: [] }),
+  }).optional(),
 }).passthrough();
 
 export const authConfigSchema = z.object({

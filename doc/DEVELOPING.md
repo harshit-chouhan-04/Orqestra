@@ -75,6 +75,27 @@ byte-range responses retain their original representation. This reduces initial
 page downloads through bandwidth-limited HTTPS tunnels such as Tailscale Funnel.
 API responses and MCP transports keep their existing compression behavior.
 
+### Two UI apps by host (consumer and admin)
+
+The server can serve the consumer app (`web/`) and the board UI (`ui/`, as the
+admin app) on different host names. It is off by default: without web host
+names, the board UI is served on every host as before.
+
+```sh
+PAPERCLIP_WEB_HOSTNAMES=localhost PAPERCLIP_ADMIN_HOSTNAMES=admin.localhost pnpm dev
+```
+
+- `http://localhost:3100` serves the consumer app and `http://admin.localhost:3100`
+  the board UI. Browsers resolve `*.localhost` to this machine.
+- A host listed for neither app gets 404 for UI pages. `/api` answers on every host.
+- In dev each app has its own Vite server and HMR port. The web HMR port is any
+  free port the system gives, or `PAPERCLIP_WEB_VITE_HMR_PORT` to fix it.
+- In the config file the same setting is `server.apps.web.hostnames` and
+  `server.apps.admin.hostnames`. The environment wins over the file. Both lists
+  join `allowedHostnames` and the auth trusted origins automatically.
+- Static mode serves `web/dist` (or `server/web-dist` in a published package).
+  `pnpm --filter @paperclipai/web build` builds it.
+
 ## Quick Health Checks
 
 In another terminal:
