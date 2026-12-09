@@ -11,6 +11,7 @@ import {
   authVerifications,
 } from "@paperclipai/db";
 import type { Config } from "../config.js";
+import { afterSignUpDeps, ensurePersonalWorkspaceAfterSignUp } from "../services/personal-workspace.js";
 import { resolvePaperclipInstanceId } from "../home-paths.js";
 import {
   workspaceLoginHandoffPlugin,
@@ -81,13 +82,34 @@ export function shouldEnableAuthRateLimit(input: {
   return input.deploymentMode === "authenticated";
 }
 
+const DEFAULT_SIGNUPS_PER_HOUR = 10;
+
+/**
+ * Email sign-ups allowed per client address per hour (`PAPERCLIP_AUTH_SIGNUPS_PER_HOUR`).
+ * Better Auth's own rule (3 tries per 10 seconds) stops bursts; this one stops a slow
+ * stream of accounts. 0 keeps only Better Auth's rule.
+ */
+function resolveSignupsPerHour(raw: string | undefined): number {
+  if (raw === undefined || raw.trim() === "") return DEFAULT_SIGNUPS_PER_HOUR;
+  const value = Number(raw.trim());
+  if (!Number.isInteger(value) || value < 0) {
+    throw new Error(`PAPERCLIP_AUTH_SIGNUPS_PER_HOUR must be a whole number of 0 or more, got "${raw}"`);
+  }
+  return value;
+}
+
 export function buildBetterAuthRateLimitOptions(input: {
   deploymentMode: Config["deploymentMode"];
   deploymentExposure?: Config["deploymentExposure"];
   override?: string | undefined;
+  signupsPerHour?: string | undefined;
 }) {
+  const signupsPerHour = resolveSignupsPerHour(input.signupsPerHour);
   return {
     enabled: shouldEnableAuthRateLimit(input),
+    ...(signupsPerHour > 0
+      ? { customRules: { "/sign-up/email": { window: 3600, max: signupsPerHour } } }
+      : {}),
   };
 }
 
@@ -281,6 +303,15 @@ export function createBetterAuthInstance(db: Db, config: Config, trustedOrigins:
       },
     },
     databaseHooks: {
+      user: {
+        create: {
+          // Best effort: the personal workspace is usually ready on first load.
+          // It never throws; POST /api/me/workspace/ensure is the guarantee.
+          after: async (user: { id: string; name?: string | null; email?: string | null }) => {
+            await ensurePersonalWorkspaceAfterSignUp(user, afterSignUpDeps(db));
+          },
+        },
+      },
       account: {
         create: {
           before: async (account: { providerId: string; issuer?: unknown }) => ({
@@ -298,6 +329,7 @@ export function createBetterAuthInstance(db: Db, config: Config, trustedOrigins:
       deploymentMode: config.deploymentMode,
       deploymentExposure: config.deploymentExposure,
       override: process.env.PAPERCLIP_AUTH_RATE_LIMIT_ENABLED,
+      signupsPerHour: process.env.PAPERCLIP_AUTH_SIGNUPS_PER_HOUR,
     }),
     advanced: buildBetterAuthAdvancedOptions({ disableSecureCookies }),
     // Registered only for a managed workspace instance: the plugin is what makes

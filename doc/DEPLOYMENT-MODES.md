@@ -99,6 +99,7 @@ Paperclip now treats **bind** as a separate concern from auth:
 - explicit public URL required
 - stricter deployment checks and failures in doctor
 - Better Auth request rate limiting is on by default; set `PAPERCLIP_AUTH_RATE_LIMIT_ENABLED=false` only when an explicit front-door limiter covers the deployment
+- while rate limiting is on, email sign-ups are also limited per client address per hour (default 10); set `PAPERCLIP_AUTH_SIGNUPS_PER_HOUR` to change it, or `0` to keep only Better Auth's own burst limit
 - recommended bind is `loopback` behind a reverse proxy; direct `lan/custom` is advanced
 - local stdio MCP runtime slots fail closed by default; set `PAPERCLIP_TRUSTED_MCP_RUNTIME_HOST` only when a trusted worker/runtime host is configured to supervise those processes. Remote HTTP MCP remains the preferred public-hosted path.
 

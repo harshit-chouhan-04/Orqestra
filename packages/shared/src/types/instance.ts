@@ -1,5 +1,6 @@
 import type { MissionSettingsOverride } from "../missions.js";
 import type { OpenRouterPricingSettingsOverride } from "../model-prices.js";
+import type { SignupSettingsOverride } from "../signup.js";
 import type { FeedbackDataSharingPreference } from "./feedback.js";
 
 export const DAILY_RETENTION_PRESETS = [3, 7, 14] as const;
@@ -43,6 +44,8 @@ export interface InstanceGeneralSettings {
   missions?: MissionSettingsOverride;
   /** How OpenRouter usage is priced from its public price list. */
   openRouterPricing?: OpenRouterPricingSettingsOverride;
+  /** What a new sign-up gets; absent means no personal workspace. */
+  signup?: SignupSettingsOverride;
 }
 
 export interface InstanceExperimentalSettings {

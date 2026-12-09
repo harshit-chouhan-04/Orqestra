@@ -41,11 +41,15 @@ export const companies = pgTable(
     feedbackDataSharingConsentByUserId: text("feedback_data_sharing_consent_by_user_id"),
     feedbackDataSharingTermsVersion: text("feedback_data_sharing_terms_version"),
     agentIdentityPolicy: text("agent_identity_policy").$type<AgentIdentityPolicy>(),
+    // Set on a user's personal workspace (instance setting signup.workspace =
+    // "personal"). Unique, so each user has at most one; null for every other company.
+    personalOwnerUserId: text("personal_owner_user_id"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => ({
     issuePrefixUniqueIdx: uniqueIndex("companies_issue_prefix_idx").on(table.issuePrefix),
+    personalOwnerUniqueIdx: uniqueIndex("companies_personal_owner_user_id_idx").on(table.personalOwnerUserId),
     agentIdentityPolicyCheck: check(
       "companies_agent_identity_policy_check",
       sql`${table.agentIdentityPolicy} is null or ${table.agentIdentityPolicy} in ('open_local_profiles', 'delegated_profiles', 'strict_agent_keys')`,

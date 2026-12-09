@@ -3655,6 +3655,13 @@
       "when": 1796736490216,
       "tag": "0523_nervous_joystick",
       "breakpoints": true
+    },
+    {
+      "idx": 524,
+      "version": "7",
+      "when": 1796797422581,
+      "tag": "0524_polite_romulus",
+      "breakpoints": true
     }
   ]
 }
