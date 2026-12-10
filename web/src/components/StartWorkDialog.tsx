@@ -7,6 +7,7 @@ import { ApiError } from "../api/client";
 import { queryKeys } from "../lib/queryKeys";
 import { estimateText, money, parseDollars, SPEND_LIMIT_NOTE, suggestedLimitCents } from "../lib/spend";
 import { launchBlockerText } from "../lib/status";
+import { OutOfCreditsNotice, useOutOfCredits } from "./CreditBalance";
 import { Button } from "@paperclipai/ui-kit/button";
 import { Checkbox } from "@paperclipai/ui-kit/checkbox";
 import { Input } from "@paperclipai/ui-kit/input";
@@ -75,6 +76,9 @@ export function StartWorkDialog({ mission }: { mission: MissionView }) {
       setOpen(false);
     },
   });
+
+  const outOfCredits = useOutOfCredits();
+  if (outOfCredits) return <OutOfCreditsNotice />;
 
   if (mission.launchBlockers.length) {
     return (

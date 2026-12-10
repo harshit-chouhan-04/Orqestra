@@ -14,6 +14,7 @@ import { Button } from "@paperclipai/ui-kit/button";
 import { Textarea } from "@paperclipai/ui-kit/textarea";
 import { Input } from "@paperclipai/ui-kit/input";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@paperclipai/ui-kit/collapsible";
+import { OutOfCreditsNotice, useOutOfCredits } from "./CreditBalance";
 
 /** The server's minimum prompt length (`createMissionSchema`). */
 export const MIN_REQUEST_LENGTH = 10;
@@ -104,7 +105,8 @@ export function RequestComposer({
   });
 
   const error = requestPromptError(prompt);
-  const canSend = prompt.trim().length >= MIN_REQUEST_LENGTH && !error && !limitInvalid && !create.isPending;
+  const outOfCredits = useOutOfCredits();
+  const canSend = prompt.trim().length >= MIN_REQUEST_LENGTH && !error && !limitInvalid && !create.isPending && !outOfCredits;
   const hero = size === "hero";
 
   return (
@@ -154,6 +156,8 @@ export function RequestComposer({
           </Button>
         </div>
       </div>
+
+      {outOfCredits ? <OutOfCreditsNotice /> : null}
 
       {create.isError ? (
         <p role="alert" className="rounded-lg bg-orq-danger-soft px-3 py-2 text-sm text-orq-danger">

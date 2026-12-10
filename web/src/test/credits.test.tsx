@@ -4,6 +4,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { RequireWorkspace } from "../context/WorkspaceContext";
 import { OrqestraHome } from "../pages/OrqestraHome";
 import { OrqestraSettings } from "../pages/OrqestraSettings";
+import { StartWorkDialog } from "../components/StartWorkDialog";
+import type { MissionView } from "@paperclipai/shared";
 import { creditEntryTitle, formatCreditChange, formatCredits, isLowBalance } from "../lib/credits";
 import { byText, click, fakeServer, render, settle, type Rendered } from "./harness";
 
@@ -16,8 +18,8 @@ const SIGNED_IN = {
   "GET /api/companies/c1/missions": { body: [] },
   "GET /api/companies/c1/mission-settings": { status: 404, body: { error: "off" } },
 };
-const credits = (balanceMicro: string, enabled = true) => ({
-  body: { enabled, balanceMicro, creditValueUsdCents: 1, signupGrantCredits: 100 },
+const credits = (balanceMicro: string, enabled = true, canStart = true) => ({
+  body: { enabled, balanceMicro, creditValueUsdCents: 1, signupGrantCredits: 100, canStart },
 });
 
 let view: Rendered | null = null;
@@ -99,5 +101,36 @@ describe("Settings → Credits", () => {
     await settle();
     expect(view.container.textContent).toContain("Starting credits");
     expect(server.calls.some((call) => call.path === "/api/companies/c1/credits/ledger?cursor=11111111-1111-1111-1111-111111111111")).toBe(true);
+  });
+});
+
+describe("out of credits", () => {
+  const button = (label: string) => [...view!.container.querySelectorAll("button")].find((node) => node.textContent?.includes(label));
+  const mission = {
+    id: "m1", companyId: "c1", phaseVersion: 3, plan: null, estimate: null, launchBlockers: [], executionBudgetCapCents: null,
+  } as unknown as MissionView;
+
+  it("says so in the composer and keeps a request from being sent", async () => {
+    fakeServer({ ...SIGNED_IN, "GET /api/companies/c1/credits": credits("2000000", true, false) });
+    view = render(<RequireWorkspace><OrqestraHome /></RequireWorkspace>);
+    await settle();
+    expect(view.container.textContent).toContain("You're out of credits");
+    expect(view.container.textContent).toContain("Ask your administrator to add credits.");
+    expect(button("Get started")?.hasAttribute("disabled")).toBe(true);
+  });
+
+  it("replaces Start work with the notice, and shows Start work while credits cover it", async () => {
+    fakeServer({ ...SIGNED_IN, "GET /api/companies/c1/credits": credits("2000000", true, false) });
+    view = render(<RequireWorkspace><StartWorkDialog mission={mission} /></RequireWorkspace>);
+    await settle();
+    expect(view.container.textContent).toContain("You're out of credits");
+    expect(button("Start work")).toBeUndefined();
+    view.unmount();
+
+    fakeServer({ ...SIGNED_IN, "GET /api/companies/c1/credits": credits("50000000") });
+    view = render(<RequireWorkspace><StartWorkDialog mission={mission} /></RequireWorkspace>);
+    await settle();
+    expect(view.container.textContent).not.toContain("out of credits");
+    expect(button("Start work")).toBeDefined();
   });
 });

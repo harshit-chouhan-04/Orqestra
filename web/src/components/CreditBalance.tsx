@@ -10,13 +10,32 @@ import { timeAgo } from "@/lib/timeAgo";
 import { cn } from "@/lib/utils";
 import { QueryErrorState } from "./QueryView";
 
-function useCredits() {
+export function useCredits() {
   const { companyId } = useWorkspace();
   return useQuery({
     queryKey: queryKeys.credits.summary(companyId),
     queryFn: () => creditsApi.get(companyId),
     refetchInterval: 60_000,
   });
+}
+
+/** True only when credits are on and the server says new work cannot start. */
+export function useOutOfCredits(): boolean {
+  const credits = useCredits();
+  return Boolean(credits.data?.enabled && credits.data.canStart === false);
+}
+
+/** Shown where new work would start while the workspace is out of credits. */
+export function OutOfCreditsNotice() {
+  return (
+    <div role="status" className="space-y-1 rounded-xl border border-orq-border bg-orq-warn-soft p-4">
+      <p className="text-sm font-medium text-orq-warn">You're out of credits</p>
+      <p className="text-sm text-orq-ink">
+        New work can't start until your workspace has credits again. Ask your administrator to add credits.{" "}
+        <Link to="/settings#credits" className="orq-focus underline underline-offset-2">See your credits</Link>
+      </p>
+    </div>
+  );
 }
 
 /** The balance in the top bar. Nothing while credits are off or still loading. */
