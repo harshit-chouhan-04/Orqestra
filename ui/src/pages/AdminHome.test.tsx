@@ -16,7 +16,7 @@ vi.mock("./InstanceExperimentalSettings", () => ({ InstanceExperimentalSettings:
 
 const ada = {
   companyId: "c1", name: "Ada's workspace", issuePrefix: "ADA", kind: "personal", status: "active",
-  owner: { name: "Ada", email: "ada@example.com" }, balanceMicro: "97500000", requestCount: 3, createdAt: "2026-12-01T00:00:00Z",
+  owner: { name: "Ada", email: "ada@example.com" }, balanceMicro: "97500000", requestCount: 3, memberCount: 1, createdAt: "2026-12-01T00:00:00Z",
 };
 const team = { ...ada, companyId: "c2", name: "Bakery team", issuePrefix: "BAK", kind: "team", owner: null, balanceMicro: "0", requestCount: 0 };
 
@@ -88,5 +88,10 @@ describe("the admin home", () => {
     await settle();
     expect(mocks.adjust).toHaveBeenCalledWith("c1", { amountCredits: 25, note: "Welcome bonus" });
     expect(mocks.workspaces).toHaveBeenCalledTimes(2);
+
+    // The filter narrows the list to one kind.
+    await act(async () => { [...document.querySelectorAll("button")].find((node) => node.textContent?.startsWith("Teams"))!.click(); });
+    expect(container.textContent).toContain("Bakery team");
+    expect(container.textContent).not.toContain("Ada's workspace");
   });
 });

@@ -211,13 +211,15 @@ export interface InstanceWorkspaceRow {
   companyId: string;
   name: string;
   issuePrefix: string;
-  /** `personal` for a person's own workspace; `team` for any other company. */
-  kind: "personal" | "team";
+  /** `personal`: a person's own workspace. `team`: one a person created to work with others. `company`: one an admin created. */
+  kind: "personal" | "team" | "company";
   status: string;
   /** The personal owner, or the earliest active owner of a team. */
   owner: { name: string; email: string } | null;
   balanceMicro: string;
   requestCount: number;
+  /** Active people in it. */
+  memberCount: number;
   createdAt: string;
 }
 

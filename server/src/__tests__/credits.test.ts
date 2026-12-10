@@ -192,7 +192,8 @@ describeEmbeddedPostgres("credits ledger", () => {
       expect(rows.find((row) => row.companyId === personal)).toMatchObject({
         kind: "personal", owner: { name: "Ada", email }, balanceMicro: "7000000", requestCount: 0,
       });
-      expect(rows.find((row) => row.companyId === team)).toMatchObject({ kind: "team", owner: null, balanceMicro: "0" });
+      expect(rows.find((row) => row.companyId === team)).toMatchObject({ kind: "company", owner: null, balanceMicro: "0", memberCount: 0 });
+      expect(rows.find((row) => row.companyId === personal)).toMatchObject({ memberCount: 0 });
     });
 
     it("lets only instance admins adjust credits, and logs each adjustment", async () => {

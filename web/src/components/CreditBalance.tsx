@@ -27,15 +27,33 @@ export function useOutOfCredits(): boolean {
 
 /** Shown where new work would start while the workspace is out of credits. */
 export function OutOfCreditsNotice() {
+  const { kind } = useWorkspace();
+  const { title, body, link } = outOfCreditsCopy(kind);
   return (
     <div role="status" className="space-y-1 rounded-xl border border-orq-border bg-orq-warn-soft p-4">
-      <p className="text-sm font-medium text-orq-warn">You're out of credits</p>
+      <p className="text-sm font-medium text-orq-warn">{title}</p>
       <p className="text-sm text-orq-ink">
-        New work can't start until your workspace has credits again. Ask your administrator to add credits.{" "}
-        <Link to="/settings#credits" className="orq-focus underline underline-offset-2">See your credits</Link>
+        {body}{" "}
+        <Link to="/settings#credits" className="orq-focus underline underline-offset-2">{link}</Link>
       </p>
     </div>
   );
+}
+
+/** Who can add credits, said to the person who can act on it. */
+export function outOfCreditsCopy(kind: "personal" | "team") {
+  if (kind === "personal") {
+    return {
+      title: "You're out of credits",
+      body: "New work can't start until your workspace has credits again. Ask your administrator to add credits.",
+      link: "See your credits",
+    };
+  }
+  return {
+    title: "This team is out of credits",
+    body: "New work can't start until the team has credits again. Anyone in the team can move credits in from their own workspace.",
+    link: "Move credits into the team",
+  };
 }
 
 /** The balance in the top bar. Nothing while credits are off or still loading. */

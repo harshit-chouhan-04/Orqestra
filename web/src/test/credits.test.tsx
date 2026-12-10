@@ -5,6 +5,7 @@ import { RequireWorkspace } from "../context/WorkspaceContext";
 import { OrqestraHome } from "../pages/OrqestraHome";
 import { OrqestraSettings } from "../pages/OrqestraSettings";
 import { StartWorkDialog } from "../components/StartWorkDialog";
+import { outOfCreditsCopy } from "../components/CreditBalance";
 import type { MissionView } from "@paperclipai/shared";
 import { creditEntryTitle, creditsUsedText, formatCreditChange, formatCredits, isLowBalance } from "../lib/credits";
 import { byLabel, byText, click, fakeServer, render, settle, type, type Rendered } from "./harness";
@@ -112,6 +113,15 @@ describe("Settings → Credits", () => {
 });
 
 describe("out of credits", () => {
+  it("tells a team how to get credits back", () => {
+    expect(outOfCreditsCopy("team")).toEqual({
+      title: "This team is out of credits",
+      body: "New work can't start until the team has credits again. Anyone in the team can move credits in from their own workspace.",
+      link: "Move credits into the team",
+    });
+    expect(outOfCreditsCopy("personal").title).toBe("You're out of credits");
+  });
+
   const button = (label: string) => [...view!.container.querySelectorAll("button")].find((node) => node.textContent?.includes(label));
   const mission = {
     id: "m1", companyId: "c1", phaseVersion: 3, plan: null, estimate: null, launchBlockers: [], executionBudgetCapCents: null,

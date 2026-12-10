@@ -74,12 +74,22 @@ function AdjustCreditsDialog({ workspace, onClose }: { workspace: InstanceWorksp
   );
 }
 
+const KIND_LABEL: Record<InstanceWorkspaceRow["kind"], string> = { personal: "Personal", team: "Team", company: "Company" };
+type KindFilter = "all" | InstanceWorkspaceRow["kind"];
+const KIND_FILTERS: Array<{ value: KindFilter; label: string }> = [
+  { value: "all", label: "All" },
+  { value: "personal", label: "Personal" },
+  { value: "team", label: "Teams" },
+  { value: "company", label: "Companies" },
+];
+
 function WorkspaceDirectory() {
   const [adjusting, setAdjusting] = useState<InstanceWorkspaceRow | null>(null);
   // A board opens only for a member; the list shows every workspace.
   const { companies } = useCompany();
   const memberOf = new Set(companies.map((company) => company.id));
   const workspaces = useQuery({ queryKey: queryKeys.instanceWorkspaces, queryFn: () => creditsApi.workspaces() });
+  const [filter, setFilter] = useState<KindFilter>("all");
   if (workspaces.isLoading) return <Skeleton className="h-40 w-full" />;
   if (workspaces.isError) {
     return (
@@ -89,24 +99,37 @@ function WorkspaceDirectory() {
       </div>
     );
   }
-  const rows = workspaces.data ?? [];
-  if (!rows.length) {
+  const all = workspaces.data ?? [];
+  const rows = filter === "all" ? all : all.filter((row) => row.kind === filter);
+  if (!all.length) {
     return <p className="text-sm text-muted-foreground">No workspaces yet. Each person gets one when they first sign in to {BRAND_NAME}.</p>;
   }
   return (
-    <>
+    <div className="space-y-3">
+      <div role="group" aria-label="Show" className="flex flex-wrap gap-2">
+        {KIND_FILTERS.map((item) => (
+          <Button key={item.value} size="sm" variant={filter === item.value ? "default" : "outline"} aria-pressed={filter === item.value}
+            onClick={() => setFilter(item.value)}>
+            {item.label} <span className="font-mono tabular-nums">{item.value === "all" ? all.length : all.filter((row) => row.kind === item.value).length}</span>
+          </Button>
+        ))}
+      </div>
       <div className="overflow-x-auto rounded-md border border-border">
         <table className="w-full text-sm">
           <thead className="text-left text-muted-foreground">
             <tr className="border-b border-border">
               <th scope="col" className="px-4 py-2 font-medium">Workspace</th>
               <th scope="col" className="px-4 py-2 font-medium">Owner</th>
+              <th scope="col" className="px-4 py-2 text-right font-medium">Members</th>
               <th scope="col" className="px-4 py-2 text-right font-medium">Requests</th>
               <th scope="col" className="px-4 py-2 text-right font-medium">Credits</th>
               <th scope="col" className="px-4 py-2"><span className="sr-only">Actions</span></th>
             </tr>
           </thead>
           <tbody>
+            {rows.length === 0 ? (
+              <tr><td colSpan={6} className="px-4 py-6 text-center text-muted-foreground">None of this kind yet.</td></tr>
+            ) : null}
             {rows.map((row) => (
               <tr key={row.companyId} className="border-b border-border last:border-b-0">
                 <td className="px-4 py-3">
@@ -114,13 +137,14 @@ function WorkspaceDirectory() {
                     ? <Link to={`/${row.issuePrefix}/dashboard`} className="font-medium underline-offset-4 hover:underline">{row.name}</Link>
                     : <div className="font-medium">{row.name}</div>}
                   <div className="text-muted-foreground">
-                    {row.kind === "personal" ? "Personal" : "Team"} · <span className="font-mono">{row.issuePrefix}</span>
+                    {KIND_LABEL[row.kind]} · <span className="font-mono">{row.issuePrefix}</span>
                     {row.status !== "active" ? ` · ${row.status}` : ""}
                   </div>
                 </td>
                 <td className="px-4 py-3">
                   {row.owner ? <><div>{row.owner.name}</div><div className="text-muted-foreground">{row.owner.email}</div></> : <span className="text-muted-foreground">No owner</span>}
                 </td>
+                <td className="px-4 py-3 text-right font-mono tabular-nums">{row.memberCount}</td>
                 <td className="px-4 py-3 text-right font-mono tabular-nums">{row.requestCount}</td>
                 <td className="px-4 py-3 text-right font-mono tabular-nums">{formatMicroCredits(row.balanceMicro)}</td>
                 <td className="px-4 py-3 text-right">
@@ -132,7 +156,7 @@ function WorkspaceDirectory() {
         </table>
       </div>
       {adjusting ? <AdjustCreditsDialog workspace={adjusting} onClose={() => setAdjusting(null)} /> : null}
-    </>
+    </div>
   );
 }
 

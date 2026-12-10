@@ -153,6 +153,12 @@ alone and cannot create a team.
   to owners and admins.
 - Deleting a team is not built yet.
 
+**As built, slice 5 (2026-12-10):** in a team, the out-of-credits notice says
+that anyone in the team can move credits in, and links to Move credits. The
+admin directory has three kinds (personal, team, and company for one an admin
+created), a member count, and a filter by kind. `doc/DEPLOYMENT-MODES.md`
+explains how to turn teams on.
+
 1. **Teams on the server:** the setting, `POST /workspaces/teams`, `GET /workspaces`, the credits check and own key for teams, and tests.
 2. **Moving credits:** the ledger kinds, the transfer route, and tests, including a concurrent double-spend test.
 3. **Switcher and create:** the workspace switcher, Create a team, and selection in the URL.
