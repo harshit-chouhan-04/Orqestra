@@ -327,7 +327,8 @@ import {
   prepareManagedAiRuntime,
   assertManagedAiProjectAuth,
 } from "./ai-connection-runtime.js";
-import { aiConnectionBindingSchema, aiRuntimeConnectionBindingSchema, type AiConnectionRouterSelection } from "@paperclipai/shared";
+import { aiConnectionBindingSchema, aiRuntimeConnectionBindingSchema, isAgentUsingPlatformInference, type AiConnectionRouterSelection } from "@paperclipai/shared";
+import { findWorkspaceModelKey, workspaceModelKeyBinding } from "./workspace-model-key.js";
 import { aiConnectionRouterService, AiConnectionPoolExhausted, applyAiConnectionRouterTaskSettings } from "./ai-connection-router.js";
 import {
   getExecutionBlocker,
@@ -2812,6 +2813,16 @@ export function heartbeatService(
       const preconfiguredHome = agent.adapterType === "paperclip_runner" && config.homeMode === "preconfigured";
       const requestedAiBinding = preconfiguredHome || sshAuthentication === "host" ? undefined : persistedRouterPoolId ? { mode: "router" as const, connectionId: persistedRouterPoolId } : agent.runtimeConfig?.aiConnection ? aiRuntimeConnectionBindingSchema.parse(agent.runtimeConfig.aiConnection) : undefined;
       let aiBinding = requestedAiBinding?.mode === "router" ? undefined : requestedAiBinding;
+      // A workspace's own OpenRouter key replaces Orqestra's key. A refused key
+      // still binds, so the run stops instead of quietly using ours (credits plan, section 4).
+      if (!requestedAiBinding && !preconfiguredHome && sshAuthentication !== "host" && isAgentUsingPlatformInference(agent.runtimeConfig)) {
+        const ownKey = await findWorkspaceModelKey(db, agent.companyId);
+        if (ownKey) {
+          aiBinding = workspaceModelKeyBinding(ownKey);
+          context.workspaceModelKey = true;
+          await db.update(heartbeatRuns).set({ contextSnapshot: sql`coalesce(${heartbeatRuns.contextSnapshot}, '{}'::jsonb) || ${JSON.stringify({ workspaceModelKey: true })}::jsonb` }).where(eq(heartbeatRuns.id, run.id));
+        }
+      }
       const originalAiIssueOverrides = issueAssigneeOverrides;
       if (requestedAiBinding?.mode === "router") {
         try {

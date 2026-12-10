@@ -1,0 +1,3 @@
+-- paperclip:migration-compat online_compatible: swaps the kind check for a wider one in one transaction. Dropping a check is a catalog change, and the new check is NOT VALID, so no table scan runs. The previous release writes only kinds that the new check still allows.
+ALTER TABLE "credit_ledger_entries" DROP CONSTRAINT "credit_ledger_entries_kind_check";--> statement-breakpoint
+ALTER TABLE "credit_ledger_entries" ADD CONSTRAINT "credit_ledger_entries_kind_check" CHECK ("credit_ledger_entries"."kind" in ('grant', 'usage', 'fee', 'adjustment', 'purchase', 'plan_refill', 'refund', 'transfer_out', 'transfer_in')) NOT VALID;

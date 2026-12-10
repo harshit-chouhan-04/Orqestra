@@ -1,6 +1,7 @@
 import type { MissionSettingsOverride } from "../missions.js";
 import type { OpenRouterPricingSettingsOverride } from "../model-prices.js";
 import type { SignupSettingsOverride } from "../signup.js";
+import type { CreditsSettingsOverride } from "../credits.js";
 import type { FeedbackDataSharingPreference } from "./feedback.js";
 
 export const DAILY_RETENTION_PRESETS = [3, 7, 14] as const;
@@ -46,6 +47,8 @@ export interface InstanceGeneralSettings {
   openRouterPricing?: OpenRouterPricingSettingsOverride;
   /** What a new sign-up gets; absent means no personal workspace. */
   signup?: SignupSettingsOverride;
+  /** Workspace credits; absent means off. */
+  credits?: CreditsSettingsOverride;
 }
 
 export interface InstanceExperimentalSettings {

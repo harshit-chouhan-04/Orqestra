@@ -106,6 +106,8 @@ export const MISSION_STOP_CODES = [
   "role_agent_unavailable",
   "role_hire_failed",
   "execution_budget_reached",
+  // Credits (Orqestra step 2): a run was refused because the workspace is out of credits.
+  "credits_exhausted",
   "node_cancelled",
   "verification_failed",
   "stalled",
@@ -547,6 +549,11 @@ export interface MissionExecutionView {
 
 export interface MissionView extends MissionSummary {
   prompt: string;
+  /**
+   * Credits charged for this request's work (usage on Orqestra's key and own-key
+   * fees), as micro-credits. Null while credits are off.
+   */
+  creditsUsedMicro: string | null;
   goalId: string;
   projectMode: "created" | "attached";
   resumePhase: MissionResumePhase | null;

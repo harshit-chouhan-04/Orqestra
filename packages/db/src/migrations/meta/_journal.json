@@ -3662,6 +3662,41 @@
       "when": 1796797422581,
       "tag": "0524_polite_romulus",
       "breakpoints": true
+    },
+    {
+      "idx": 525,
+      "version": "7",
+      "when": 1796829673981,
+      "tag": "0525_lumpy_johnny_storm",
+      "breakpoints": true
+    },
+    {
+      "idx": 526,
+      "version": "7",
+      "when": 1796836623097,
+      "tag": "0526_fancy_shinobi_shaw",
+      "breakpoints": true
+    },
+    {
+      "idx": 527,
+      "version": "7",
+      "when": 1796839476848,
+      "tag": "0527_outstanding_red_shift",
+      "breakpoints": true
+    },
+    {
+      "idx": 528,
+      "version": "7",
+      "when": 1796912670960,
+      "tag": "0528_premium_puck",
+      "breakpoints": true
+    },
+    {
+      "idx": 529,
+      "version": "7",
+      "when": 1796913478919,
+      "tag": "0529_loose_skreet",
+      "breakpoints": true
     }
   ]
 }

@@ -103,6 +103,7 @@ import { cloudControlMiddleware } from "./middleware/cloud-control.js";
 import { runnerCallOutcomeMiddleware } from "./middleware/runner-call-outcome.js";
 import { cloudRoutes } from "./routes/cloud.js";
 import { cloudInferenceInternalProxyRoutes, cloudInferenceRoutes } from "./routes/cloud-inference.js";
+import { platformInferenceProxyRoutes } from "./routes/platform-inference.js";
 import { onboardingTelemetryRoutes } from "./routes/onboarding-telemetry.js";
 import {
   createCloudTrialInferenceController,
@@ -182,6 +183,8 @@ import { costRoutes } from "./routes/costs.js";
 import { agentCommentaryRoutes } from "./routes/agent-commentary.js";
 import { agentChatMessageRoutes } from "./routes/agent-chat-messages.js";
 import { meWorkspaceRoutes } from "./routes/me-workspace.js";
+import { creditRoutes } from "./routes/credits.js";
+import { instanceWorkspaceRoutes } from "./routes/instance-workspaces.js";
 import { activityRoutes } from "./routes/activity.js";
 import { dashboardRoutes } from "./routes/dashboard.js";
 import { attentionRoutes } from "./routes/attention.js";
@@ -698,6 +701,7 @@ export async function createApp(
     .getExperimental()
     .catch(() => {});
   app.use("/api/internal/cloud-inference", cloudInferenceInternalProxyRoutes(cloudTrialInferenceController, db));
+  app.use("/api/internal/platform-inference", platformInferenceProxyRoutes(db));
   app.use(
     actorMiddleware(db, {
       deploymentMode: opts.deploymentMode,
@@ -820,6 +824,8 @@ export async function createApp(
   api.use(agentCommentaryRoutes(db));
   api.use(agentChatMessageRoutes(db));
   api.use(meWorkspaceRoutes(db));
+  api.use(creditRoutes(db));
+  api.use(instanceWorkspaceRoutes(db));
   api.use(builtInAgentRoutes(db));
   api.use(missionRoutes(db));
   api.use(summarySlotRoutes(db));

@@ -1,5 +1,5 @@
 import { receiptFingerprint } from "./receipt-fingerprint.js";
-import { agentAvatarUrl, resolveAgentAppearance, createCostEventSchema, createServiceCostEventSchema, normalizeCents, isUuidLike, type MoneyInput, type CostByUserReport } from "@paperclipai/shared";
+import { agentAvatarUrl, resolveAgentAppearance, createCostEventSchema, createServiceCostEventSchema, normalizeCents, isUuidLike, COST_PAID_BY, type CostPaidBy, type MoneyInput, type CostByUserReport } from "@paperclipai/shared";
 import { and, desc, eq, gte, inArray, isNotNull, isNull, lt, lte, ne, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import type { Db } from "@paperclipai/db";
@@ -11,6 +11,7 @@ import { withAccountingReadSnapshot, withOperationAccountingTransaction } from "
 import { queueBudgetEvaluation } from "./budget-evaluation-work.js";
 import { visibleIssueCondition } from "./issue-visibility.js";
 
+import { chargeUsageForCostEvent } from "./credits.js";
 import { resolveCostDateRange, type CostDateRange } from "./cost-date-range.js";
 export type { CostDateRange } from "./cost-date-range.js";
 
@@ -62,8 +63,29 @@ export async function getMonthlySpendTotal(
   return Number(row?.total ?? 0);
 }
 
-export async function createCostEventInTransaction(db: Db, companyId: string, data: Omit<typeof costEvents.$inferInsert, "companyId" | "receiptHash" | "costCents"> & { costCents: MoneyInput }, publications: ActivityPublication[] = [], actor?: Pick<LogActivityInput, "actorType" | "actorId" | "agentId">,
-  options: { deferBudgetEvaluation?: boolean } = {}) {
+function isCostPaidBy(value: unknown): value is CostPaidBy {
+  return typeof value === "string" && (COST_PAID_BY as readonly string[]).includes(value);
+}
+
+/**
+ * Who paid for a cost row. The server decides, never the receipt: the writer's
+ * own knowledge first, then the run's execution context (`paidBy`, set when a
+ * run is prepared on Orqestra's key, or the AI connection it was bound to).
+ */
+export function resolveCostPaidBy(input: { explicit?: CostPaidBy; runContext?: Record<string, unknown> | null; billingType?: string | null }): CostPaidBy {
+  if (input.explicit) return input.explicit;
+  const context = input.runContext ?? {};
+  if (isCostPaidBy(context.paidBy)) return context.paidBy;
+  if (SUBSCRIPTION_BILLING_TYPES.includes(input.billingType as typeof SUBSCRIPTION_BILLING_TYPES[number])) return "subscription";
+  const connection = context.aiConnection;
+  if (connection && typeof connection === "object") {
+    return (connection as { method?: unknown }).method === "subscription" ? "subscription" : "workspace";
+  }
+  return "unknown";
+}
+
+export async function createCostEventInTransaction(db: Db, companyId: string, data: Omit<typeof costEvents.$inferInsert, "companyId" | "receiptHash" | "costCents" | "paidBy"> & { costCents: MoneyInput }, publications: ActivityPublication[] = [], actor?: Pick<LogActivityInput, "actorType" | "actorId" | "agentId">,
+  options: { deferBudgetEvaluation?: boolean; paidBy?: CostPaidBy; reportedByAgent?: boolean } = {}) {
   const parsed = ((data.usageKind === "decision" || data.usageKind === "fast_response" || data.usageKind === "prompt_injection" || data.usageKind === "responsibility_summary") ? createServiceCostEventSchema : createCostEventSchema).safeParse({ ...data, occurredAt: data.occurredAt.toISOString() });
   if (!parsed.success) throw unprocessable("Invalid cost receipt", parsed.error.flatten());
   const values = {
@@ -106,9 +128,11 @@ export async function createCostEventInTransaction(db: Db, companyId: string, da
     if (row.companyId !== companyId) throw unprocessable(`${label} does not belong to company`);
   }
   let subscriptionId: string | null = null;
+  let runContext: Record<string, unknown> | null = null;
   if (values.heartbeatRunId) {
     const [run] = await db.select({ agentId: heartbeatRuns.agentId, context: heartbeatRuns.contextSnapshot }).from(heartbeatRuns).where(eq(heartbeatRuns.id, values.heartbeatRunId));
     if (run.agentId !== values.agentId) throw unprocessable("Heartbeat run does not belong to agent");
+    runContext = run.context ?? null;
     const attribution = run.context?.aiConnection as { subscriptionId?: unknown; provider?: unknown } | undefined;
     if (SUBSCRIPTION_BILLING_TYPES.includes(values.billingType as typeof SUBSCRIPTION_BILLING_TYPES[number]) && attribution?.provider === values.provider && typeof attribution.subscriptionId === "string" && isUuidLike(attribution.subscriptionId)) {
       const [account] = await db.select({ id: aiSubscriptions.id }).from(aiSubscriptions).where(and(eq(aiSubscriptions.id, attribution.subscriptionId), eq(aiSubscriptions.companyId, companyId), eq(aiSubscriptions.provider, values.provider)));
@@ -117,7 +141,10 @@ export async function createCostEventInTransaction(db: Db, companyId: string, da
   }
   // Server-derived attribution stays outside the immutable receipt fingerprint;
   // replaying a receipt must not depend on later account metadata changes.
-  const [inserted] = await db.insert(costEvents).values({ ...values, subscriptionId, costCents: sql`${values.costCents}::numeric`, reportedCostCents: values.costCents, id: data.id, companyId, receiptHash })
+  const resolvedPaidBy = resolveCostPaidBy({ explicit: options.paidBy, runContext, billingType: values.billingType });
+  // A platform run is metered by the proxy alone; usage an agent reports for it is never charged.
+  const paidBy = options.reportedByAgent && resolvedPaidBy === "platform" ? "unknown" : resolvedPaidBy;
+  const [inserted] = await db.insert(costEvents).values({ ...values, subscriptionId, paidBy, costCents: sql`${values.costCents}::numeric`, reportedCostCents: values.costCents, id: data.id, companyId, receiptHash })
     .onConflictDoNothing().returning();
   if (!inserted) {
     const [winner] = values.idempotencyKey ? await db.select().from(costEvents).where(and(
@@ -129,6 +156,8 @@ export async function createCostEventInTransaction(db: Db, companyId: string, da
     return { ...winner, costCentsExact: normalizeCents(exact.costCents) };
   }
   const event = inserted;
+  // Credits: a row our own key paid for is charged here, once, with the row.
+  await chargeUsageForCostEvent(db, event, values.costCents);
   if (!options.deferBudgetEvaluation) await queueBudgetEvaluation(db, { companyId, agentId: event.agentId, projectId: event.projectId });
   await logActivity(db, {
     companyId, actorType: actor?.actorType ?? "system", actorId: actor?.actorId ?? "cost_accounting", agentId: actor?.agentId ?? event.agentId,
@@ -143,7 +172,7 @@ export function costService(db: Db, _budgetHooks: BudgetServiceHooks = {}) {
   return {
     createEvent: async (companyId: string, data: Omit<typeof costEvents.$inferInsert, "companyId" | "receiptHash" | "costCents"> & { costCents: MoneyInput }, actor?: Pick<LogActivityInput, "actorType" | "actorId" | "agentId">) => {
       if (data.idempotencyKey?.startsWith("heartbeat:")) throw unprocessable("The heartbeat idempotency namespace is reserved for run receipts");
-      const event = await withOperationAccountingTransaction(db, companyId, (tx, publications) => createCostEventInTransaction(tx, companyId, data, publications, actor));
+      const event = await withOperationAccountingTransaction(db, companyId, (tx, publications) => createCostEventInTransaction(tx, companyId, data, publications, actor, { reportedByAgent: true }));
       return event;
     },
 

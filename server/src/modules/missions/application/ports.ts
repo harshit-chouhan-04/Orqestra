@@ -288,6 +288,8 @@ export interface MissionPorts {
   createProjectBudget(companyId: string, projectId: string, amountCents: number, reservationCents: number, actorUserId: string | null): Promise<{ policyId: string | null }>;
   updateProjectBudget(companyId: string, projectId: string, amountCents: number, reservationCents: number, actorUserId: string | null): Promise<void>;
   planningSpend(companyId: string, projectId: string, strategistAgentId: string | null): Promise<PlanningSpend>;
+  /** Credits charged for work on the mission project's tasks; null while credits are off. */
+  creditsUsed(companyId: string, projectId: string): Promise<bigint | null>;
 
   // Issues, documents and interactions.
   createIssue(companyId: string, draft: IssueDraft): Promise<{ id: string }>;
@@ -330,6 +332,11 @@ export interface MissionPorts {
   cancelApproval(companyId: string, approvalId: string, reason: string, userId: string | null): Promise<void>;
   /** The mission project is paused by its budget hard stop. */
   projectBudgetPaused(companyId: string, projectId: string): Promise<boolean>;
+  /**
+   * Credits: whether a run on one of these tasks was refused for credits since
+   * `since`, and whether the workspace's balance covers new work now.
+   */
+  creditsFacts(companyId: string, issueIds: string[], since: Date): Promise<{ refused: boolean; available: boolean }>;
 
   // Side channels.
   logActivity(input: ActivityInput): Promise<void>;

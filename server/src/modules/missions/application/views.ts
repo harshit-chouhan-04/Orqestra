@@ -37,10 +37,11 @@ export function missionSummary(mission: MissionRecord): MissionSummary {
 type StoredEstimate = MissionEstimate & { planRoles?: MissionPlanRoleView[]; planStats?: MissionGraphStats };
 
 export async function missionView(ports: MissionPorts, mission: MissionRecord): Promise<MissionView> {
-  const [strategist, spend, briefProposal] = await Promise.all([
+  const [strategist, spend, briefProposal, creditsUsed] = await Promise.all([
     ports.strategist(mission.companyId, mission.strategistApprovalId),
     ports.planningSpend(mission.companyId, mission.projectId, mission.strategistAgentId),
     ports.latestAcceptedProposal(mission.id, "brief"),
+    ports.creditsUsed(mission.companyId, mission.projectId),
   ]);
   const brief = briefOf(briefProposal?.payload);
   const stored = mission.estimate as StoredEstimate | null;
@@ -58,6 +59,7 @@ export async function missionView(ports: MissionPorts, mission: MissionRecord): 
   return {
     ...missionSummary(mission),
     prompt: mission.prompt,
+    creditsUsedMicro: creditsUsed === null ? null : creditsUsed.toString(),
     goalId: mission.goalId,
     projectMode: mission.projectMode === "attached" ? "attached" : "created",
     resumePhase: mission.resumePhase as MissionResumePhase | null,

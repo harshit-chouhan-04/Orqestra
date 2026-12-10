@@ -23,6 +23,7 @@ import { MUSE_ASSET_VERSION, museStopBoundarySchema, museDetectorCleanupAttestat
 import { slackTestMessageSchema, slackTestMessageResultSchema, slackManagerAuthorizationSchema, slackSetupOptionsSchema, slackManagedProvisionSchema, slackManagedResultSchema, slackRegistrationSchema, slackSetupActionSchema, slackInstallAuthorizationSchema, slackRegistrationStateSchema, slackAppConfigurationSchema, slackAvatarStateSchema, slackAccountStateSchema } from "@paperclipai/shared";
 import { experimentalApiMetadata } from "./experimental-api-metadata.js";
 import { LINK_PREVIEW_BATCH_LIMIT, ATTENTION_SOURCE_KINDS } from "@paperclipai/shared";
+import { creditAdjustmentSchema } from "@paperclipai/shared";
 import { cancelMissionSchema, createMissionSchema, launchMissionSchema, missionBriefProposalSchema, missionPhaseCommandSchema, missionPlanProposalSchema, resumeMissionSchema, updateMissionSettingsSchema } from "@paperclipai/shared";
 import { agentCaseHandoffSchema, caseWorkflowDocumentTextSchema, doneCaseHandoffSchema, createWorkflowSchema, updateWorkflowSchema, listWorkflowsSchema, readWorkflowQuerySchema } from "@paperclipai/shared";
 import {
@@ -1508,6 +1509,14 @@ const mcpSkillsBoardOperations = [
 const BOARD_ONLY_OPERATIONS = new Set([
   // A signed-in person's own workspace (routes/me-workspace.ts); agents have none.
   "POST /api/me/workspace/ensure",
+  "GET /api/me/workspaces",
+  // Moving credits needs a signed-in person (routes/credits.ts).
+  "POST /api/me/workspaces/teams",
+  "GET /api/me/workspaces/{companyId}/members",
+  "PATCH /api/me/workspaces/{companyId}/members/{memberId}",
+  "POST /api/me/workspaces/{companyId}/members/{memberId}/remove",
+  "POST /api/me/workspaces/{companyId}/leave",
+  "POST /api/me/workspaces/{companyId}/delete",
   // Mission writes need a board member (boardScope with write in routes/missions.ts).
   "PUT /api/companies/{companyId}/mission-settings",
   "POST /api/companies/{companyId}/missions",
@@ -1699,6 +1708,10 @@ const BOARD_ONLY_OPERATIONS = new Set([
 ]);
 
 const INSTANCE_ADMIN_OPERATIONS = new Set([
+  // Adding or removing a workspace's credits (assertInstanceAdmin in routes/credits.ts).
+  "POST /api/companies/{companyId}/credits/adjustments",
+  // Every workspace, for the admin app's home (assertInstanceAdmin in routes/instance-workspaces.ts).
+  "GET /api/instance/workspaces",
   // Instance-wide model price catalog (assertInstanceAdmin in routes/instance-model-prices.ts).
   "GET /api/instance/model-prices/openrouter",
   "POST /api/instance/model-prices/openrouter/refresh",
@@ -7808,6 +7821,105 @@ registry.registerPath({
   responses: { 200: r.ok(), 400: r.badRequest, 401: r.unauthorized },
 });
 
+const creditAmountMicro = z.string().regex(/^-?\d+$/).describe("Millionths of a credit, as a decimal string");
+
+registry.registerPath({
+  method: "get",
+  path: "/api/companies/{companyId}/credits",
+  tags: ["credits"],
+  summary: "Get the workspace's credit balance",
+  description: "For workspace members. enabled is false when credits are off on this instance; the balance is then informational only. canStart says whether work on Orqestra's key can start now (the balance, less work already holding credits, covers the minimum to start); always true for team workspaces, which use their own keys.",
+  request: { params: z.object({ companyId: z.string() }) },
+  responses: {
+    200: r.ok(z.object({
+      enabled: z.boolean(),
+      balanceMicro: creditAmountMicro,
+      creditValueUsdCents: z.number(),
+      signupGrantCredits: z.number(),
+      canStart: z.boolean(),
+    }).strict()),
+    401: r.unauthorized,
+    403: r.forbidden,
+  },
+});
+
+registry.registerPath({
+  method: "get",
+  path: "/api/instance/workspaces",
+  tags: ["credits"],
+  summary: "List every workspace on the instance",
+  description: "For instance admins: each company with its kind (personal, team or company), owner, credit balance, request count and member count, oldest first. Read-only; the admin app's home.",
+  responses: {
+    200: r.ok(z.array(z.object({
+      companyId: z.string(),
+      name: z.string(),
+      issuePrefix: z.string(),
+      kind: z.enum(["personal", "team", "company"]),
+      status: z.string(),
+      owner: z.object({ name: z.string(), email: z.string() }).strict().nullable(),
+      balanceMicro: creditAmountMicro,
+      requestCount: z.number(),
+      memberCount: z.number(),
+      createdAt: z.string(),
+    }).strict())),
+    401: r.unauthorized,
+    403: r.forbidden,
+  },
+});
+
+registry.registerPath({
+  method: "get",
+  path: "/api/companies/{companyId}/model-key",
+  tags: ["credits"],
+  summary: "Get the workspace's own OpenRouter key",
+  description: "For workspace members. The newest shared OpenRouter API-key connection of a personal workspace, which agents on Orqestra's key use instead; null when there is none. Add or remove it with the AI connection routes. runFeeCredits is charged for each run on it while credits are on.",
+  request: { params: z.object({ companyId: z.string() }) },
+  responses: {
+    200: r.ok(z.object({
+      key: z.object({
+        connectionId: z.string(),
+        name: z.string(),
+        status: z.enum(["ok", "refused"]),
+        message: z.string().nullable(),
+        addedAt: z.string(),
+      }).strict().nullable(),
+      runFeeCredits: z.number(),
+      creditsEnabled: z.boolean(),
+    }).strict()),
+    401: r.unauthorized,
+    403: r.forbidden,
+  },
+});
+
+registry.registerPath({
+  method: "get",
+  path: "/api/companies/{companyId}/credits/ledger",
+  tags: ["credits"],
+  summary: "List the workspace's credit history, newest first",
+  description: "For workspace members. Pass the previous page's nextCursor as cursor to read older entries.",
+  request: {
+    params: z.object({ companyId: z.string() }),
+    query: z.object({ cursor: z.string().uuid().optional(), limit: z.coerce.number().int().min(1).max(200).optional() }),
+  },
+  responses: { 200: r.ok(), 400: r.badRequest, 401: r.unauthorized, 403: r.forbidden },
+});
+
+registry.registerPath({
+  method: "post",
+  path: "/api/companies/{companyId}/credits/adjustments",
+  tags: ["credits"],
+  summary: "Add or remove a workspace's credits",
+  description: "Instance admins only. A positive amount adds credits and a negative amount removes them. Each call writes a new history entry and an activity log entry.",
+  request: { params: z.object({ companyId: z.string() }), body: jsonBody(creditAdjustmentSchema) },
+  responses: {
+    201: r.ok(z.object({ balanceMicro: creditAmountMicro }).strict()),
+    400: r.badRequest,
+    401: r.unauthorized,
+    403: r.forbidden,
+    404: r.notFound,
+  },
+});
+
 registry.registerPath({
   method: "get",
   path: "/api/instance/model-prices/openrouter",
@@ -8362,6 +8474,95 @@ registry.registerPath({
   summary: "Get or create the signed-in person's personal workspace",
   description: "For a signed-in person only. Returns 201 when the workspace was created now and 200 when it already existed. Answers 404 with code personal_workspace_disabled when personal workspaces are off in Instance settings, and 403 with code cloud_managed on a Cloud-managed instance.",
   responses: { 200: r.ok(), 201: r.ok(), 401: r.unauthorized, 403: r.forbidden, 404: r.notFound },
+});
+
+const workspaceSummarySchema = z.object({
+  companyId: z.string(),
+  name: z.string(),
+  issuePrefix: z.string(),
+  kind: z.enum(["personal", "team"]),
+  role: z.string(),
+}).strict();
+
+registry.registerPath({
+  method: "get",
+  path: "/api/me/workspaces",
+  tags: ["auth"],
+  summary: "List the signed-in person's workspaces",
+  description: "For a signed-in person only. Their personal workspace first, then each team they are an active member of. canCreateTeam says whether teams are on and the person is under the team limit.",
+  responses: {
+    200: r.ok(z.object({ workspaces: z.array(workspaceSummarySchema), canCreateTeam: z.boolean(), maxTeamsPerUser: z.number() }).strict()),
+    401: r.unauthorized,
+    403: r.forbidden,
+  },
+});
+
+registry.registerPath({
+  method: "post",
+  path: "/api/me/workspaces/teams",
+  tags: ["auth"],
+  summary: "Create a team",
+  description: "For a signed-in person only, while teams are on in Instance settings (else 403 with code teams_disabled). The caller becomes the owner. The team starts with no credits. Answers 409 with code team_limit when the caller already created the most teams allowed.",
+  request: { body: jsonBody(z.object({ name: z.string().min(1).max(80) }).strict()) },
+  responses: { 201: r.ok(workspaceSummarySchema), 400: r.badRequest, 401: r.unauthorized, 403: r.forbidden, 409: r.conflict },
+});
+
+const teamMembersSchema = z.object({
+  members: z.array(z.object({
+    memberId: z.string(),
+    userId: z.string(),
+    name: z.string().nullable(),
+    email: z.string().nullable(),
+    role: z.enum(["owner", "admin", "operator", "viewer"]),
+    isYou: z.boolean(),
+  }).strict()),
+  yourRole: z.enum(["owner", "admin", "operator", "viewer"]),
+}).strict();
+
+registry.registerPath({
+  method: "get",
+  path: "/api/me/workspaces/{companyId}/members",
+  tags: ["auth"],
+  summary: "List the people in a team",
+  description: "For an active member of the team. A company that is not a team, or one the caller is not in, answers 404.",
+  responses: { 200: r.ok(teamMembersSchema), 401: r.unauthorized, 403: r.forbidden, 404: r.notFound },
+});
+
+registry.registerPath({
+  method: "patch",
+  path: "/api/me/workspaces/{companyId}/members/{memberId}",
+  tags: ["auth"],
+  summary: "Change a person's role in a team",
+  description: "Owners and admins; only an owner can make or change an owner. The person's permissions reset to the role's defaults. Answers 409 with code last_owner when the team would have no owner. Logged as company_member.updated.",
+  request: { body: jsonBody(z.object({ role: z.enum(["owner", "admin", "operator", "viewer"]) }).strict()) },
+  responses: { 200: r.ok(teamMembersSchema), 400: r.badRequest, 401: r.unauthorized, 403: r.forbidden, 404: r.notFound, 409: r.conflict },
+});
+
+registry.registerPath({
+  method: "post",
+  path: "/api/me/workspaces/{companyId}/members/{memberId}/remove",
+  tags: ["auth"],
+  summary: "Remove a person from a team",
+  description: "Owners and admins; only an owner can remove an owner, and never the last one. The person keeps their own workspace. Logged as company_member.archived.",
+  responses: { 200: r.ok(teamMembersSchema), 401: r.unauthorized, 403: r.forbidden, 404: r.notFound, 409: r.conflict },
+});
+
+registry.registerPath({
+  method: "post",
+  path: "/api/me/workspaces/{companyId}/leave",
+  tags: ["auth"],
+  summary: "Leave a team",
+  description: "The caller leaves. The last owner gets 409 with code transfer_ownership_first. Logged as team.left.",
+  responses: { 204: r.noContent, 401: r.unauthorized, 403: r.forbidden, 404: r.notFound, 409: r.conflict },
+});
+
+registry.registerPath({
+  method: "post",
+  path: "/api/me/workspaces/{companyId}/delete",
+  tags: ["auth"],
+  summary: "Delete a team",
+  description: "An owner archives the team. Credits left in it stay with it and move to no one. 403 team_owner_required for anyone else in it; 409 team_busy while work is running. Logged as team.deleted.",
+  responses: { 204: r.noContent, 401: r.unauthorized, 403: r.forbidden, 404: r.notFound, 409: r.conflict },
 });
 
 registry.registerPath({

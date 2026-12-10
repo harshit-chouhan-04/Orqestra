@@ -112,11 +112,19 @@ async function gatherFacts(ports: MissionPorts, mission: MissionRecord, settings
     };
   }
 
+  // Credits: a refused run on the step or a node task pauses the mission; the
+  // balance decides when it continues.
+  const creditIssueIds = [mission.currentStepIssueId, ...(execution ? (await ports.listMissionNodes(mission.companyId, mission.id))
+    .map((node) => node.issueId) : [])].filter((id): id is string => typeof id === "string");
+  const credits = await ports.creditsFacts(mission.companyId, creditIssueIds, mission.phaseEnteredAt);
+
   const capCheck = (mission.estimate as { capCheck?: { withinCap?: boolean } | null } | null)?.capCheck;
   const facts: MissionFacts = {
     phase: mission.phase as MissionPhase,
     phaseEnteredAt: mission.phaseEnteredAt,
     stopCode: (mission.stopCode as MissionFacts["stopCode"]) ?? null,
+    resumePhase: (mission.resumePhase as MissionFacts["resumePhase"]) ?? null,
+    credits,
     hasBrief: brief !== null,
     blockingAmbiguities: brief ? blockingAmbiguities(brief).length : 0,
     clarificationRounds: mission.clarificationRounds,
@@ -273,6 +281,12 @@ export async function reconcileMission(uow: MissionUnitOfWork, missionId: string
 
   // After commit: wake the assignees of new tasks that can start now.
   for (const issueId of createdNodes) await ports.wakeAssignee(committed.companyId, issueId);
+  // After a credits pause, every unfinished node task starts again.
+  if (decision.effects.some((effect) => effect.kind === "wake_nodes")) {
+    for (const node of await ports.listMissionNodes(committed.companyId, committed.id)) {
+      if (node.issueId && node.status !== "done" && node.status !== "cancelled") await ports.wakeAssignee(committed.companyId, node.issueId);
+    }
+  }
   if (decision.effects.some((effect) => effect.kind === "withdraw_hires")) await withdrawOpenHires(ports, committed, "Mission ended");
 
   // After commit: wake the Strategist and open or withdraw interactions.

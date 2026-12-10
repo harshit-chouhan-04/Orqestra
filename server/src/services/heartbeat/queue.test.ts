@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { contextCompactionService } from "../context-compaction.js";
 import { claimNativeSessionResumptions } from "../native-runtime/native-finalization-reconciler.js";
 import type { Db } from "@paperclipai/db";
-import { authUsers, agents, agentTaskSessions, agentWakeupRequests, budgetIncidents, budgetPolicies, caseHandoffs, cases, chatCompletionDeliveries, companies, companyMemberships, costEvents, createDb, EMBEDDED_POSTGRES_TEST_TIMEOUT_MS, environmentLeases, heartbeatRuns, issueComments, issueRecoveryActions, issueThreadInteractions, issues, nativeRunFinalizations, routines, routineRuns } from "@paperclipai/db";
+import { authUsers, agents, creditLedgerEntries, agentTaskSessions, agentWakeupRequests, budgetIncidents, budgetPolicies, caseHandoffs, cases, chatCompletionDeliveries, companies, companyMemberships, costEvents, createDb, EMBEDDED_POSTGRES_TEST_TIMEOUT_MS, environmentLeases, heartbeatRuns, issueComments, issueRecoveryActions, issueThreadInteractions, issues, nativeRunFinalizations, routines, routineRuns } from "@paperclipai/db";
 import { eq, inArray, sql } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { resolveExternalTestDatabaseUrl } from "../../__tests__/helpers/external-test-database.js";
@@ -1347,6 +1347,30 @@ describe.skipIf(!support.supported)("heartbeat queue database wiring", () => {
     expect(deps.cancelRunInternal).toHaveBeenCalledWith(run.id, expect.stringContaining("budget"), expect.anything());
     expect((await db.select().from(heartbeatRuns).where(eq(heartbeatRuns.id, run.id)))[0].resultJson)
       .toMatchObject({ budgetAdmissionStop: { scopeType: "company", scopeId: company.id } });
+  });
+
+  it("cancels a queued run on Orqestra's key with credits_exhausted, and a grant lets the next one start", async () => {
+    const { company, agent, run } = await fixture("queued");
+    const platformAgent = { ...agent, runtimeConfig: { platformInference: true } };
+    await db.update(agents).set({ runtimeConfig: platformAgent.runtimeConfig }).where(eq(agents.id, agent.id));
+    await instanceSettingsService(db).updateGeneral({ credits: { enabled: true, minimumToStartCredits: 5 } } as never);
+    try {
+      const deps = callbacks(db);
+      deps.getAgent.mockResolvedValue(platformAgent);
+      deps.budgets.getInvocationBlock.mockResolvedValue(null);
+      expect(await createHeartbeatQueue(db, deps).claimQueuedRun({ ...run, responsibleUserId: "queue-test-user" })).toBeNull();
+      expect(deps.cancelRunInternal).toHaveBeenCalledWith(run.id, expect.stringContaining("out of credits"),
+        expect.objectContaining({ errorCode: "credits_exhausted", resultJson: { creditsAdmissionStop: expect.objectContaining({ code: "credits_exhausted" }) } }));
+      // Nothing is paused: the workspace stays active.
+      expect((await db.select().from(companies).where(eq(companies.id, company.id)))[0]?.status).toBe("active");
+
+      await db.insert(creditLedgerEntries).values({ companyId: company.id, kind: "grant", amountMicro: 10_000_000n, idempotencyKey: "grant" });
+      deps.cancelRunInternal.mockClear();
+      await createHeartbeatQueue(db, deps).claimQueuedRun({ ...run, responsibleUserId: "queue-test-user" }).catch(() => null);
+      expect(deps.cancelRunInternal).not.toHaveBeenCalledWith(run.id, expect.anything(), expect.objectContaining({ errorCode: "credits_exhausted" }));
+    } finally {
+      await instanceSettingsService(db).updateGeneral({ credits: { enabled: false } } as never);
+    }
   });
 
   it("rechecks a handoff's assignment version under the issue claim lock", async () => {

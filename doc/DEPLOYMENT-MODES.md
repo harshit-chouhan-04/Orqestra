@@ -140,14 +140,39 @@ own host names, in the config file or the environment (the environment wins):
 - The admin app then admits instance administrators only. Anyone else who signs
   in there gets a page that links to the first web host name. Claim the first
   admin on the admin host, as before.
+- The admin host opens on the admin home (`/admin`), not the onboarding wizard:
+  every workspace with its owner, request count and credit balance, **Adjust
+  credits**, and the instance settings. An admin needs no organization or agents
+  of their own. A workspace name links to its board when the admin is a member.
 - In Instance settings, turn on **Personal workspace for every sign-up** so each
   new account gets its own workspace on its first visit, and turn on Missions
   and Orqestra in Experimental.
+- To let people work together, also turn on **Teams** (under the personal
+  workspace switch). A person can then create a team from the workspace menu in
+  the top bar and invite people with a link (`https://<web host>/join/<token>`).
+  A team has its own credit balance, which you top up with **Adjust credits** on
+  the admin home. Teams are optional; people who work alone see no change.
 - For Google sign-in, register the callback for each host people sign in on,
   at least `https://<web host>/api/auth/callback/google`.
 
 Without web host names, the board UI is served on every host and the admin-only
 rule does not apply.
+
+#### Credits and Orqestra's key
+
+To let personal workspaces and teams run on your OpenRouter account and pay in credits:
+
+- Give the server the key in `PAPERCLIP_PLATFORM_OPENROUTER_API_KEY`, or put it in a
+  file and name the file in `PAPERCLIP_PLATFORM_OPENROUTER_API_KEY_FILE`. The key never
+  goes into instance settings, and runs never see it.
+- `PAPERCLIP_PLATFORM_OPENROUTER_BASE_URL` changes the upstream (default
+  `https://openrouter.ai/api/v1`), for example to test against a stub.
+- In Instance settings → Credits, turn credits on and list the models allowed on the
+  key. Set the markup, the value of a credit and the starting grant to match your
+  pricing; Core hard-codes none of them.
+
+Without the key or with credits off, personal workspaces and teams need their own AI connection,
+as before. See [CREDITS.md](CREDITS.md).
 
 ### Paperclip Cloud warm-pool identity
 

@@ -23,6 +23,7 @@ import {
   heartbeatRuns,
   issues,
   issueComments,
+  creditLedgerEntries,
 } from "@paperclipai/db";
 import { startEmbeddedPostgresTestDatabase } from "@paperclipai/db/test-embedded-postgres";
 import { aiConnectionService } from "../services/ai-connections.js";
@@ -54,6 +55,7 @@ import { deliverBudgetEnforcement, flushBudgetEvaluationWork } from "../services
 import { withAccountingTransaction } from "../services/accounting-transaction.js";
 import { deleteAgentDependencies } from "../services/agent-deletion.js";
 import { billingReconciliationService } from "../services/billing-reconciliation.js";
+import { resetOpenRouterPricesForTests, setOpenRouterPricesForTests } from "../services/openrouter-prices.js";
 let database: Awaited<ReturnType<typeof startEmbeddedPostgresTestDatabase>> | undefined,
   db: ReturnType<typeof createDb>,
   home: string;
@@ -1958,5 +1960,98 @@ describe("fast response accepted turns", () => {
         .from(fastResponseRequests)
         .where(eq(fastResponseRequests.sourceKey, `first-turn-claimed:${f.comment.id}`)),
     ).toHaveLength(1);
+  });
+});
+
+describe("quick replies on Orqestra's key", () => {
+  const upstream = "https://platform-upstream.example.test/api/v1";
+  const env = {
+    PAPERCLIP_PLATFORM_OPENROUTER_API_KEY: "sk-or-platform-fixture",
+    PAPERCLIP_PLATFORM_OPENROUTER_BASE_URL: upstream,
+  };
+
+  async function workspace(personal: boolean, credits = 100) {
+    const companyId = randomUUID(), agentId = randomUUID(), issueId = randomUUID();
+    await db.insert(companies).values({
+      id: companyId, name: "Personal", issuePrefix: `PW${++sequence}`,
+      personalOwnerUserId: personal ? `owner-${companyId}` : null,
+    });
+    if (credits > 0) await db.insert(creditLedgerEntries).values({ companyId, kind: "grant",
+      amountMicro: BigInt(credits) * 1_000_000n, idempotencyKey: "signup-grant" });
+    await db.insert(agents).values({ id: agentId, companyId, name: "Strategist", adapterType: "opencode_local" });
+    await db.insert(companyMemberships).values({
+      companyId, principalType: "user", principalId: "alice", membershipRole: "owner", status: "active",
+    });
+    await db.insert(issues).values({ id: issueId, companyId, title: "Plan my week", status: "in_progress", assigneeAgentId: agentId });
+    const [comment] = await db.insert(issueComments).values({ companyId, issueId, authorUserId: "alice", body: "Plan my week" }).returning();
+    await db.transaction((tx) => enqueueFastResponse(tx as unknown as typeof db, {
+      companyId, agentId, issueId, responsibleUserId: "alice",
+      sourceCommentId: comment.id, sourceKey: `comment:${comment.id}`, acceptedAt: new Date(),
+    }, { env }));
+    const [request] = await db.select().from(fastResponseRequests).where(eq(fastResponseRequests.companyId, companyId));
+    return { companyId, request };
+  }
+
+  beforeAll(async () => {
+    setOpenRouterPricesForTests({ prices: {}, retrievedAt: new Date(), settings: { enabled: false } });
+    await instanceSettingsService(db).updateExperimental({ enableFastResponses: false });
+    await instanceSettingsService(db).updateGeneral({
+      credits: { enabled: true, markup: 2, creditValueUsdCents: 1, platformModels: ["openrouter/openai/gpt-oss-20b"] },
+    } as never);
+  });
+  afterAll(async () => {
+    resetOpenRouterPricesForTests();
+    await instanceSettingsService(db).updateGeneral({ credits: { enabled: false, platformModels: [] } } as never);
+  });
+
+  it("replies in a personal workspace on Orqestra's key and charges the workspace in credits", async () => {
+    const { companyId, request } = await workspace(true);
+    expect(request).toBeDefined();
+    const observed: string[] = [];
+    vi.stubGlobal("fetch", vi.fn<typeof fetch>(async (url) => {
+      observed.push(String(url));
+      return new Response("{}", { status: 200 });
+    }));
+    const provider = vi.fn(async (input: { model: string; credential: string }, opts?: { fetch?: typeof fetch }) => {
+      expect(input).toMatchObject({ model: "openai/gpt-oss-20b", credential: env.PAPERCLIP_PLATFORM_OPENROUTER_API_KEY });
+      // The provider calls the default OpenRouter address; the platform fetch sends it upstream.
+      await opts!.fetch!("https://openrouter.ai/api/v1/chat/completions", { method: "POST" });
+      return structuredClone(outcome);
+    });
+    const service = fastResponseService(db, { provider: provider as never, env });
+    try {
+      expect(await service.settings(companyId)).toMatchObject({ enabled: true, model: "openai/gpt-oss-20b" });
+      expect(await service.process(request!)).toMatchObject({ status: "succeeded" });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    expect(observed).toEqual([`${upstream}/chat/completions`]);
+
+    const [finished] = await db.select().from(fastResponseRequests).where(eq(fastResponseRequests.id, request!.id));
+    expect(finished).toMatchObject({ provider: "openrouter_platform", model: "openai/gpt-oss-20b", connectionId: null });
+    const [event] = await db.select().from(costEvents).where(eq(costEvents.id, finished!.costEventId!));
+    expect(event).toMatchObject({ usageKind: "fast_response", paidBy: "platform", provider: "openrouter", biller: "openrouter" });
+    const charges = await db.select().from(creditLedgerEntries).where(eq(creditLedgerEntries.costEventId, event!.id));
+    expect(charges).toHaveLength(1);
+    expect(charges[0]!.kind).toBe("usage");
+    expect(charges[0]!.amountMicro < 0n).toBe(true);
+  });
+
+  it("does not reply on Orqestra's key once the workspace is out of credits", async () => {
+    const { request } = await workspace(true, 0);
+    const provider = vi.fn();
+    const service = fastResponseService(db, { provider: provider as never, env });
+    expect(await service.process(request!)).toMatchObject({ status: "unavailable", reason: "not_admitted" });
+    expect(provider).not.toHaveBeenCalled();
+  });
+
+  it("leaves other companies alone, and stops once credits are off", async () => {
+    expect((await workspace(false)).request).toBeUndefined();
+    await instanceSettingsService(db).updateGeneral({ credits: { enabled: false } } as never);
+    try {
+      expect((await workspace(true)).request).toBeUndefined();
+    } finally {
+      await instanceSettingsService(db).updateGeneral({ credits: { enabled: true } } as never);
+    }
   });
 });

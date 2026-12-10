@@ -29,12 +29,15 @@ import { companySkillService } from "./company-skills.js";
 import { routineService } from "./routines.js";
 import { accessService } from "./access.js";
 import { listAdapterModels } from "../adapters/registry.js";
+import { loadCreditsSettings } from "./credits.js";
+import { openRouterModelId } from "./openrouter-pricing.js";
 import {
   resourceStatus,
   stableJson,
   stockHash,
   type ManagedResourceStockStatus,
 } from "./managed-resource-drift.js";
+import { isConsumerWorkspaceRow } from "./consumer-workspace.js";
 
 export type BuiltInAgentStatus = "not_provisioned" | "pending_approval" | "needs_setup" | "ready" | "paused";
 
@@ -707,6 +710,19 @@ export function requireBuiltInAgentDefinition(key: string) {
   return definition;
 }
 
+/**
+ * Marks a provision input as the personal-workspace default on Orqestra's key.
+ * A symbol, so a request body can never carry it.
+ */
+const PLATFORM_DEFAULT = Symbol("built-in-agent-platform-default");
+type ResolvedProvisionInput = BuiltInAgentProvisionInput & { [PLATFORM_DEFAULT]?: true };
+
+/** What a created agent's runtimeConfig is, given how its adapter was chosen. */
+function provisionRuntimeConfig(definition: BuiltInAgentDefinition, input: ResolvedProvisionInput) {
+  const base = definition.defaultRuntimeConfig ?? {};
+  return input[PLATFORM_DEFAULT] ? { ...base, platformInference: true } : base;
+}
+
 function defaultAdapterType(definition: BuiltInAgentDefinition) {
   return definition.defaultAdapterType ?? definition.allowedAdapterTypes?.[0] ?? "process";
 }
@@ -913,8 +929,39 @@ export function builtInAgentService(db: Db) {
     return ensured;
   }
 
-  async function defaultProvisionInput(companyId: string, definition: BuiltInAgentDefinition, input: BuiltInAgentProvisionInput) {
+  /**
+   * A consumer workspace (personal or team) runs its built-in agents on Orqestra's key while
+   * credits are on: OpenCode through the metered proxy, on the first model the
+   * admin allows. Anything the caller chose, or any other company, is left alone.
+   */
+  async function platformProvisionInput(
+    companyId: string,
+    definition: BuiltInAgentDefinition,
+    input: BuiltInAgentProvisionInput,
+  ): Promise<ResolvedProvisionInput | null> {
+    if (definition.allowedAdapterTypes && !definition.allowedAdapterTypes.includes("opencode_local")) return null;
+    const company = await ensureCompany(companyId);
+    if (!isConsumerWorkspaceRow(company)) return null;
+    const settings = await loadCreditsSettings(db);
+    if (!settings.enabled) return null;
+    const modelId = settings.platformModels.map((model) => openRouterModelId(model)).find(Boolean);
+    if (!modelId) return null;
+    return {
+      ...input,
+      adapterType: "opencode_local",
+      adapterConfig: { model: `openrouter/${modelId}` },
+      [PLATFORM_DEFAULT]: true,
+    };
+  }
+
+  async function defaultProvisionInput(
+    companyId: string,
+    definition: BuiltInAgentDefinition,
+    input: BuiltInAgentProvisionInput,
+  ): Promise<ResolvedProvisionInput> {
     if (input.adapterType || input.adapterConfig) return input;
+    const platform = await platformProvisionInput(companyId, definition, input);
+    if (platform) return platform;
     if (definition.defaultAdapterType || definition.defaultAdapterConfig) {
       return {
         ...input,
@@ -1684,6 +1731,8 @@ export function builtInAgentService(db: Db) {
       .select({
         id: companies.id,
         requireBoardApprovalForNewAgents: companies.requireBoardApprovalForNewAgents,
+        personalOwnerUserId: companies.personalOwnerUserId,
+        teamCreatorUserId: companies.teamCreatorUserId,
       })
       .from(companies)
       .where(eq(companies.id, companyId))
@@ -1787,12 +1836,14 @@ export function builtInAgentService(db: Db) {
       && input.adapterConfig === undefined
       && input.runner === undefined,
     );
-    const resolvedInput = existingPendingApproval || preserveExistingAdapter
+    const resolvedInput: ResolvedProvisionInput = existingPendingApproval || preserveExistingAdapter
       ? input
       : existing && input.runner !== undefined && input.adapterType === undefined && input.adapterConfig === undefined
         ? { ...input, adapterType: existing.adapterType, adapterConfig: existing.adapterConfig }
         : await defaultProvisionInput(companyId, definition, input);
-    if (!existingPendingApproval && !preserveExistingAdapter) {
+    // The admin's platform model list is the authority for Orqestra's key; the
+    // local OpenCode catalog may not list every OpenRouter model.
+    if (!existingPendingApproval && !preserveExistingAdapter && !resolvedInput[PLATFORM_DEFAULT]) {
       await assertKnownBuiltInAgentModel(definition, resolvedInput);
     }
     if (existing) {
@@ -1873,7 +1924,7 @@ export function builtInAgentService(db: Db) {
             definitionPatch(definition, resolvedInput).adapterConfig,
           ),
         },
-        runtimeConfig: definition.defaultRuntimeConfig ?? {},
+        runtimeConfig: provisionRuntimeConfig(definition, resolvedInput),
         permissions: definition.defaultPermissions ?? {},
         spentMonthlyCents: 0,
         lastHeartbeatAt: null,

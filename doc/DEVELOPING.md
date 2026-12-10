@@ -714,3 +714,4 @@ tests are the source of truth.
 | Agent deliverables | [AGENT-ARTIFACTS.md](AGENT-ARTIFACTS.md) |
 | Missions (experimental planning) | [MISSIONS.md](MISSIONS.md) |
 | Rate cards and the OpenRouter price list | [model-pricing.md](model-pricing.md) |
+| Credits, Orqestra's key and a workspace's own key | [CREDITS.md](CREDITS.md) |

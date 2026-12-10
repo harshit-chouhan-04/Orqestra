@@ -1,0 +1,5 @@
+-- paperclip:migration-compat online_compatible: credit_ledger_entries is new in 0525 and nothing in the previous release writes it, so replacing its cost-event index cannot break an older writer; cost_events.paid_by has a constant default, so rows the previous release writes get 'unknown', which the check allows.
+DROP INDEX "credit_ledger_entries_cost_event_uq";--> statement-breakpoint
+ALTER TABLE "cost_events" ADD COLUMN "paid_by" text DEFAULT 'unknown' NOT NULL;--> statement-breakpoint
+CREATE UNIQUE INDEX "credit_ledger_entries_cost_event_usage_uq" ON "credit_ledger_entries" USING btree ("cost_event_id") WHERE "credit_ledger_entries"."kind" = 'usage';--> statement-breakpoint
+ALTER TABLE "cost_events" ADD CONSTRAINT "cost_events_paid_by_check" CHECK ("cost_events"."paid_by" in ('platform', 'workspace', 'subscription', 'unknown'));

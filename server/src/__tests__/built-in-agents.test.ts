@@ -48,6 +48,8 @@ import {
 } from "../services/built-in-agents.ts";
 import { readBuiltInAgentMarker, withBuiltInAgentMarker } from "../lib/built-in-agent-metadata.ts";
 import { issueThreadInteractionService } from "../services/issue-thread-interactions.ts";
+import { instanceSettingsService } from "../services/instance-settings.ts";
+import { agentHarnessType } from "@paperclipai/shared";
 
 const embeddedPostgresSupport = await getEmbeddedPostgresTestSupport();
 const describeEmbeddedPostgres = embeddedPostgresSupport.supported ? describe : describe.skip;
@@ -214,6 +216,59 @@ describeEmbeddedPostgres("built-in agents", () => {
     });
     return companyId;
   }
+
+  describe("personal workspaces on Orqestra's key", () => {
+    async function seedPersonalWorkspace() {
+      const companyId = await seedCompany({ requireApproval: false });
+      await db.update(companies).set({ personalOwnerUserId: `owner-${companyId}` }).where(eq(companies.id, companyId));
+      return companyId;
+    }
+    async function setCredits(credits: Record<string, unknown>) {
+      await instanceSettingsService(db).updateGeneral({ credits } as never);
+    }
+    afterEach(async () => {
+      await setCredits({ enabled: false, platformModels: [] });
+    });
+
+    it("runs new built-in agents in a personal workspace through the platform proxy on the first allowed model", async () => {
+      await setCredits({ enabled: true, platformModels: ["openrouter/openai/gpt-oss-120b", "openrouter/openai/gpt-oss-20b"] });
+      const companyId = await seedPersonalWorkspace();
+      for (const key of ["strategist", "summarizer"]) {
+        const state = await builtInAgentService(db).ensure(companyId, key);
+        const agent = await agentService(db).getById(state.agentId!);
+        expect(agentHarnessType(agent!.adapterType, agent!.adapterConfig)).toBe("opencode_local");
+        expect(agent).toMatchObject({
+          adapterConfig: expect.objectContaining({ model: "openrouter/openai/gpt-oss-120b" }),
+          runtimeConfig: expect.objectContaining({ platformInference: true }),
+        });
+      }
+    });
+
+    it("keeps the usual default for other companies and while credits are off", async () => {
+      await setCredits({ enabled: true, platformModels: ["openrouter/openai/gpt-oss-120b"] });
+      const team = await seedCompany({ requireApproval: false });
+      const teamAgent = await agentService(db).getById((await builtInAgentService(db).ensure(team, "summarizer")).agentId!);
+      expect(agentHarnessType(teamAgent!.adapterType, teamAgent!.adapterConfig)).toBe("claude_local");
+      expect(teamAgent?.runtimeConfig).not.toHaveProperty("platformInference");
+
+      await setCredits({ enabled: false, platformModels: ["openrouter/openai/gpt-oss-120b"] });
+      const personal = await seedPersonalWorkspace();
+      const personalAgent = await agentService(db).getById((await builtInAgentService(db).ensure(personal, "summarizer")).agentId!);
+      expect(agentHarnessType(personalAgent!.adapterType, personalAgent!.adapterConfig)).toBe("claude_local");
+      expect(personalAgent?.runtimeConfig).not.toHaveProperty("platformInference");
+    });
+
+    it("keeps an adapter the caller chose", async () => {
+      await setCredits({ enabled: true, platformModels: ["openrouter/openai/gpt-oss-120b"] });
+      const companyId = await seedPersonalWorkspace();
+      const state = await builtInAgentService(db).ensure(companyId, "summarizer", {
+        adapterType: "claude_local", adapterConfig: { model: "claude-haiku-4-5" },
+      });
+      const agent = await agentService(db).getById(state.agentId!);
+      expect(agentHarnessType(agent!.adapterType, agent!.adapterConfig)).toBe("claude_local");
+      expect(agent?.runtimeConfig).not.toHaveProperty("platformInference");
+    });
+  });
 
   it("validates the static registry and rejects invalid definitions", () => {
     const definitions = listBuiltInAgentDefinitions();

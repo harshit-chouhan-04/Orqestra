@@ -27,6 +27,10 @@ import { ConnectionStatusBanner } from "./components/ConnectionStatusBanner";
 import { PageLoadTracker } from "./components/PageLoadTracker";
 import { ShellConfigurationGate } from "./components/ShellConfigurationGate";
 import { PaperclipLoading } from "./components/AnimatedPaperclipIcon";
+import { useQuery } from "@tanstack/react-query";
+import { healthApi } from "./api/health";
+import { queryKeys } from "./lib/queryKeys";
+import { AdminHome } from "./pages/AdminHome";
 import { QueryErrorState } from "./components/QueryView";
 import { AGENT_FILTER_TABS } from "./lib/agent-filter-tabs";
 import { useCombinedInboxTasksEnabled } from "./hooks/useCombinedInboxTasksEnabled";
@@ -541,17 +545,7 @@ function LegacySettingsRedirect() {
     companies[0] ??
     null;
 
-  if (!targetCompany) {
-    if (
-      shouldRedirectCompanylessRouteToOnboarding({
-        pathname: location.pathname,
-        hasCompanies: false,
-      })
-    ) {
-      return <Navigate to="/onboarding" replace />;
-    }
-    return <NoCompaniesStartPage />;
-  }
+  if (!targetCompany) return <CompanylessLanding />;
 
   const normalizedPath = filterHiddenInstanceSettingsPath(
     normalizeRememberedInstanceSettingsPath(
@@ -668,7 +662,12 @@ function CompanyRootRedirect() {
   const { companies, selectedCompany, loading } = useCompany();
   const location = useLocation();
   const home = useCompanyHomePath();
+  const health = useQuery({ queryKey: queryKeys.health, queryFn: () => healthApi.get() });
 
+  // The admin host opens on the admin home: only instance admins get past its
+  // access gate, and running the instance starts from the workspace list.
+  if (health.data?.adminApp) return <Navigate to="/admin" replace />;
+  if (health.isLoading) return <PaperclipLoading />;
   if (!loading && home.error) {
     return <QueryErrorState error={home.error} size="page" action="load your settings" onRetry={home.retry} />;
   }
@@ -677,17 +676,7 @@ function CompanyRootRedirect() {
   }
 
   const targetCompany = selectedCompany ?? companies[0] ?? null;
-  if (!targetCompany) {
-    if (
-      shouldRedirectCompanylessRouteToOnboarding({
-        pathname: location.pathname,
-        hasCompanies: false,
-      })
-    ) {
-      return <Navigate to="/onboarding" replace />;
-    }
-    return <NoCompaniesStartPage />;
-  }
+  if (!targetCompany) return <CompanylessLanding />;
 
   return <Navigate to={`/${targetCompany.issuePrefix}${home.path}`} replace />;
 }
@@ -722,17 +711,7 @@ function UnprefixedBoardRedirect() {
   }
 
   const targetCompany = selectedCompany ?? companies[0] ?? null;
-  if (!targetCompany) {
-    if (
-      shouldRedirectCompanylessRouteToOnboarding({
-        pathname: location.pathname,
-        hasCompanies: false,
-      })
-    ) {
-      return <Navigate to="/onboarding" replace />;
-    }
-    return <NoCompaniesStartPage />;
-  }
+  if (!targetCompany) return <CompanylessLanding />;
 
   return (
     <Navigate
@@ -740,6 +719,22 @@ function UnprefixedBoardRedirect() {
       replace
     />
   );
+}
+
+/**
+ * Where someone with no company lands. On the admin host (a consumer app is
+ * configured) an instance admin runs the instance without an organization of
+ * their own, so they get the admin home, never the onboarding wizard.
+ */
+function CompanylessLanding() {
+  const location = useLocation();
+  const health = useQuery({ queryKey: queryKeys.health, queryFn: () => healthApi.get() });
+  if (health.isLoading) return <PaperclipLoading />;
+  if (health.data?.adminApp) return <AdminHome />;
+  if (shouldRedirectCompanylessRouteToOnboarding({ pathname: location.pathname, hasCompanies: false })) {
+    return <Navigate to="/onboarding" replace />;
+  }
+  return <NoCompaniesStartPage />;
 }
 
 function NoCompaniesStartPage() {
@@ -829,6 +824,7 @@ export function App() {
           <Route element={<ShellConfigurationGate loaded={streamlinedUiLoaded} allowPendingTaskDetail={classicStreamlinedUiLoaded && !coordinatorWorkspaceLoaded} />}>
           <Route index element={<CompanyRootRedirect />} />
           <Route path="onboarding" element={<OnboardingRoutePage />} />
+          <Route path="admin" element={<AdminHome />} />
           <Route path="instance" element={<LegacySettingsRedirect />} />
           <Route path="instance/settings" element={<LegacySettingsRedirect />} />
           <Route path="instance/settings/*" element={<LegacySettingsRedirect />} />

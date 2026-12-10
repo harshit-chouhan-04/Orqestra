@@ -126,6 +126,7 @@ export const STOP_COPY: Record<MissionStopCode, string> = {
   role_agent_unavailable: "A team member can't take work right now (paused, removed or not approved).",
   role_hire_failed: "A specialist could not be added to your team. Try again.",
   execution_budget_reached: "Work reached your spending limit and is paused. Raise the limit to continue; work picks up on its own.",
+  credits_exhausted: "Paused: out of credits. It continues when you have credits again. Ask your administrator to add credits.",
   node_cancelled: "A step was cancelled. Reopen it, then try again.",
   verification_failed: "A check found a problem with the work. Review that step, reopen it when it's fixed, then try again.",
   stalled: "Nothing moved for a long time. Check the steps, then try again.",

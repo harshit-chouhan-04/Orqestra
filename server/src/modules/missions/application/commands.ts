@@ -100,6 +100,10 @@ export function resumeMission(uow: MissionUnitOfWork, input: CommandInput & { pl
       throw new MissionError("conflict", "mission_resume_via_budget_incident",
         "Raise the execution budget from the project's budget incident; the mission resumes on its own");
     }
+    if (mission.stopCode === "credits_exhausted") {
+      throw new MissionError("conflict", "mission_resume_via_credits",
+        "This mission resumes on its own once the workspace has credits again");
+    }
     const patch: MissionPatch = { phase: target, stopCode: null, resumePhase: null, ...clearedStep };
     if (input.planningBudgetCents !== undefined && input.planningBudgetCents !== mission.planningBudgetCents) {
       if (!input.canManageBudgets) throw new MissionError("forbidden", "mission_budget_permission", "Changing the planning budget needs budget permission");

@@ -6,6 +6,7 @@ import { receiptFingerprint } from "./receipt-fingerprint.js";
 import { logActivity, type ActivityPublication } from "./activity-log.js";
 import { queueBudgetEvaluation } from "./budget-evaluation-work.js";
 import { DELIVERY_QUEUES, notifyDeliveryWork } from "./delivery-work-notifications.js";
+import { chargeCreditCorrection } from "./credits.js";
 
 export interface CostCorrectionInput {
   companyId: string;
@@ -79,6 +80,8 @@ export async function applyCostCorrectionInTransaction(tx: Db, publications: Act
     } } : {}),
     costStatus: input.costStatus ?? (input.pricing.source === "rate_card" ? "estimated" : "reported"), pricingProvenance: input.pricing,
   }).where(and(eq(costEvents.id, eventId), eq(costEvents.companyId, companyId))).returning();
+  // Credits: a charged row moves to the corrected amount, at its original rate.
+  await chargeCreditCorrection(tx, { companyId, costEventId: eventId, adjustmentId: adjustment.id, correctedCents });
   await queueBudgetEvaluation(tx, { companyId, agentId: updated.agentId, projectId: updated.projectId });
   await logActivity(tx, { companyId, actorType: input.actorId === "cost_accounting" ? "system" : "user", actorId: input.actorId,
     action: "accounting.charge_corrected", entityType: "cost_event", entityId: eventId,

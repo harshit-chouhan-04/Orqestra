@@ -60,8 +60,14 @@ import {
   type PreparedCloudSponsoredFastResponse,
 } from "./cloud-fast-response-key-store.js";
 import { logger } from "../middleware/logger.js";
+import { PLATFORM_FAST_RESPONSE_PROVIDER, platformFastResponseModel, platformOpenRouterAccess } from "./platform-inference-proxy.js";
+import { creditsAdmissionBlock } from "./credits.js";
 import { queuedCommentIdsFromRunContext } from "../lib/queued-comment-context.js";
 import { firstTurnClaimedCommentIds } from "./native-runtime/first-turn-queued-input.js";
+
+function isPlatformProvider(provider: string | null | undefined): boolean {
+  return provider === PLATFORM_FAST_RESPONSE_PROVIDER;
+}
 
 function isCloudSponsoredProvider(provider: string | null | undefined): boolean {
   return provider === CLOUD_SPONSORED_FAST_RESPONSE_PROVIDER;
@@ -322,10 +328,11 @@ export async function enqueueFastResponse(
         } else {
           if (
             source.sponsored ||
-            !(await (await getCloudTrialController()).isCloudTrialFastResponseEligible(
-              dbTx,
-              source.companyId,
-            ))
+            (!(await platformFastResponseModel(dbTx, source.companyId, env)) &&
+              !(await (await getCloudTrialController()).isCloudTrialFastResponseEligible(
+                dbTx,
+                source.companyId,
+              )))
           ) {
             return;
           }
@@ -401,13 +408,16 @@ export async function fastResponseSourceCurrent(
       .select({ companyId: companyFastResponses.companyId })
       .from(companyFastResponses)
       .where(eq(companyFastResponses.companyId, request.companyId));
+    if (config || request.sponsored) return false;
+    // An unclaimed request has no provider yet: either server-held key may serve it.
+    const onPlatform = await platformFastResponseModel(tx, request.companyId, env);
     if (
-      config ||
-      request.sponsored ||
-      !(await (await getCloudTrialController()).isCloudTrialFastResponseEligible(
-        tx,
-        request.companyId,
-      ))
+      !onPlatform &&
+      (isPlatformProvider(request.provider) ||
+        !(await (await getCloudTrialController()).isCloudTrialFastResponseEligible(
+          tx,
+          request.companyId,
+        )))
     ) {
       return false;
     }
@@ -589,6 +599,18 @@ export function fastResponseService(
         return { ...row, provider: row.provider as AiProvider };
       }
     }
+    const platformModel = await platformFastResponseModel(db, companyId, env);
+    if (platformModel) {
+      return {
+        companyId,
+        enabled: true,
+        connectionId: null,
+        grantId: null,
+        provider: "openrouter",
+        model: platformModel,
+        allowSponsored: false,
+      };
+    }
     const cloudTrialController = await getCloudTrialController();
     const cloudTrialEligible = await cloudTrialController.isCloudTrialFastResponseEligible(
       db,
@@ -700,6 +722,7 @@ export function fastResponseService(
     let config: typeof companyFastResponses.$inferSelect | undefined;
     let usingCloudTrial = false;
     let cloudTrialModel: string | null = null;
+    let platformModel: string | null = null;
     if (usingCloudSponsored) {
       if (request.connectionId || request.grantId) {
         throw forbidden("configuration_changed");
@@ -716,7 +739,22 @@ export function fastResponseService(
         .from(companyFastResponses)
         .where(eq(companyFastResponses.companyId, request.companyId));
       [config] = await (lockConfiguration ? configQuery.for("share") : configQuery);
-      usingCloudTrial = !config;
+      // A personal workspace with no setup of its own replies on Orqestra's
+      // key while credits are on; otherwise the Cloud trial may apply.
+      platformModel = config ? null : await platformFastResponseModel(tx, request.companyId, env);
+      if (platformModel) {
+        if (request.connectionId || request.grantId) {
+          throw forbidden("configuration_changed");
+        }
+        if (request.sponsored) {
+          throw forbidden("sponsorship_disabled");
+        }
+        if ((request.model && request.model !== platformModel)
+          || (request.provider && !isPlatformProvider(request.provider))) {
+          throw forbidden("configuration_changed");
+        }
+      }
+      usingCloudTrial = !config && !platformModel;
       if (usingCloudTrial) {
         if (request.connectionId || request.grantId) {
           throw forbidden("configuration_changed");
@@ -737,7 +775,7 @@ export function fastResponseService(
         if (!eligible) {
           throw unprocessable("disabled");
         }
-      } else {
+      } else if (config) {
         if (
           !experimentalEnabled ||
           !config!.enabled ||
@@ -828,6 +866,14 @@ export function fastResponseService(
         mode: "cloud_sponsored" as const,
         model: request.model ?? cloudFastResponseKeyStore.getCachedModel(),
         provider: CLOUD_SPONSORED_FAST_RESPONSE_PROVIDER,
+        issue,
+      };
+    }
+    if (platformModel) {
+      return {
+        mode: "platform" as const,
+        model: platformModel,
+        provider: PLATFORM_FAST_RESPONSE_PROVIDER as AiProvider,
         issue,
       };
     }
@@ -1024,8 +1070,9 @@ export function fastResponseService(
             ...links,
             heartbeatRunId: null,
             idempotencyKey: `fast-response:${request.id}`,
-            provider: request.provider!,
-            biller: request.provider!,
+            // The request is marked as ours; its cost row names the real provider.
+            provider: isPlatformProvider(request.provider) ? "openrouter" : request.provider!,
+            biller: isPlatformProvider(request.provider) ? "openrouter" : request.provider!,
             model: request.model!,
             billingType: "metered_api",
             costStatus: receipt.costStatus,
@@ -1041,6 +1088,7 @@ export function fastResponseService(
             actorType: request.responsibleUserId ? "user" : "system",
             actorId: request.responsibleUserId ?? "paperclip-fast-response",
           },
+          isPlatformProvider(request.provider) ? { paidBy: "platform" } : {},
         );
         const finishedAt = new Date();
         if (request.deliveryId) await notifyChatResponseAvailability(tx, { companyId: request.companyId, deliveryId: request.deliveryId });
@@ -1090,6 +1138,7 @@ export function fastResponseService(
       metadata: AiConnectionMetadata;
     let cloudTrial: PreparedCloudTrialFastResponse | null = null;
     let cloudSponsored: PreparedCloudSponsoredFastResponse | null = null;
+    let platformFetch: typeof fetch | null = null;
     let secretId: string | undefined,
       secret: typeof companySecrets.$inferSelect | undefined;
     try {
@@ -1187,6 +1236,12 @@ export function fastResponseService(
         }
         credential = cloudSponsored.credential;
         metadata = cloudSponsored.metadata;
+      } else if (selected.mode === "platform") {
+        const access = platformOpenRouterAccess(env);
+        if (!access) throw new Error("disabled");
+        credential = access.credential;
+        platformFetch = access.fetch;
+        metadata = { provider: "openrouter", method: "api_key" } as AiConnectionMetadata;
       } else if (selected.mode === "cloud_trial") {
         cloudTrial = await (await getCloudTrialController()).prepareCloudTrialFastResponse(
           db,
@@ -1280,6 +1335,8 @@ export function fastResponseService(
           }
         } else if (selected.mode === "cloud_sponsored") {
           if (current.mode !== "cloud_sponsored") return null;
+        } else if (selected.mode === "platform") {
+          if (current.mode !== "platform" || current.model !== selected.model) return null;
         } else if (
           current.mode !== "cloud_trial" ||
           current.model !== cloudTrial?.model
@@ -1327,6 +1384,10 @@ export function fastResponseService(
               return null;
           }
         }
+        // A quick reply on Orqestra's key needs credits, like any platform work.
+        if (current.mode === "platform" && await creditsAdmissionBlock(tx, request.companyId, {
+          reservationCents: unitsToCents(amount), excludeFastResponseRequestId: request.id,
+        })) return null;
         const [claimed] = await tx
           .update(fastResponseRequests)
           .set({
@@ -1402,7 +1463,9 @@ export function fastResponseService(
         ? await providerCall(providerInput, { fetch: cloudSponsored.fetch })
         : cloudTrial
           ? await providerCall(providerInput, { fetch: cloudTrial.fetch })
-          : await providerCall(providerInput);
+          : platformFetch
+            ? await providerCall(providerInput, { fetch: platformFetch })
+            : await providerCall(providerInput);
     } catch {
       outcome = {
         errorCode: "provider_failed",

@@ -86,6 +86,13 @@ function parseProviderConfig(
   return Object.keys(providers).length > 0 ? providers : null;
 }
 
+/** Only the run's own env carries the proxy: it is scoped to one run. */
+function readMeteredOpenRouterProxy(env: Record<string, string>): { url: string; token: string } | null {
+  const url = env.PAPERCLIP_OPENROUTER_PROXY_URL?.trim();
+  const token = env.PAPERCLIP_OPENROUTER_PROXY_TOKEN?.trim();
+  return url && token ? { url, token } : null;
+}
+
 function parseConfiguredModelRef(raw: unknown): { provider: string; model: string } | null {
   if (typeof raw !== "string") return null;
   const trimmed = raw.trim();
@@ -241,6 +248,25 @@ export async function prepareOpenCodeRuntimeConfig(input: {
   }
   nextProvider = attributeOpenCodeProviders(mergeConfigObjects(nextProvider,
     isPlainObject(inlineConfig?.provider) ? inlineConfig.provider : {}));
+  // A run on Orqestra's key gets a run-scoped proxy address and token, never the
+  // key itself. Applied after every merge so no operator or inline setting can
+  // send those calls past the proxy, which meters and limits them.
+  const meteredProxy = readMeteredOpenRouterProxy(input.env);
+  let pinnedSmallModel: string | null = null;
+  if (meteredProxy) {
+    const openrouter = isPlainObject(nextProvider.openrouter) ? nextProvider.openrouter : {};
+    const options = isPlainObject(openrouter.options) ? openrouter.options : {};
+    nextProvider = {
+      ...nextProvider,
+      openrouter: { ...openrouter, options: { ...options, baseURL: meteredProxy.url, apiKey: meteredProxy.token } },
+    };
+    notes.push("Routed OpenRouter calls through Orqestra's metered proxy.");
+    // OpenCode's helper calls (titles, summaries) otherwise use a default model
+    // the proxy would refuse, which aborts the run.
+    if (configuredModel?.provider === "openrouter") {
+      pinnedSmallModel = `openrouter/${configuredModel.model}`;
+    }
+  }
   if (Object.keys(nextProvider).length > 0) {
     nextConfig.provider = nextProvider;
   }
@@ -255,7 +281,11 @@ export async function prepareOpenCodeRuntimeConfig(input: {
   if (smallModel) {
     nextConfig.small_model = smallModel;
     notes.push(`Pinned OpenCode small_model to ${smallModel}.`);
+  } else if (pinnedSmallModel) {
+    nextConfig.small_model = pinnedSmallModel;
+    notes.push(`Pinned OpenCode small_model to the run's model, ${pinnedSmallModel}.`);
   }
+  const inlineSmallModel = smallModel || pinnedSmallModel;
   await fs.writeFile(runtimeConfigPath, `${JSON.stringify(nextConfig, null, 2)}\n`, "utf8");
   if (input.sandboxToolOomPreference) {
     try {
@@ -271,7 +301,12 @@ export async function prepareOpenCodeRuntimeConfig(input: {
       ...aliasedEnv,
       XDG_CONFIG_HOME: runtimeConfigHome,
       ...(inlineContent ? { OPENCODE_CONFIG_CONTENT: inlineConfig
-        ? JSON.stringify({ ...inlineConfig, provider: nextProvider }) : inlineContent } : {}),
+        ? JSON.stringify({
+          ...inlineConfig,
+          provider: nextProvider,
+          // Inline config outranks opencode.json, so a proxied run pins it here too.
+          ...(meteredProxy && inlineSmallModel ? { small_model: inlineSmallModel } : {}),
+        }) : inlineContent } : {}),
     },
     notes,
     cleanup: async () => {

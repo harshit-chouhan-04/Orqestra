@@ -1,3 +1,6 @@
+import { CreditsPanel } from "@/components/CreditBalance";
+import { TeamMembersPanel } from "@/components/TeamPanels";
+import { ModelKeyPanel } from "@/components/ModelKeyPanel";
 import { useEffect, useId, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Moon, Sun } from "lucide-react";
@@ -199,12 +202,29 @@ function Account() {
 }
 
 export function OrqestraSettings() {
-  const { companyId: selectedCompanyId } = useWorkspace();
+  const { companyId: selectedCompanyId, kind, role } = useWorkspace();
+  const isTeam = kind === "team";
+  // In a team only owners and admins manage the model key; the server enforces it too.
+  const canManageKey = !isTeam || role === "owner" || role === "admin";
   return (
     <OrqestraFrame title="Settings">
       <OrqestraHeading title="Settings" />
       {selectedCompanyId ? (
         <div className="orq-reading space-y-10">
+          {isTeam ? (
+            <section id="members" aria-labelledby="orq-settings-members" className="scroll-mt-6 space-y-4 rounded-2xl border border-orq-border bg-orq-raised p-5 sm:p-6">
+              <h2 id="orq-settings-members" className="orq-display text-xl font-semibold text-orq-ink">Members</h2>
+              <TeamMembersPanel />
+            </section>
+          ) : null}
+          <section id="credits" aria-labelledby="orq-settings-credits" className="scroll-mt-6 space-y-4 rounded-2xl border border-orq-border bg-orq-raised p-5 sm:p-6">
+            <h2 id="orq-settings-credits" className="orq-display text-xl font-semibold text-orq-ink">Credits</h2>
+            <CreditsPanel />
+          </section>
+          {canManageKey ? <section id="model-key" aria-labelledby="orq-settings-model-key" className="scroll-mt-6 space-y-4 rounded-2xl border border-orq-border bg-orq-raised p-5 sm:p-6">
+            <h2 id="orq-settings-model-key" className="orq-display text-xl font-semibold text-orq-ink">Model key</h2>
+            <ModelKeyPanel companyId={selectedCompanyId} />
+          </section> : null}
           <section aria-labelledby="orq-settings-spending" className="space-y-4 rounded-2xl border border-orq-border bg-orq-raised p-5 sm:p-6">
             <h2 id="orq-settings-spending" className="orq-display text-xl font-semibold text-orq-ink">Spending</h2>
             <SpendingSettings companyId={selectedCompanyId} />

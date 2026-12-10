@@ -43,6 +43,7 @@ function mission(overrides: Partial<MissionView> = {}): MissionView {
     createdAt: "2026-12-01T00:00:00.000Z",
     updatedAt: "2026-12-02T00:00:00.000Z",
     prompt: "Plan a month of posts for my bakery",
+    creditsUsedMicro: null,
     goalId: "g1",
     projectMode: "created",
     resumePhase: null,
