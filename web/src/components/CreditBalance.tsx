@@ -80,7 +80,7 @@ export function CreditBalance() {
 
 /** Settings → Credits: the balance and the history, newest first. */
 export function CreditsPanel() {
-  const { companyId } = useWorkspace();
+  const { companyId, kind } = useWorkspace();
   const credits = useCredits();
   const history = useInfiniteQuery({
     queryKey: queryKeys.credits.ledger(companyId),
@@ -105,7 +105,9 @@ export function CreditsPanel() {
         <p className="text-sm text-orq-ink-muted">{creditValueLine(credits.data.creditValueUsdCents)}. Work uses credits as it runs.</p>
         {low ? (
           <p className="rounded-lg bg-orq-warn-soft px-3 py-2 text-sm text-orq-warn">
-            You're running low. When credits run out, new work can't start until you have more. Ask your administrator for more credits.
+            {kind === "team"
+              ? "The team is running low. When credits run out, new work can't start until it has more. Anyone in the team can move credits in below."
+              : "You're running low. When credits run out, new work can't start until you have more. Ask your administrator for more credits."}
           </p>
         ) : null}
       </div>
