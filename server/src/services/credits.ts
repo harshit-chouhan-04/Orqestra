@@ -7,7 +7,6 @@ import {
   formatMicroCredits,
   resolveCreditsSettings,
   type CompanyCreditsResponse,
-  type CreditTransferResponse,
   type CreditLedgerKind,
   type CreditLedgerPage,
   type CreditRate,
@@ -329,47 +328,6 @@ export function creditsService(db: Db) {
         note: input.note,
       });
       return { balanceMicro: (await creditBalanceMicro(db, companyId)).toString() };
-    },
-
-    /**
-     * Moves credits between two workspaces (SaaS step 3): a `transfer_out` in
-     * one and a `transfer_in` in the other, in one transaction, under one key.
-     * A lock on the source makes concurrent moves check the balance in turn,
-     * so they cannot together spend more than it holds. The route decides who
-     * may move what.
-     */
-    async transfer(input: {
-      fromCompanyId: string; toCompanyId: string; amountCredits: number; requestId: string;
-      userId: string; fromName: string; toName: string;
-    }): Promise<CreditTransferResponse> {
-      const amountMicro = creditsToMicro(input.amountCredits);
-      const key = `transfer:${input.requestId}`;
-      const moved = await db.transaction(async (tx) => {
-        await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`paperclip:credits-transfer:${input.fromCompanyId}`}, 0))`);
-        const [done] = await tx.select({ id: creditLedgerEntries.id }).from(creditLedgerEntries).where(and(
-          eq(creditLedgerEntries.companyId, input.fromCompanyId), eq(creditLedgerEntries.idempotencyKey, key)));
-        if (done) return false;
-        const balance = await creditBalanceMicro(tx, input.fromCompanyId);
-        if (balance < amountMicro) {
-          throw unprocessable(`Your workspace has ${formatMicroCredits(balance < 0n ? 0n : balance)} credits, so it cannot move ${formatMicroCredits(amountMicro)}.`, {
-            code: "insufficient_credits", balanceMicro: balance.toString(),
-          });
-        }
-        await writeCreditEntry(tx, {
-          companyId: input.fromCompanyId, kind: "transfer_out", amountMicro: -amountMicro, idempotencyKey: key,
-          createdByUserId: input.userId, note: `Moved to ${input.toName}`,
-        });
-        await writeCreditEntry(tx, {
-          companyId: input.toCompanyId, kind: "transfer_in", amountMicro, idempotencyKey: key,
-          createdByUserId: input.userId, note: `Moved from ${input.fromName}`,
-        });
-        return true;
-      });
-      return {
-        fromBalanceMicro: (await creditBalanceMicro(db, input.fromCompanyId)).toString(),
-        toBalanceMicro: (await creditBalanceMicro(db, input.toCompanyId)).toString(),
-        moved,
-      };
     },
   };
 }

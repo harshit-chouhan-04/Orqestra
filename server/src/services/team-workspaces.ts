@@ -1,5 +1,5 @@
 import { and, asc, eq, inArray, isNotNull, or, sql } from "drizzle-orm";
-import { authUsers, companies, companyMemberships, type Db } from "@paperclipai/db";
+import { authUsers, companies, companyMemberships, heartbeatRuns, type Db } from "@paperclipai/db";
 import {
   resolveSignupSettings,
   TEAM_ROLES,
@@ -30,7 +30,7 @@ export function teamWorkspaceService(db: Db) {
 
   async function teamsCreatedBy(userId: string, dbOrTx: Pick<Db, "select"> = db): Promise<number> {
     const [row] = await dbOrTx.select({ count: sql<number>`count(*)::int` }).from(companies)
-      .where(eq(companies.teamCreatorUserId, userId));
+      .where(and(eq(companies.teamCreatorUserId, userId), inArray(companies.status, ["active", "paused"])));
     return row?.count ?? 0;
   }
 
@@ -112,17 +112,21 @@ export function teamWorkspaceService(db: Db) {
    */
   async function membershipIn(companyId: string, userId: string) {
     const [row] = await db
-      .select({ memberId: companyMemberships.id, role: companyMemberships.membershipRole, team: companies.teamCreatorUserId })
+      .select({
+        memberId: companyMemberships.id, role: companyMemberships.membershipRole,
+        team: companies.teamCreatorUserId, name: companies.name,
+      })
       .from(companyMemberships)
       .innerJoin(companies, eq(companies.id, companyMemberships.companyId))
       .where(and(
         eq(companyMemberships.companyId, companyId),
+        inArray(companies.status, ["active", "paused"]),
         eq(companyMemberships.principalType, "user"),
         eq(companyMemberships.principalId, userId),
         eq(companyMemberships.status, "active"),
       ));
     if (!row?.team) throw notFound("Team not found");
-    return { memberId: row.memberId, role: teamRole(row.role) };
+    return { memberId: row.memberId, role: teamRole(row.role), name: row.name };
   }
 
   async function targetIn(companyId: string, memberId: string) {
@@ -218,5 +222,25 @@ export function teamWorkspaceService(db: Db) {
     await log(companyId, userId, "team.left", you.memberId, { principalId: userId });
   }
 
-  return { listForUser, create, teamsCreatedBy, members, setRole, remove, leave };
+  /**
+   * An owner deletes the team: it is archived, not erased, so its history and
+   * ledger stay for admins. Refused while work is running. Credits left in it
+   * stay with it: nothing moves to anyone's workspace.
+   */
+  async function remove_(companyId: string, userId: string): Promise<void> {
+    const you = await membershipIn(companyId, userId);
+    if (you.role !== "owner") throw forbidden("Only a team owner can delete the team", { code: "team_owner_required" });
+    const [busy] = await db.select({ id: heartbeatRuns.id }).from(heartbeatRuns).where(and(
+      eq(heartbeatRuns.companyId, companyId), inArray(heartbeatRuns.status, ["queued", "running", "scheduled_retry"]))).limit(1);
+    if (busy) {
+      throw conflict("Work is still running in this team. Wait for it to finish, then delete the team.", { code: "team_busy" });
+    }
+    await companyService(db).archive(companyId, { actorType: "user", actorId: userId, agentId: null, runId: null });
+    await logActivity(db, {
+      companyId, actorType: "user", actorId: userId, action: "team.deleted", entityType: "company", entityId: companyId,
+      details: { name: you.name },
+    });
+  }
+
+  return { listForUser, create, teamsCreatedBy, members, setRole, remove, leave, delete: remove_ };
 }

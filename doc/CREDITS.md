@@ -35,21 +35,19 @@ Orqestra's key. See [DEPLOYMENT-MODES.md](DEPLOYMENT-MODES.md).
 - Each workspace has an append-only ledger, `credit_ledger_entries`. The balance is the
   sum of its entries.
 - Amounts are micro-credits: one credit is 1,000,000.
-- Entry kinds: `grant`, `usage`, `fee`, `adjustment`, and `transfer_out` / `transfer_in`
-  for credits moved into a team. Purchases, plan refills and refunds are reserved for a
-  later step.
+- Entry kinds: `grant`, `usage`, `fee` and `adjustment`. Purchases, plan refills and
+  refunds are reserved for a later step. `transfer_out` / `transfer_in` are kept only so
+  entries from an early build still read; nothing writes them now.
 - Each entry has an idempotency key that is unique in its workspace. A replay writes
-  nothing. The keys are `signup-grant`, `usage:<costEventId>`, `fee:run:<runId>` and
-  `transfer:<requestId>`. A move writes its two entries in one transaction, one in each
-  workspace, under the same key.
+  nothing. The keys are `signup-grant`, `usage:<costEventId>` and `fee:run:<runId>`.
 
 ## Teams
 
 A team (see `doc/plans/2026-12-10-orqestra-saas-step3-teams.md`) has its own balance and
 runs on Orqestra's key the same way a personal workspace does. It gets no starting grant.
-A member moves credits into it from their own personal workspace. A lock on the source
-workspace makes moves that arrive at once check the balance one after another, so
-together they never spend more than the balance holds.
+A team is topped up on its own: for now an administrator adds credits with **Adjust
+credits** on the admin home. Credits never move between a personal workspace and a
+team, in either direction. A deleted team keeps its balance; nothing is refunded.
 
 ## What is charged
 
@@ -103,7 +101,6 @@ Until payments exist, people who run out are told to ask their administrator.
 | `GET /companies/:id/credits/ledger?cursor=` | members | Entries, newest first, with the request each belongs to. |
 | `POST /companies/:id/credits/adjustments` | instance admins | `{ amountCredits, note }`. |
 | `GET /companies/:id/model-key` | members | The workspace's own key, its state and the run fee. |
-| `POST /companies/:id/credits/transfers` | the workspace's owner | `{ toCompanyId, amountCredits, requestId }`: move credits from your personal workspace into a team you belong to. |
 | `GET /instance/workspaces` | instance admins | Every workspace: kind, owner, balance, request count. |
 
 Adding and removing the own key use the AI connection routes:

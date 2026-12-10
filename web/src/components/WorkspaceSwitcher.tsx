@@ -60,7 +60,7 @@ export function CreateTeamDialog({ open, onOpenChange }: { open: boolean; onOpen
             <DialogTitle>Create a team</DialogTitle>
             <DialogDescription>
               A team is a shared workspace. You can invite people to it, and its requests are visible to everyone in it.
-              A team starts with no credits. You can move credits into it from your own workspace.
+              A team starts with no credits and has its own balance. Ask your administrator to add credits to it.
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-1.5">

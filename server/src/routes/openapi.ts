@@ -1511,12 +1511,12 @@ const BOARD_ONLY_OPERATIONS = new Set([
   "POST /api/me/workspace/ensure",
   "GET /api/me/workspaces",
   // Moving credits needs a signed-in person (routes/credits.ts).
-  "POST /api/companies/{companyId}/credits/transfers",
   "POST /api/me/workspaces/teams",
   "GET /api/me/workspaces/{companyId}/members",
   "PATCH /api/me/workspaces/{companyId}/members/{memberId}",
   "POST /api/me/workspaces/{companyId}/members/{memberId}/remove",
   "POST /api/me/workspaces/{companyId}/leave",
+  "POST /api/me/workspaces/{companyId}/delete",
   // Mission writes need a board member (boardScope with write in routes/missions.ts).
   "PUT /api/companies/{companyId}/mission-settings",
   "POST /api/companies/{companyId}/missions",
@@ -7844,20 +7844,6 @@ registry.registerPath({
 });
 
 registry.registerPath({
-  method: "post",
-  path: "/api/companies/{companyId}/credits/transfers",
-  tags: ["credits"],
-  summary: "Move credits from your personal workspace into a team",
-  description: "companyId is the caller's own personal workspace. toCompanyId must be a team the caller is an active member of (404 otherwise). The same requestId never moves credits twice: a repeat answers 200 with moved false. Answers 422 with code insufficient_credits when the balance is too low. Logged as company.credits.transferred in both workspaces.",
-  request: { body: jsonBody(z.object({ toCompanyId: z.string().uuid(), amountCredits: z.number().positive(), requestId: z.string().uuid() }).strict()) },
-  responses: {
-    200: r.ok(z.object({ fromBalanceMicro: creditAmountMicro, toBalanceMicro: creditAmountMicro, moved: z.boolean() }).strict()),
-    201: r.ok(z.object({ fromBalanceMicro: creditAmountMicro, toBalanceMicro: creditAmountMicro, moved: z.boolean() }).strict()),
-    400: r.badRequest, 401: r.unauthorized, 403: r.forbidden, 404: r.notFound, 422: r.unprocessable,
-  },
-});
-
-registry.registerPath({
   method: "get",
   path: "/api/instance/workspaces",
   tags: ["credits"],
@@ -8567,6 +8553,15 @@ registry.registerPath({
   tags: ["auth"],
   summary: "Leave a team",
   description: "The caller leaves. The last owner gets 409 with code transfer_ownership_first. Logged as team.left.",
+  responses: { 204: r.noContent, 401: r.unauthorized, 403: r.forbidden, 404: r.notFound, 409: r.conflict },
+});
+
+registry.registerPath({
+  method: "post",
+  path: "/api/me/workspaces/{companyId}/delete",
+  tags: ["auth"],
+  summary: "Delete a team",
+  description: "An owner archives the team. Credits left in it stay with it and move to no one. 403 team_owner_required for anyone else in it; 409 team_busy while work is running. Logged as team.deleted.",
   responses: { 204: r.noContent, 401: r.unauthorized, 403: r.forbidden, 404: r.notFound, 409: r.conflict },
 });
 

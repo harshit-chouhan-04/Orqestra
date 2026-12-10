@@ -91,6 +91,13 @@ export function meWorkspaceRoutes(db: Db) {
     res.json(await teams.remove(req.params.companyId as string, userId, req.params.memberId as string));
   });
 
+  /** An owner deletes (archives) a team. Credits left in it stay with it. */
+  router.post("/me/workspaces/:companyId/delete", async (req, res) => {
+    const userId = signedInUserId(req);
+    await teams.delete(req.params.companyId as string, userId);
+    res.status(204).end();
+  });
+
   /** The caller leaves a team. The last owner must hand ownership on first. */
   router.post("/me/workspaces/:companyId/leave", async (req, res) => {
     const userId = signedInUserId(req);

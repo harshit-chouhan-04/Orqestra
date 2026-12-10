@@ -116,8 +116,8 @@ describe("out of credits", () => {
   it("tells a team how to get credits back", () => {
     expect(outOfCreditsCopy("team")).toEqual({
       title: "This team is out of credits",
-      body: "New work can't start until the team has credits again. Anyone in the team can move credits in from their own workspace.",
-      link: "Move credits into the team",
+      body: "New work can't start until the team has credits again. Ask your administrator to add credits to the team.",
+      link: "See the team's credits",
     });
     expect(outOfCreditsCopy("personal").title).toBe("You're out of credits");
   });

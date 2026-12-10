@@ -51,8 +51,8 @@ export function outOfCreditsCopy(kind: "personal" | "team") {
   }
   return {
     title: "This team is out of credits",
-    body: "New work can't start until the team has credits again. Anyone in the team can move credits in from their own workspace.",
-    link: "Move credits into the team",
+    body: "New work can't start until the team has credits again. Ask your administrator to add credits to the team.",
+    link: "See the team's credits",
   };
 }
 
@@ -106,7 +106,7 @@ export function CreditsPanel() {
         {low ? (
           <p className="rounded-lg bg-orq-warn-soft px-3 py-2 text-sm text-orq-warn">
             {kind === "team"
-              ? "The team is running low. When credits run out, new work can't start until it has more. Anyone in the team can move credits in below."
+              ? "The team is running low. When credits run out, new work can't start until it has more. Ask your administrator to add credits to the team."
               : "You're running low. When credits run out, new work can't start until you have more. Ask your administrator for more credits."}
           </p>
         ) : null}

@@ -1,5 +1,5 @@
 import { CreditsPanel } from "@/components/CreditBalance";
-import { MoveCreditsPanel, TeamMembersPanel } from "@/components/TeamPanels";
+import { TeamMembersPanel } from "@/components/TeamPanels";
 import { ModelKeyPanel } from "@/components/ModelKeyPanel";
 import { useEffect, useId, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -220,7 +220,6 @@ export function OrqestraSettings() {
           <section id="credits" aria-labelledby="orq-settings-credits" className="scroll-mt-6 space-y-4 rounded-2xl border border-orq-border bg-orq-raised p-5 sm:p-6">
             <h2 id="orq-settings-credits" className="orq-display text-xl font-semibold text-orq-ink">Credits</h2>
             <CreditsPanel />
-            {isTeam ? <MoveCreditsPanel /> : null}
           </section>
           {canManageKey ? <section id="model-key" aria-labelledby="orq-settings-model-key" className="scroll-mt-6 space-y-4 rounded-2xl border border-orq-border bg-orq-raised p-5 sm:p-6">
             <h2 id="orq-settings-model-key" className="orq-display text-xl font-semibold text-orq-ink">Model key</h2>

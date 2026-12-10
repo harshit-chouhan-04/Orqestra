@@ -1,16 +1,24 @@
 import { useId, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Copy, Link2, LogOut } from "lucide-react";
+import { Copy, Link2, LogOut, Trash2 } from "lucide-react";
 import { TEAM_ROLES, type TeamRole } from "@paperclipai/shared";
+import {
+  AlertDialog,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from "@paperclipai/ui-kit/alert-dialog";
 import { Button } from "@paperclipai/ui-kit/button";
 import { Input } from "@paperclipai/ui-kit/input";
 import { ApiError } from "../api/client";
 import { teamApi } from "../api/team";
 import { useWorkspace } from "../context/WorkspaceContext";
 import { copyTextToClipboard } from "../lib/clipboard";
-import { formatCredits } from "../lib/credits";
 import { queryKeys } from "../lib/queryKeys";
-import { createUuid } from "../lib/uuid";
 import { QueryErrorState } from "./QueryView";
 
 export const TEAM_ROLE_LABEL: Record<TeamRole, string> = {
@@ -77,7 +85,7 @@ function InviteLink({ companyId, roles }: { companyId: string; roles: TeamRole[]
 
 /** A team's people: roles, removal, invite links, and leaving. */
 export function TeamMembersPanel() {
-  const { companyId, switchTo, workspaces, user } = useWorkspace();
+  const { companyId, name, switchTo, workspaces, user } = useWorkspace();
   const queryClient = useQueryClient();
   const members = useQuery({ queryKey: queryKeys.team.members(companyId), queryFn: () => teamApi.members(companyId) });
   const onMembers = (data: Awaited<ReturnType<typeof teamApi.members>>) => queryClient.setQueryData(queryKeys.team.members(companyId), data);
@@ -86,12 +94,18 @@ export function TeamMembersPanel() {
     onSuccess: onMembers,
   });
   const remove = useMutation({ mutationFn: (memberId: string) => teamApi.remove(companyId, memberId), onSuccess: onMembers });
-  const leave = useMutation({
-    mutationFn: () => teamApi.leave(companyId),
+  const goHome = async () => {
+    await queryClient.invalidateQueries({ queryKey: queryKeys.workspaces(user.id) });
+    const personal = workspaces.find((item) => item.kind === "personal");
+    if (personal) switchTo(personal.issuePrefix);
+  };
+  const leave = useMutation({ mutationFn: () => teamApi.leave(companyId), onSuccess: goHome });
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const deleteTeam = useMutation({
+    mutationFn: () => teamApi.deleteTeam(companyId),
     onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: queryKeys.workspaces(user.id) });
-      const personal = workspaces.find((item) => item.kind === "personal");
-      if (personal) switchTo(personal.issuePrefix);
+      setConfirmDelete(false);
+      await goHome();
     },
   });
 
@@ -143,50 +157,39 @@ export function TeamMembersPanel() {
         </Button>
         {leave.isError ? <p role="alert" className="text-sm text-orq-danger">{apiMessage(leave.error, "You weren't removed. Try again.")}</p> : null}
       </div>
-    </div>
-  );
-}
-
-/** Moves credits from the person's own workspace into this team. */
-export function MoveCreditsPanel() {
-  const { companyId, name, workspaces } = useWorkspace();
-  const queryClient = useQueryClient();
-  const amountId = useId();
-  const [amount, setAmount] = useState("");
-  const [requestId, setRequestId] = useState(createUuid);
-  const personal = workspaces.find((item) => item.kind === "personal");
-  const move = useMutation({
-    mutationFn: () => teamApi.moveCredits(personal!.companyId, { toCompanyId: companyId, amountCredits: Number(amount), requestId }),
-    onSuccess: async () => {
-      setAmount("");
-      setRequestId(createUuid());
-      await Promise.all([companyId, personal!.companyId].flatMap((id) => [
-        queryClient.invalidateQueries({ queryKey: queryKeys.credits.summary(id) }),
-        queryClient.invalidateQueries({ queryKey: queryKeys.credits.ledger(id) }),
-      ]));
-    },
-  });
-  if (!personal) return null;
-  const value = Number(amount);
-  const valid = amount.trim() !== "" && Number.isFinite(value) && value > 0;
-  return (
-    <form
-      className="space-y-2"
-      onSubmit={(event) => {
-        event.preventDefault();
-        if (valid) move.mutate();
-      }}
-    >
-      <label htmlFor={amountId} className="block text-sm font-medium text-orq-ink">Move credits from your workspace into {name}</label>
-      <div className="flex flex-wrap gap-2">
-        <Input id={amountId} type="number" min="0" step="any" inputMode="decimal" className="max-w-40 font-mono" value={amount}
-          onChange={(event) => { setAmount(event.target.value); setRequestId(createUuid()); }} placeholder="20" />
-        <Button type="submit" className="min-h-11" disabled={!valid || move.isPending}>{move.isPending ? "Moving…" : "Move credits"}</Button>
-      </div>
-      {move.isSuccess ? (
-        <p role="status" className="text-sm text-orq-ink-muted">Moved. Your workspace has {formatCredits(move.data.fromBalanceMicro)} credits left.</p>
+      {members.data.yourRole === "owner" ? (
+        <div className="space-y-2 border-t border-orq-border pt-4">
+          <p className="text-sm text-orq-ink-muted">
+            Deleting the team closes it for everyone in it. Credits left in it are not moved or refunded.
+          </p>
+          <AlertDialog open={confirmDelete} onOpenChange={(open) => { setConfirmDelete(open); if (!open) deleteTeam.reset(); }}>
+            <AlertDialogTrigger asChild>
+              <Button variant="outline" className="min-h-11 text-orq-danger">
+                <Trash2 aria-hidden="true" />Delete team
+              </Button>
+            </AlertDialogTrigger>
+            <AlertDialogContent>
+              <AlertDialogHeader>
+                <AlertDialogTitle>Delete {name}?</AlertDialogTitle>
+                <AlertDialogDescription>
+                  No one in it can open its requests or start new work. Credits left in the team are not moved to anyone's
+                  workspace. You can't undo this yourself.
+                </AlertDialogDescription>
+              </AlertDialogHeader>
+              {deleteTeam.isError ? (
+                <p role="alert" className="text-sm text-orq-danger">{apiMessage(deleteTeam.error, "The team wasn't deleted. Try again.")}</p>
+              ) : null}
+              <AlertDialogFooter>
+                <AlertDialogCancel>Keep the team</AlertDialogCancel>
+                {/* A plain button, not AlertDialogAction, so the dialog stays open to show an error. */}
+                <Button variant="destructive" className="min-h-11" disabled={deleteTeam.isPending} onClick={() => deleteTeam.mutate()}>
+                  {deleteTeam.isPending ? "Deleting…" : `Delete ${name}`}
+                </Button>
+              </AlertDialogFooter>
+            </AlertDialogContent>
+          </AlertDialog>
+        </div>
       ) : null}
-      {move.isError ? <p role="alert" className="text-sm text-orq-danger">{apiMessage(move.error, "The credits weren't moved. Try again.")}</p> : null}
-    </form>
+    </div>
   );
 }

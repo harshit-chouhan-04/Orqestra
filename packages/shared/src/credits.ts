@@ -18,8 +18,8 @@ export const CREDIT_LEDGER_KINDS = [
   "purchase",
   "plan_refill",
   "refund",
-  // Moving credits from a personal workspace into a team (SaaS step 3): one of
-  // each, written together under the same idempotency key.
+  // Moves between workspaces. Nothing writes these any more: teams get credits
+  // only from a top-up. They stay so entries written earlier still read.
   "transfer_out",
   "transfer_in",
 ] as const;
@@ -153,25 +153,6 @@ export const creditAdjustmentSchema = z.object({
   note: z.string().trim().min(1).max(500),
 }).strict();
 export type CreditAdjustment = z.infer<typeof creditAdjustmentSchema>;
-
-/**
- * `POST /companies/:companyId/credits/transfers`: move credits from the
- * caller's personal workspace (`:companyId`) into a team they belong to.
- * `requestId` makes a retry safe: the same id never moves credits twice.
- */
-export const creditTransferSchema = z.object({
-  toCompanyId: z.string().uuid(),
-  amountCredits: z.number().finite().positive().max(1_000_000_000),
-  requestId: z.string().uuid(),
-}).strict();
-export type CreditTransfer = z.infer<typeof creditTransferSchema>;
-
-export interface CreditTransferResponse {
-  fromBalanceMicro: string;
-  toBalanceMicro: string;
-  /** False when this `requestId` had already moved the credits. */
-  moved: boolean;
-}
 
 /** `GET /companies/:id/credits`. Amounts are micro-credit decimal strings. */
 export interface CompanyCreditsResponse {

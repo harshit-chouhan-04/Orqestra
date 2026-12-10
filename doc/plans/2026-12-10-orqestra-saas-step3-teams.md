@@ -151,7 +151,7 @@ alone and cannot create a team.
 - Settings in a team shows **Members** (owners and admins manage people and
   create invite links), **Move credits** under Credits, and the model key only
   to owners and admins.
-- Deleting a team is not built yet.
+- Deleting a team: see below.
 
 **As built, slice 5 (2026-12-10):** in a team, the out-of-credits notice says
 that anyone in the team can move credits in, and links to Move credits. The
@@ -171,8 +171,21 @@ explains how to turn teams on.
 2. A new team starts at 0 credits, with no starting grant.
 3. Invites: copy a link for now. Email comes with email delivery.
 4. An owner can leave a team only after handing ownership to another member.
+5. (Changed after slice 5.) No credits move between workspaces. A team is topped
+   up on its own (an admin's **Adjust credits** until payments arrive), and a
+   deleted team's credits are not refunded. Slice 2's **Move credits** and
+   `POST /companies/:id/credits/transfers` were removed. The `transfer_out` and
+   `transfer_in` kinds and migration 0529 stay so earlier entries still read.
 
 ## Out of scope
 
 Payments, team plans and seats (step 4). SSO or domain-based joining. Moving
 requests between workspaces.
+
+**As built, deleting a team (2026-12-10):** only an owner can delete a team, in
+Settings → Members, after a confirmation. `POST /me/workspaces/:companyId/delete`
+archives the company rather than erasing it, so its requests and ledger stay
+for admins. It answers 409 `team_busy` while a run is queued or running. Credits
+left in the team stay with it and move to no one (decided 2026-12-10). A deleted team leaves every
+member's list and no longer counts toward the creator's team limit. Logged as
+`team.deleted`.

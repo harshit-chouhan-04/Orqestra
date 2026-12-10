@@ -3,9 +3,9 @@
 import { act, type ReactElement } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { RequireWorkspace, useWorkspace } from "../context/WorkspaceContext";
-import { assignableRoles, MoveCreditsPanel, TeamMembersPanel } from "../components/TeamPanels";
+import { assignableRoles, TeamMembersPanel } from "../components/TeamPanels";
 import { JoinTeam } from "../pages/JoinTeam";
-import { byLabel, byText, click, fakeServer, render, settle, type, type Rendered } from "./harness";
+import { byText, click, fakeServer, render, settle, type Rendered } from "./harness";
 
 const SESSION = { session: { id: "s1", userId: "u1" }, user: { id: "u1", name: "Ada Lovelace", email: "ada@example.com" } };
 const PERSONAL = { companyId: "c1", issuePrefix: "ADA", name: "Ada's workspace", kind: "personal", role: "owner" } as const;
@@ -31,7 +31,7 @@ function Current() {
   return <p data-testid="current">{useWorkspace().name}</p>;
 }
 
-function server(role: "admin" | "operator", extra: Record<string, unknown> = {}) {
+function server(role: "owner" | "admin" | "operator", extra: Record<string, unknown> = {}) {
   return fakeServer({
     "GET /api/auth/get-session": { body: SESSION },
     "POST /api/me/workspace/ensure": { body: { ...PERSONAL, created: false } },
@@ -94,19 +94,44 @@ describe("the team's people", () => {
     expect(document.querySelector('[data-testid="current"]')?.textContent).toBe("Ada's workspace");
   });
 
-  it("moves credits from the person's own workspace into the team", async () => {
-    const calls = server("operator", {
-      "POST /api/companies/c1/credits/transfers": { status: 201, body: { fromBalanceMicro: "80000000", toBalanceMicro: "20000000", moved: true } },
+  it("lets only an owner delete the team, after a confirmation, and opens their own workspace", async () => {
+    server("admin");
+    view = inTeam(<TeamMembersPanel />);
+    await settle();
+    expect(byText(document.body, "Delete team", "button")).toBeNull();
+    view.unmount();
+
+    const calls = server("owner", {
+      "POST /api/me/workspaces/c2/delete": { status: 204 },
     });
-    view = inTeam(<MoveCreditsPanel />);
+    view = inTeam(<TeamMembersPanel />);
     await settle();
-    await type(byLabel(document.body, "Move credits from your workspace into Bakery team"), "20");
-    await click(byText(document.body, "Move credits", "button"));
+    await click(byText(document.body, "Delete team", "button"));
     await settle();
-    const body = calls.calls.find((call) => call.path === "/api/companies/c1/credits/transfers")?.body as Record<string, unknown>;
-    expect(body).toMatchObject({ toCompanyId: "c2", amountCredits: 20 });
-    expect(typeof body.requestId).toBe("string");
-    expect(document.body.textContent).toContain("Your workspace has 80 credits left.");
+    expect(document.body.textContent).toContain("Delete Bakery team?");
+    expect(calls.calls.some((call) => call.path === "/api/me/workspaces/c2/delete")).toBe(false);
+
+    await click(byText(document.body, "Delete Bakery team", "button"));
+    await settle();
+    expect(calls.calls.some((call) => call.path === "/api/me/workspaces/c2/delete")).toBe(true);
+    expect(document.querySelector('[data-testid="current"]')?.textContent).toBe("Ada's workspace");
+  });
+
+  it("explains why a team cannot be deleted yet", async () => {
+    server("owner", {
+      "POST /api/me/workspaces/c2/delete": {
+        status: 409,
+        body: { error: "Work is still running in this team. Wait for it to finish, then delete the team.", details: { code: "team_busy" } },
+      },
+    });
+    view = inTeam(<TeamMembersPanel />);
+    await settle();
+    await click(byText(document.body, "Delete team", "button"));
+    await settle();
+    await click(byText(document.body, "Delete Bakery team", "button"));
+    await settle();
+    expect(document.body.textContent).toContain("Work is still running in this team.");
+    expect(document.querySelector('[data-testid="current"]')?.textContent).toBe("Bakery team");
   });
 });
 

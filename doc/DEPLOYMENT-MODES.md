@@ -149,8 +149,9 @@ own host names, in the config file or the environment (the environment wins):
   and Orqestra in Experimental.
 - To let people work together, also turn on **Teams** (under the personal
   workspace switch). A person can then create a team from the workspace menu in
-  the top bar, invite people with a link (`https://<web host>/join/<token>`), and
-  move credits into it. Teams are optional; people who work alone see no change.
+  the top bar and invite people with a link (`https://<web host>/join/<token>`).
+  A team has its own credit balance, which you top up with **Adjust credits** on
+  the admin home. Teams are optional; people who work alone see no change.
 - For Google sign-in, register the callback for each host people sign in on,
   at least `https://<web host>/api/auth/callback/google`.
 
