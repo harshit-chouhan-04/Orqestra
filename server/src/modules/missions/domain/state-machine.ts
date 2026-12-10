@@ -43,11 +43,19 @@ export interface MissionExecutionFacts {
   stallTimeoutMs: number;
 }
 
+/** How often a mission paused for credits checks the balance again. */
+export const MISSION_CREDITS_RECHECK_MS = 5 * 60_000;
+
+/** Phases a credits refusal pauses, and that resume once credits are back. */
+const CREDITS_PAUSABLE_PHASES = ["awaiting_strategist", "understanding", "planning", "executing"] as const;
+
 /** What the reconciler read from the database, under the mission row lock. */
 export interface MissionFacts {
   phase: MissionPhase;
   phaseEnteredAt: Date;
   stopCode: MissionStopCode | null;
+  /** Where a paused or blocked mission continues. */
+  resumePhase?: MissionResumePhase | null;
   hasBrief: boolean;
   /** Blocking ambiguities in the current brief revision. */
   blockingAmbiguities: number;
@@ -74,6 +82,11 @@ export interface MissionFacts {
     settledAt: Date | null;
   };
   planIsOverCap: boolean;
+  /**
+   * Credits, when the instance meters them: a run for this mission was refused
+   * for credits since the phase began, and whether the balance covers new work.
+   */
+  credits?: { refused: boolean; available: boolean };
   budget: { spentCents: number; reservationCents: number; planningBudgetCents: number; hardStop: boolean };
   /** The open or most recent mission interaction for the current phase. */
   interaction: null | {
@@ -96,7 +109,9 @@ export type MissionEffect =
   | { kind: "create_nodes" }
   | { kind: "write_report" }
   | { kind: "cancel_nodes" }
-  | { kind: "withdraw_hires" };
+  | { kind: "withdraw_hires" }
+  /** Wake the assignee of every unfinished node task (after a credits pause). */
+  | { kind: "wake_nodes" };
 
 export interface MissionDecision {
   /** Unchanged when `to` equals the current phase. */
@@ -158,10 +173,22 @@ export function decideMission(facts: MissionFacts, now: Date): MissionDecision {
   if (facts.projectArchived) {
     return { to: "failed", code: "project_archived", resumePhase: null, effects: endEffects(facts), counters: {}, nextCheckAt: null };
   }
+  const pausable = (CREDITS_PAUSABLE_PHASES as readonly string[]).includes(facts.phase);
+  if (pausable && facts.credits?.refused && !facts.credits.available) {
+    return { ...stop(facts, "paused", "credits_exhausted", facts.phase as MissionResumePhase),
+      nextCheckAt: new Date(now.getTime() + MISSION_CREDITS_RECHECK_MS) };
+  }
   switch (facts.phase) {
     case "blocked":
       return stay(facts);
     case "paused":
+      // A credits stop clears itself once the balance covers new work again.
+      if (facts.stopCode === "credits_exhausted") {
+        if (!facts.credits?.available) return stay(facts, new Date(now.getTime() + MISSION_CREDITS_RECHECK_MS));
+        const to = facts.resumePhase ?? "understanding";
+        return { to, code: null, resumePhase: null, effects: to === "executing" ? [{ kind: "wake_nodes" }] : [],
+          counters: { stepAttempts: 0 }, nextCheckAt: now };
+      }
       // An execution stop clears itself when the board resolves the budget incident.
       if (facts.stopCode === "execution_budget_reached" && facts.execution && !facts.execution.budgetPaused) {
         return { to: "executing", code: null, resumePhase: null, effects: [], counters: {}, nextCheckAt: null };

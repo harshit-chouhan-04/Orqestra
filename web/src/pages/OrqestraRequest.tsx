@@ -100,7 +100,8 @@ function RequestActions({ mission }: { mission: MissionView }) {
     },
   });
   if (mission.terminalAt) return null;
-  const budgetPause = mission.stop?.code === "execution_budget_reached";
+  // These pauses end on their own: the budget incident or new credits continue the work.
+  const budgetPause = mission.stop?.code === "execution_budget_reached" || mission.stop?.code === "credits_exhausted";
   return (
     <div className="space-y-2">
       <div className="flex flex-wrap gap-2">

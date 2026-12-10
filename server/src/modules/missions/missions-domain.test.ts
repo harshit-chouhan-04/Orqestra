@@ -519,6 +519,30 @@ describe("mission state machine", () => {
       expect(paused(false)).toMatchObject({ to: "executing" });
       expect(decideMission(facts({ phase: "paused", stopCode: "planning_budget_exhausted" }), T0)).toMatchObject({ to: "paused" });
     });
+
+    it("pauses for credits when a run was refused, and continues on its own once the balance covers new work", () => {
+      const outOfCredits = { refused: true, available: false };
+      // A refused step run pauses the mission instead of spending a step attempt.
+      expect(decideMission(facts({ phase: "planning", hasBrief: true, step: step({ name: "plan", runActive: false, settledAt: T0 }),
+        stepAttempts: 1, credits: outOfCredits }), T0)).toMatchObject({
+        to: "paused", code: "credits_exhausted", resumePhase: "planning", effects: [{ kind: "close_step" }], nextCheckAt: at(5),
+      });
+      expect(decideMission(facts({ phase: "executing", execution: executing(), credits: outOfCredits }), T0))
+        .toMatchObject({ to: "paused", code: "credits_exhausted", resumePhase: "executing" });
+      // A refusal with credits back in the meantime is not a pause.
+      expect(decideMission(facts({ phase: "executing", execution: executing(), credits: { refused: true, available: true } }), T0))
+        .toMatchObject({ to: "executing" });
+
+      const paused = (resumePhase: "planning" | "executing", available: boolean) => decideMission(facts({
+        phase: "paused", stopCode: "credits_exhausted", resumePhase, hasBrief: true, stepAttempts: 2,
+        execution: resumePhase === "executing" ? executing() : null, credits: { refused: false, available },
+      }), T0);
+      // Still out of credits: it waits and checks again.
+      expect(paused("planning", false)).toMatchObject({ to: "paused", effects: [], nextCheckAt: at(5) });
+      // Credits back: planning starts over with fresh attempts; execution wakes its tasks.
+      expect(paused("planning", true)).toMatchObject({ to: "planning", code: null, counters: { stepAttempts: 0 }, nextCheckAt: T0 });
+      expect(paused("executing", true)).toMatchObject({ to: "executing", effects: [{ kind: "wake_nodes" }] });
+    });
   });
 });
 

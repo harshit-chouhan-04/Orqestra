@@ -330,6 +330,11 @@ export interface MissionPorts {
   cancelApproval(companyId: string, approvalId: string, reason: string, userId: string | null): Promise<void>;
   /** The mission project is paused by its budget hard stop. */
   projectBudgetPaused(companyId: string, projectId: string): Promise<boolean>;
+  /**
+   * Credits: whether a run on one of these tasks was refused for credits since
+   * `since`, and whether the workspace's balance covers new work now.
+   */
+  creditsFacts(companyId: string, issueIds: string[], since: Date): Promise<{ refused: boolean; available: boolean }>;
 
   // Side channels.
   logActivity(input: ActivityInput): Promise<void>;

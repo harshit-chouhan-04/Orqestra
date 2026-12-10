@@ -106,6 +106,8 @@ export const MISSION_STOP_CODES = [
   "role_agent_unavailable",
   "role_hire_failed",
   "execution_budget_reached",
+  // Credits (Orqestra step 2): a run was refused because the workspace is out of credits.
+  "credits_exhausted",
   "node_cancelled",
   "verification_failed",
   "stalled",

@@ -101,6 +101,7 @@ const STOP_COPY: Record<MissionStopCode, string> = {
   role_agent_unavailable: "An agent the plan uses cannot take work (paused, removed or not approved).",
   role_hire_failed: "A hire could not be created. Retry, or check the activity log for the reason.",
   execution_budget_reached: "The execution budget is used up. Raise it from the project's budget incident; the mission resumes on its own.",
+  credits_exhausted: "The workspace is out of credits. The mission resumes on its own once credits are added.",
   node_cancelled: "A mission task was cancelled. Reopen it, then retry.",
   verification_failed: "A verifier did not accept the work. Review its task, reopen it when fixed, then retry.",
   stalled: "No mission task changed for too long. Check the tasks, then retry.",
@@ -264,7 +265,8 @@ function MissionActions({ mission }: { mission: MissionView }) {
       {mission.phase === "blocked" ? (
         <Button size="sm" onClick={() => run.mutate("retry")} disabled={run.isPending}>Retry</Button>
       ) : null}
-      {mission.phase === "paused" ? (
+      {/* Budget and credits pauses end on their own; the server refuses a manual resume. */}
+      {mission.phase === "paused" && mission.stop?.code !== "execution_budget_reached" && mission.stop?.code !== "credits_exhausted" ? (
         <Button size="sm" onClick={() => run.mutate("resume")} disabled={run.isPending}>Resume</Button>
       ) : null}
       <Button size="sm" variant="outline" onClick={() => run.mutate("cancel")} disabled={run.isPending}>Cancel mission</Button>

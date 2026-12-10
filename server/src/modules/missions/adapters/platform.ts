@@ -33,6 +33,7 @@ import { computeObservedSpend } from "../../../services/budget-exposure.js";
 import { heartbeatService } from "../../../services/heartbeat.js";
 import { queueIssueAssignmentWakeup } from "../../../services/issue-assignment-wakeup.js";
 import { instanceSettingsService } from "../../../services/instance-settings.js";
+import { CREDITS_EXHAUSTED, creditsAdmissionBlock, loadCreditsSettings } from "../../../services/credits.js";
 import { logActivity, publishActivity } from "../../../services/activity-log.js";
 import { DELIVERY_QUEUES, notifyDeliveryWork } from "../../../services/delivery-work-notifications.js";
 import { assertAgentRunWriteAllowed } from "../../../agent-run-cancellation.js";
@@ -493,6 +494,17 @@ function bindPorts(db: Db, publications: ActivityPublication[] | undefined): Mis
         .where(and(eq(approvals.companyId, companyId), eq(approvals.id, approvalId)));
       if (!row || (row.status !== "pending" && row.status !== "revision_requested")) return;
       await approvalService(db).cancel(approvalId, reason, { cancelledByUserId: userId });
+    },
+    async creditsFacts(companyId, issueIds, since) {
+      const settings = await loadCreditsSettings(db);
+      if (!settings.enabled) return { refused: false, available: true };
+      const [refused] = issueIds.length ? await db.select({ id: heartbeatRuns.id }).from(heartbeatRuns).where(and(
+        eq(heartbeatRuns.companyId, companyId),
+        eq(heartbeatRuns.errorCode, CREDITS_EXHAUSTED),
+        gte(heartbeatRuns.createdAt, since),
+        or(inArray(heartbeatRuns.issueId, issueIds), inArray(sql<string>`${heartbeatRuns.contextSnapshot}->>'issueId'`, issueIds)),
+      )).limit(1) : [];
+      return { refused: Boolean(refused), available: !(await creditsAdmissionBlock(db, companyId, { settings })) };
     },
     async projectBudgetPaused(companyId, projectId) {
       const [row] = await db.select({ pauseReason: projects.pauseReason, pausedAt: projects.pausedAt }).from(projects)
