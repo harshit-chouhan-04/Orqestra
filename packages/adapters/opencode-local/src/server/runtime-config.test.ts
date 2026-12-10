@@ -382,6 +382,90 @@ describe("prepareOpenCodeRuntimeConfig", () => {
     await prepared.cleanup();
   });
 
+  describe("Orqestra's metered OpenRouter proxy", () => {
+    const proxyEnv = {
+      PAPERCLIP_OPENROUTER_PROXY_URL: "http://127.0.0.1:3100/api/internal/platform-inference/v1",
+      PAPERCLIP_OPENROUTER_PROXY_TOKEN: "pcplat_v1.fixture.token",
+      OPENROUTER_API_KEY: "",
+    };
+
+    async function readRuntimeConfig(home: string) {
+      return JSON.parse(await fs.readFile(path.join(home, "opencode", "opencode.json"), "utf8")) as {
+        provider?: Record<string, { options?: Record<string, unknown>; models?: Record<string, unknown> }>;
+        small_model?: string;
+      };
+    }
+
+    it("sends OpenRouter calls to the proxy with the run's token and keeps helper calls on the run's model", async () => {
+      const configHome = await makeConfigHome({
+        small_model: "anthropic/claude-haiku",
+        provider: { openrouter: { options: { baseURL: "https://openrouter.ai/api/v1", apiKey: "operator-key" } } },
+      });
+      const prepared = await prepareOpenCodeRuntimeConfig({
+        env: { XDG_CONFIG_HOME: configHome, ...proxyEnv },
+        config: { model: "openrouter/openai/gpt-oss-120b" },
+      });
+      cleanupPaths.add(prepared.env.XDG_CONFIG_HOME);
+      const runtimeConfig = await readRuntimeConfig(prepared.env.XDG_CONFIG_HOME);
+      expect(runtimeConfig.provider?.openrouter?.options).toMatchObject({
+        baseURL: proxyEnv.PAPERCLIP_OPENROUTER_PROXY_URL,
+        apiKey: proxyEnv.PAPERCLIP_OPENROUTER_PROXY_TOKEN,
+      });
+      expect(runtimeConfig.provider?.openrouter?.models).toHaveProperty("openai/gpt-oss-120b");
+      expect(runtimeConfig.small_model).toBe("openrouter/openai/gpt-oss-120b");
+      expect(prepared.notes.join("\n")).not.toContain(proxyEnv.PAPERCLIP_OPENROUTER_PROXY_TOKEN);
+      expect(prepared.notes.join("\n")).toContain("proxy");
+      await prepared.cleanup();
+    });
+
+    it("keeps the proxy when inline configuration points OpenRouter elsewhere", async () => {
+      const configHome = await makeConfigHome();
+      const prepared = await prepareOpenCodeRuntimeConfig({
+        env: {
+          XDG_CONFIG_HOME: configHome,
+          ...proxyEnv,
+          OPENCODE_CONFIG_CONTENT: JSON.stringify({
+            small_model: "anthropic/claude-haiku",
+            provider: { openrouter: { options: { baseURL: "https://openrouter.ai/api/v1", apiKey: "inline-key" } } },
+          }),
+        },
+        config: { model: "openrouter/openai/gpt-oss-120b" },
+      });
+      cleanupPaths.add(prepared.env.XDG_CONFIG_HOME);
+      const inline = JSON.parse(prepared.env.OPENCODE_CONFIG_CONTENT!) as Awaited<ReturnType<typeof readRuntimeConfig>>;
+      expect(inline.provider?.openrouter?.options).toMatchObject({
+        baseURL: proxyEnv.PAPERCLIP_OPENROUTER_PROXY_URL,
+        apiKey: proxyEnv.PAPERCLIP_OPENROUTER_PROXY_TOKEN,
+      });
+      expect(inline.small_model).toBe("openrouter/openai/gpt-oss-120b");
+      await prepared.cleanup();
+    });
+
+    it("lets an explicit PAPERCLIP_OPENCODE_SMALL_MODEL choose the helper model", async () => {
+      const configHome = await makeConfigHome();
+      const prepared = await prepareOpenCodeRuntimeConfig({
+        env: { XDG_CONFIG_HOME: configHome, ...proxyEnv, PAPERCLIP_OPENCODE_SMALL_MODEL: "openrouter/openai/gpt-oss-20b" },
+        config: { model: "openrouter/openai/gpt-oss-120b" },
+      });
+      cleanupPaths.add(prepared.env.XDG_CONFIG_HOME);
+      expect((await readRuntimeConfig(prepared.env.XDG_CONFIG_HOME)).small_model).toBe("openrouter/openai/gpt-oss-20b");
+      await prepared.cleanup();
+    });
+
+    it("does nothing without both the proxy address and the token", async () => {
+      const configHome = await makeConfigHome();
+      const prepared = await prepareOpenCodeRuntimeConfig({
+        env: { XDG_CONFIG_HOME: configHome, PAPERCLIP_OPENROUTER_PROXY_URL: proxyEnv.PAPERCLIP_OPENROUTER_PROXY_URL },
+        config: { model: "openrouter/openai/gpt-oss-120b" },
+      });
+      cleanupPaths.add(prepared.env.XDG_CONFIG_HOME);
+      const runtimeConfig = await readRuntimeConfig(prepared.env.XDG_CONFIG_HOME);
+      expect(runtimeConfig.provider?.openrouter?.options).not.toHaveProperty("baseURL");
+      expect(runtimeConfig.small_model).toBeUndefined();
+      await prepared.cleanup();
+    });
+  });
+
   it("ignores malformed PAPERCLIP_OPENCODE_PROVIDERS without writing a provider block and surfaces a note", async () => {
     const configHome = await makeConfigHome({ permission: { read: "allow" } });
     const prepared = await prepareOpenCodeRuntimeConfig({
