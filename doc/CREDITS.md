@@ -45,8 +45,8 @@ Orqestra's key. See [DEPLOYMENT-MODES.md](DEPLOYMENT-MODES.md).
 
 A team (see `doc/plans/2026-12-10-orqestra-saas-step3-teams.md`) has its own balance and
 runs on Orqestra's key the same way a personal workspace does. It gets no starting grant.
-A team is topped up on its own: for now an administrator adds credits with **Adjust
-credits** on the admin home. Credits never move between a personal workspace and a
+A team is topped up on its own: its owners and admins buy credits for it (see
+"Buying credits"), or an administrator adds them with **Adjust credits**. Credits never move between a personal workspace and a
 team, in either direction. A deleted team keeps its balance; nothing is refunded.
 
 ## What is charged
@@ -91,7 +91,28 @@ team, in either direction. A deleted team keeps its balance; nothing is refunded
 
 An instance admin adds or removes credits with **Adjust credits**, on the admin
 home (`/admin`, every workspace) or on a company's settings page in the admin app. A note is required, and each adjustment goes to the activity log.
-Until payments exist, people who run out are told to ask their administrator.
+
+## Buying credits
+
+See `doc/plans/2026-12-10-orqestra-saas-step4-payments.md`. With a payment provider
+configured (`doc/DEPLOYMENT-MODES.md`) and packs set in Instance settings → **Buying
+credits**, Settings → Credits in the consumer app offers the packs. The owner of a
+personal workspace buys for it; a team's owners and admins buy for the team.
+
+- Starting checkout creates an order (`payment_orders`) and opens the provider's own
+  page. Card and UPI details never reach Orqestra.
+- Credits are added only when the provider's signed webhook
+  (`POST /api/payments/webhooks/:provider`) reports the payment: one `purchase` entry
+  per order, keyed `purchase:<orderId>`. Each event is stored once in `payment_events`,
+  so a replay changes nothing. A payment whose amount or currency differs from its
+  order adds nothing and is kept for an admin.
+- A refund webhook removes the refunded share of the order's credits as a `refund`
+  entry keyed `refund:<providerRefundId>`. The balance may go below zero; work then
+  stops as it does at zero.
+- The out-of-credits and running-low notices say **Buy credits** to someone who can
+  buy, "Ask a team owner or admin" to other team members, and "Ask your administrator"
+  when buying is unavailable.
+- The admin home's **Orders** tab lists recent orders across workspaces.
 
 ## API
 
@@ -102,6 +123,12 @@ Until payments exist, people who run out are told to ask their administrator.
 | `POST /companies/:id/credits/adjustments` | instance admins | `{ amountCredits, note }`. |
 | `GET /companies/:id/model-key` | members | The workspace's own key, its state and the run fee. |
 | `GET /instance/workspaces` | instance admins | Every workspace: kind, owner, balance, request count. |
+| `GET /companies/:id/credits/packs` | members | The packs, `available`, and whether this person `canBuy`. |
+| `POST /companies/:id/credits/orders` | personal owner; team owners and admins | `{ packId }`: starts checkout; adds no credits. |
+| `GET /companies/:id/credits/orders[/:orderId]` | members | Recent orders, or one order's status. |
+| `POST /payments/webhooks/:provider` | the provider (signature) | Payment and refund events. |
+| `GET /instance/billing` | instance admins | Which payment provider is configured, if any. |
+| `GET /instance/credit-orders` | instance admins | Recent orders across workspaces. |
 
 Adding and removing the own key use the AI connection routes:
 `POST /companies/:id/ai-connections` and `DELETE /tool-connections/:connectionId`.

@@ -5,7 +5,7 @@ import { forbidden, unauthorized } from "../errors.js";
 import { validate } from "../middleware/validate.js";
 import { billingService } from "../services/billing.js";
 import { paymentProviderFromEnv, type PaymentProvider } from "../services/payments/index.js";
-import { assertCompanyAccess } from "./authz.js";
+import { assertCompanyAccess, assertInstanceAdmin } from "./authz.js";
 
 /**
  * Buying credits (doc/plans/2026-12-10-orqestra-saas-step4-payments.md). The
@@ -46,6 +46,20 @@ export function billingRoutes(db: Db, opts: { provider?: PaymentProvider | null 
     assertCompanyAccess(req, companyId);
     res.set("Cache-Control", "no-store");
     res.json(await billing.order(companyId, signedInUserId(req), req.params.orderId as string));
+  });
+
+  /** Instance admins: whether the deployment configured a payment provider. */
+  router.get("/instance/billing", async (req, res) => {
+    assertInstanceAdmin(req);
+    res.set("Cache-Control", "no-store");
+    res.json({ provider: billing.providerName() });
+  });
+
+  /** Instance admins: recent credit orders across every workspace. */
+  router.get("/instance/credit-orders", async (req, res) => {
+    assertInstanceAdmin(req);
+    res.set("Cache-Control", "no-store");
+    res.json({ orders: await billing.instanceOrders() });
   });
 
   /**

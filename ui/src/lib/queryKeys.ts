@@ -731,6 +731,8 @@ export const queryKeys = {
   },
   health: ["health"] as const,
   instanceWorkspaces: ["instance", "workspaces"] as const,
+  instanceBilling: ["instance", "billing"] as const,
+  instanceCreditOrders: ["instance", "credit-orders"] as const,
   stagingCommit: ["staging-commit"] as const,
   cloud: {
     stacks: ["cloud", "stacks"] as const,

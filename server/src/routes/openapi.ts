@@ -1715,6 +1715,9 @@ const BOARD_ONLY_OPERATIONS = new Set([
 ]);
 
 const INSTANCE_ADMIN_OPERATIONS = new Set([
+  // Payment provider status and orders across workspaces (assertInstanceAdmin in routes/billing.ts).
+  "GET /api/instance/billing",
+  "GET /api/instance/credit-orders",
   // Adding or removing a workspace's credits (assertInstanceAdmin in routes/credits.ts).
   "POST /api/companies/{companyId}/credits/adjustments",
   // Every workspace, for the admin app's home (assertInstanceAdmin in routes/instance-workspaces.ts).
@@ -7888,6 +7891,29 @@ registry.registerPath({
   summary: "One credit order, for the page waiting on its payment",
   request: { params: z.object({ companyId: z.string(), orderId: z.string() }) },
   responses: { 200: r.ok(creditOrderView), 401: r.unauthorized, 403: r.forbidden, 404: r.notFound },
+});
+
+registry.registerPath({
+  method: "get",
+  path: "/api/instance/billing",
+  tags: ["credits"],
+  summary: "Whether a payment provider is configured",
+  description: "Instance admins only. provider is the provider's name, or null when the deployment set none or its keys are missing.",
+  responses: { 200: r.ok(z.object({ provider: z.string().nullable() }).strict()), 401: r.unauthorized, 403: r.forbidden },
+});
+
+registry.registerPath({
+  method: "get",
+  path: "/api/instance/credit-orders",
+  tags: ["credits"],
+  summary: "Recent credit orders across workspaces",
+  description: "Instance admins only. The newest 200 orders, with each one's workspace name and the buyer's email.",
+  responses: {
+    200: r.ok(z.object({ orders: z.array(creditOrderView.extend({
+      companyId: z.string(), companyName: z.string(), buyerEmail: z.string().nullable(), refundedMinor: z.number(),
+    }).strict()) }).strict()),
+    401: r.unauthorized, 403: r.forbidden,
+  },
 });
 
 registry.registerPath({

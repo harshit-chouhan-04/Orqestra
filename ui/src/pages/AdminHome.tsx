@@ -1,6 +1,7 @@
 import { useId, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { formatMicroCredits, type InstanceWorkspaceRow } from "@paperclipai/shared";
+import { formatMicroCredits, type InstanceCreditOrderRow, type InstanceWorkspaceRow } from "@paperclipai/shared";
+import { billingApi } from "@/api/billing";
 import { creditsApi } from "@/api/credits";
 import { describeError } from "@/api/errors";
 import { Button } from "@/components/ui/button";
@@ -82,6 +83,70 @@ const KIND_FILTERS: Array<{ value: KindFilter; label: string }> = [
   { value: "team", label: "Teams" },
   { value: "company", label: "Companies" },
 ];
+
+const ORDER_STATUS_LABEL: Record<InstanceCreditOrderRow["status"], string> = {
+  created: "Not paid",
+  paid: "Paid",
+  failed: "Failed",
+  refund_pending: "Refund pending",
+  refunded: "Refunded",
+  partly_refunded: "Partly refunded",
+};
+
+export function formatRupees(amountMinor: number): string {
+  return new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: amountMinor % 100 === 0 ? 0 : 2 })
+    .format(amountMinor / 100);
+}
+
+/** Recent credit orders across every workspace, newest first. */
+export function CreditOrders() {
+  const orders = useQuery({ queryKey: queryKeys.instanceCreditOrders, queryFn: () => billingApi.orders() });
+  if (orders.isLoading) return <Skeleton className="h-40 w-full" />;
+  if (orders.isError) {
+    return (
+      <div role="alert" className="space-y-2">
+        <p className="text-sm text-destructive">The orders didn't load: {describeError(orders.error).body}</p>
+        <Button size="sm" variant="outline" onClick={() => orders.refetch()}>Try again</Button>
+      </div>
+    );
+  }
+  const rows = orders.data?.orders ?? [];
+  if (!rows.length) return <p className="text-sm text-muted-foreground">No credit orders yet.</p>;
+  return (
+    <div className="overflow-x-auto rounded-md border border-border">
+      <table className="w-full text-sm">
+        <thead className="bg-muted/50 text-left text-muted-foreground">
+          <tr>
+            <th scope="col" className="px-4 py-2 font-medium">Workspace</th>
+            <th scope="col" className="px-4 py-2 font-medium">Pack</th>
+            <th scope="col" className="px-4 py-2 text-right font-medium">Amount</th>
+            <th scope="col" className="px-4 py-2 text-right font-medium">Credits</th>
+            <th scope="col" className="px-4 py-2 font-medium">Status</th>
+            <th scope="col" className="px-4 py-2 font-medium">Started</th>
+          </tr>
+        </thead>
+        <tbody className="divide-y divide-border">
+          {rows.map((row) => (
+            <tr key={row.orderId}>
+              <td className="px-4 py-3">
+                <div className="font-medium">{row.companyName}</div>
+                <div className="text-xs text-muted-foreground">{row.buyerEmail ?? "—"}</div>
+              </td>
+              <td className="px-4 py-3">{row.packName}</td>
+              <td className="px-4 py-3 text-right font-mono tabular-nums">
+                {formatRupees(row.amountMinor)}
+                {row.refundedMinor > 0 ? <div className="text-xs text-muted-foreground">−{formatRupees(row.refundedMinor)} refunded</div> : null}
+              </td>
+              <td className="px-4 py-3 text-right font-mono tabular-nums">{row.credits}</td>
+              <td className="px-4 py-3">{ORDER_STATUS_LABEL[row.status]}</td>
+              <td className="px-4 py-3 text-muted-foreground">{new Date(row.createdAt).toLocaleString()}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
 
 function WorkspaceDirectory() {
   const [adjusting, setAdjusting] = useState<InstanceWorkspaceRow | null>(null);
@@ -179,10 +244,12 @@ export function AdminHome() {
       <Tabs defaultValue="workspaces">
         <TabsList>
           <TabsTrigger value="workspaces">Workspaces</TabsTrigger>
+          <TabsTrigger value="orders">Orders</TabsTrigger>
           <TabsTrigger value="settings">Settings</TabsTrigger>
           <TabsTrigger value="experimental">Experimental</TabsTrigger>
         </TabsList>
         <TabsContent value="workspaces" className="pt-4"><WorkspaceDirectory /></TabsContent>
+        <TabsContent value="orders" className="pt-4"><CreditOrders /></TabsContent>
         <TabsContent value="settings" className="pt-4"><InstanceGeneralSettings embedded /></TabsContent>
         <TabsContent value="experimental" className="pt-4"><InstanceExperimentalSettings /></TabsContent>
       </Tabs>

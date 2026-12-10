@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { and, desc, eq } from "drizzle-orm";
-import { companies, companyMemberships, paymentEvents, paymentOrders, type Db } from "@paperclipai/db";
+import { authUsers, companies, companyMemberships, paymentEvents, paymentOrders, type Db } from "@paperclipai/db";
 import {
   MICRO_PER_CREDIT,
   resolveBillingSettings,
@@ -8,6 +8,7 @@ import {
   type CreditOrderCheckout,
   type CreditOrderView,
   type CreditPacksResponse,
+  type InstanceCreditOrderRow,
   type PaymentOrderStatus,
 } from "@paperclipai/shared";
 import { badRequest, forbidden, HttpError, notFound } from "../errors.js";
@@ -230,5 +231,20 @@ export function billingService(db: Db, provider: PaymentProvider | null) {
     return result.outcome;
   }
 
-  return { packs, createOrder, order, orders, handleWebhook };
+  /** Instance admins: the newest orders across every workspace. */
+  async function instanceOrders(limit = 200): Promise<InstanceCreditOrderRow[]> {
+    const rows = await db
+      .select({ order: paymentOrders, companyName: companies.name, buyerEmail: authUsers.email })
+      .from(paymentOrders)
+      .innerJoin(companies, eq(companies.id, paymentOrders.companyId))
+      .leftJoin(authUsers, eq(authUsers.id, paymentOrders.createdByUserId))
+      .orderBy(desc(paymentOrders.createdAt))
+      .limit(limit);
+    return rows.map((row) => ({
+      ...view(row.order), companyId: row.order.companyId, companyName: row.companyName,
+      buyerEmail: row.buyerEmail ?? null, refundedMinor: row.order.refundedMinor,
+    }));
+  }
+
+  return { packs, createOrder, order, orders, handleWebhook, instanceOrders, providerName: () => provider?.name ?? null };
 }

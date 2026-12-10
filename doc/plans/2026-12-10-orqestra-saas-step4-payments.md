@@ -137,6 +137,20 @@ yourself; I never type keys.
 - The refund webhook is already handled here (slice 4 keeps the admin button).
   Migration 0530 adds the two tables.
 
+**As built, slice 2 (2026-12-10):**
+- Consumer app: Settings → Credits shows the packs to someone who can buy. A
+  pack opens Razorpay's checkout (`web/src/lib/checkout.ts` loads its script
+  only then). After a success the page polls the order every two seconds for
+  up to a minute and says "Added N credits" once the webhook lands; past that
+  it says the credits are on their way and not to pay again.
+- The notices say **Buy credits**, "Ask a team owner or admin to buy credits"
+  or "Ask your administrator", depending on what this person can do here.
+- Admin app: Instance settings → **Buying credits** (provider status and a pack
+  editor in rupees) and an **Orders** tab on the admin home, backed by
+  `GET /instance/billing` and `GET /instance/credit-orders`.
+- `doc/CREDITS.md` and `doc/DEPLOYMENT-MODES.md` describe the setup now, since a
+  deployer needs the variables; slice 4 finishes the docs.
+
 ## Out of scope
 
 Cashfree and Stripe adapters (the interface is ready for them), GST invoices,

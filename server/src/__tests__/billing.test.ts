@@ -242,4 +242,17 @@ describeEmbeddedPostgres("buying credits", () => {
     const [done] = await db.select().from(paymentOrders).where(eq(paymentOrders.id, orderId));
     expect(done!.status).toBe("refunded");
   });
+
+  it("shows instance admins the provider and every workspace's orders, and no one else", async () => {
+    const { companyId, app } = await personalOf(`user-${randomUUID()}`);
+    await request(app).post(`/api/companies/${companyId}/credits/orders`).send({ packId: "big" });
+    const admin = appAs({ ...signedIn(`user-${randomUUID()}`), isInstanceAdmin: true } as Express.Request["actor"]);
+    expect((await request(admin).get("/api/instance/billing")).body).toEqual({ provider: "razorpay" });
+    const orders = await request(admin).get("/api/instance/credit-orders");
+    expect(orders.body.orders.find((row: { companyId: string }) => row.companyId === companyId))
+      .toMatchObject({ packName: "Big", amountMinor: 199_900, status: "created", refundedMinor: 0 });
+    expect((await request(app).get("/api/instance/billing")).status).toBe(403);
+    expect((await request(app).get("/api/instance/credit-orders")).status).toBe(403);
+    expect((await request(appAs(signedIn("admin"), false)).get("/api/instance/billing")).status).toBe(403);
+  });
 });

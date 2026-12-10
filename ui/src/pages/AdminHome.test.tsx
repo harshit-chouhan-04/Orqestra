@@ -4,9 +4,10 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { AdminHome, canAdjustCredits } from "./AdminHome";
+import { AdminHome, canAdjustCredits, CreditOrders, formatRupees } from "./AdminHome";
 
-const mocks = vi.hoisted(() => ({ workspaces: vi.fn(), adjust: vi.fn(), signOut: vi.fn() }));
+const mocks = vi.hoisted(() => ({ workspaces: vi.fn(), adjust: vi.fn(), signOut: vi.fn(), orders: vi.fn() }));
+vi.mock("@/api/billing", () => ({ billingApi: { orders: mocks.orders, status: vi.fn() } }));
 vi.mock("@/api/credits", () => ({ creditsApi: { workspaces: mocks.workspaces, adjust: mocks.adjust } }));
 vi.mock("@/context/CompanyContext", () => ({ useCompany: () => ({ companies: [{ id: "c2", issuePrefix: "BAK" }] }) }));
 vi.mock("@/lib/router", () => ({ Link: ({ to, children }: { to: string; children: React.ReactNode }) => <a href={to}>{children}</a> }));
@@ -93,5 +94,21 @@ describe("the admin home", () => {
     await act(async () => { [...document.querySelectorAll("button")].find((node) => node.textContent?.startsWith("Teams"))!.click(); });
     expect(container.textContent).toContain("Bakery team");
     expect(container.textContent).not.toContain("Ada's workspace");
+  });
+
+  it("lists credit orders across workspaces with their status", async () => {
+    mocks.orders.mockResolvedValue({ orders: [{
+      orderId: "o1", status: "partly_refunded", packId: "starter", packName: "Starter", credits: 500, amountMinor: 49_900,
+      currency: "INR", createdAt: "2026-12-10T10:00:00Z", paidAt: "2026-12-10T10:01:00Z",
+      companyId: "c1", companyName: "Ada's workspace", buyerEmail: "ada@example.com", refundedMinor: 9_980,
+    }] });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    await act(async () => root.render(<QueryClientProvider client={client}><CreditOrders /></QueryClientProvider>));
+    await settle();
+    expect(container.textContent).toContain("Ada's workspace");
+    expect(container.textContent).toContain("₹499");
+    expect(container.textContent).toContain("−₹99.80 refunded");
+    expect(container.textContent).toContain("Partly refunded");
+    expect(formatRupees(49_950)).toBe("₹499.50");
   });
 });
