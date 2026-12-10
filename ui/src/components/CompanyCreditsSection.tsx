@@ -18,6 +18,8 @@ const KIND_LABEL: Record<CreditLedgerKind, string> = {
   purchase: "Purchase",
   plan_refill: "Plan refill",
   refund: "Refund",
+  transfer_out: "Moved out",
+  transfer_in: "Moved in",
 };
 
 /**

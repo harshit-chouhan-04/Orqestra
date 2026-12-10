@@ -1510,6 +1510,8 @@ const BOARD_ONLY_OPERATIONS = new Set([
   // A signed-in person's own workspace (routes/me-workspace.ts); agents have none.
   "POST /api/me/workspace/ensure",
   "GET /api/me/workspaces",
+  // Moving credits needs a signed-in person (routes/credits.ts).
+  "POST /api/companies/{companyId}/credits/transfers",
   "POST /api/me/workspaces/teams",
   // Mission writes need a board member (boardScope with write in routes/missions.ts).
   "PUT /api/companies/{companyId}/mission-settings",
@@ -7834,6 +7836,20 @@ registry.registerPath({
     }).strict()),
     401: r.unauthorized,
     403: r.forbidden,
+  },
+});
+
+registry.registerPath({
+  method: "post",
+  path: "/api/companies/{companyId}/credits/transfers",
+  tags: ["credits"],
+  summary: "Move credits from your personal workspace into a team",
+  description: "companyId is the caller's own personal workspace. toCompanyId must be a team the caller is an active member of (404 otherwise). The same requestId never moves credits twice: a repeat answers 200 with moved false. Answers 422 with code insufficient_credits when the balance is too low. Logged as company.credits.transferred in both workspaces.",
+  request: { body: jsonBody(z.object({ toCompanyId: z.string().uuid(), amountCredits: z.number().positive(), requestId: z.string().uuid() }).strict()) },
+  responses: {
+    200: r.ok(z.object({ fromBalanceMicro: creditAmountMicro, toBalanceMicro: creditAmountMicro, moved: z.boolean() }).strict()),
+    201: r.ok(z.object({ fromBalanceMicro: creditAmountMicro, toBalanceMicro: creditAmountMicro, moved: z.boolean() }).strict()),
+    400: r.badRequest, 401: r.unauthorized, 403: r.forbidden, 404: r.notFound, 422: r.unprocessable,
   },
 });
 

@@ -38,7 +38,7 @@ export const creditLedgerEntries = pgTable(
     companyCreatedIdx: index("credit_ledger_entries_company_created_idx").on(table.companyId, table.createdAt, table.id),
     kindCheck: check(
       "credit_ledger_entries_kind_check",
-      sql`${table.kind} in ('grant', 'usage', 'fee', 'adjustment', 'purchase', 'plan_refill', 'refund')`,
+      sql`${table.kind} in ('grant', 'usage', 'fee', 'adjustment', 'purchase', 'plan_refill', 'refund', 'transfer_out', 'transfer_in')`,
     ),
   }),
 );

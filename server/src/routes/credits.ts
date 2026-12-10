@@ -1,9 +1,9 @@
 import { Router } from "express";
-import { eq } from "drizzle-orm";
-import { companies, type Db } from "@paperclipai/db";
-import { creditAdjustmentSchema, formatMicroCredits, type WorkspaceModelKeyResponse } from "@paperclipai/shared";
+import { and, eq } from "drizzle-orm";
+import { companies, companyMemberships, type Db } from "@paperclipai/db";
+import { creditAdjustmentSchema, creditTransferSchema, formatMicroCredits, type WorkspaceModelKeyResponse } from "@paperclipai/shared";
 import { validate } from "../middleware/validate.js";
-import { badRequest, notFound } from "../errors.js";
+import { badRequest, forbidden, notFound } from "../errors.js";
 import { logActivity } from "../services/index.js";
 import { creditsService, decodeLedgerCursor, loadCreditsSettings } from "../services/credits.js";
 import { findWorkspaceModelKey } from "../services/workspace-model-key.js";
@@ -77,6 +77,44 @@ export function creditRoutes(db: Db) {
       details: { amountCredits: req.body.amountCredits, note: req.body.note, balanceCredits: formatMicroCredits(result.balanceMicro) },
     });
     res.status(201).json(result);
+  });
+
+  /**
+   * Move credits from the caller's personal workspace (`:companyId`) into a
+   * team they are an active member of (SaaS step 3). Logged in both.
+   */
+  router.post("/companies/:companyId/credits/transfers", validate(creditTransferSchema), async (req, res) => {
+    const fromCompanyId = req.params.companyId as string;
+    assertCompanyAccess(req, fromCompanyId);
+    const userId = req.actor.type === "board" ? req.actor.userId ?? null : null;
+    if (!userId) throw forbidden("Only a signed-in person can move credits");
+    if (!(await loadCreditsSettings(db)).enabled) throw badRequest("Credits are off on this instance", { code: "credits_disabled" });
+    const { toCompanyId, amountCredits, requestId } = req.body as { toCompanyId: string; amountCredits: number; requestId: string };
+    const [from] = await db.select({ name: companies.name, owner: companies.personalOwnerUserId }).from(companies).where(eq(companies.id, fromCompanyId));
+    if (!from) throw notFound("Company not found");
+    if (from.owner !== userId) throw forbidden("Credits move only from your own personal workspace", { code: "not_your_workspace" });
+    const [to] = await db.select({ name: companies.name, teamCreatorUserId: companies.teamCreatorUserId, status: companies.status })
+      .from(companies)
+      .innerJoin(companyMemberships, and(
+        eq(companyMemberships.companyId, companies.id), eq(companyMemberships.principalType, "user"),
+        eq(companyMemberships.principalId, userId), eq(companyMemberships.status, "active")))
+      .where(eq(companies.id, toCompanyId));
+    // The same answer for a team that does not exist and one the caller is not in.
+    if (!to || !to.teamCreatorUserId || to.status === "archived") throw notFound("Team not found");
+    const result = await credits.transfer({
+      fromCompanyId, toCompanyId, amountCredits, requestId, userId, fromName: from.name, toName: to.name,
+    });
+    if (result.moved) {
+      const actor = getActorInfo(req);
+      const details = { fromCompanyId, toCompanyId, amountCredits, requestId };
+      for (const companyId of [fromCompanyId, toCompanyId]) {
+        await logActivity(db, {
+          companyId, actorType: actor.actorType, actorId: actor.actorId, agentId: actor.agentId, runId: actor.runId,
+          agentApiKeyId: actor.agentApiKeyId, action: "company.credits.transferred", entityType: "company", entityId: companyId, details,
+        });
+      }
+    }
+    res.status(result.moved ? 201 : 200).json(result);
   });
 
   return router;

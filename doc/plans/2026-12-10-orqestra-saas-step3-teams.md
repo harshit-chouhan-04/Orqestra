@@ -121,6 +121,16 @@ to all members of that team, as issues are today.
   without balances. The switcher reads each balance from the credits summary.
 - A per-user advisory lock enforces the team limit.
 
+**As built, slice 2 (2026-12-10):**
+- `POST /companies/:id/credits/transfers { toCompanyId, amountCredits, requestId }`.
+  `:id` must be the caller's own personal workspace, and the target must be a
+  team they are an active member of. Other targets answer 404. The same
+  `requestId` never moves credits twice.
+- Migration 0529 widens the ledger kind check, `NOT VALID`, to add
+  `transfer_out` and `transfer_in`.
+- A transaction lock on the source workspace serializes the balance check. A
+  test shows that three moves of 60 from 100 at once move only 60.
+
 1. **Teams on the server:** the setting, `POST /workspaces/teams`, `GET /workspaces`, the credits check and own key for teams, and tests.
 2. **Moving credits:** the ledger kinds, the transfer route, and tests, including a concurrent double-spend test.
 3. **Switcher and create:** the workspace switcher, Create a team, and selection in the URL.

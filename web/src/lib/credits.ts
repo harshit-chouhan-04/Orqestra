@@ -41,6 +41,8 @@ export const CREDIT_KIND_LABEL: Record<CreditLedgerKind, string> = {
   purchase: "Bought",
   plan_refill: "Monthly credits",
   refund: "Refund",
+  transfer_out: "Moved to a team",
+  transfer_in: "Moved in",
 };
 
 /** Charges for work outside an agent's run, named for what the person saw happen. */

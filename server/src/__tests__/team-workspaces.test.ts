@@ -10,6 +10,7 @@ import {
   startEmbeddedPostgresTestDatabase,
 } from "./helpers/embedded-postgres.js";
 import { errorHandler } from "../middleware/index.js";
+import { creditRoutes } from "../routes/credits.js";
 import { meWorkspaceRoutes } from "../routes/me-workspace.js";
 import { isConsumerWorkspace } from "../services/consumer-workspace.js";
 import { creditsService } from "../services/credits.js";
@@ -56,19 +57,20 @@ describeEmbeddedPostgres("team workspaces", () => {
       next();
     });
     app.use("/api", meWorkspaceRoutes(db));
+    app.use("/api", creditRoutes(db));
     app.use(errorHandler);
     return app;
   }
 
-  const signedIn = (userId: string): Express.Request["actor"] => ({
+  const signedIn = (userId: string, companyIds: string[] = []): Express.Request["actor"] => ({
     type: "board",
     userId,
     userName: "Ada Lovelace",
     userEmail: "ada@example.com",
     source: "session",
     isInstanceAdmin: false,
-    companyIds: [],
-    memberships: [],
+    companyIds,
+    memberships: companyIds.map((companyId) => ({ companyId, membershipRole: "owner", status: "active" })),
   });
 
   it("refuses agents and signed-out requests", async () => {
@@ -132,5 +134,74 @@ describeEmbeddedPostgres("team workspaces", () => {
   it("rejects an empty team name", async () => {
     const res = await request(appAs(signedIn(`user-${randomUUID()}`))).post("/api/me/workspaces/teams").send({ name: "   " });
     expect(res.status).toBe(400);
+  });
+
+  describe("moving credits into a team", () => {
+    /** A person with a personal workspace (100 starting credits) and one team they own. */
+    async function personWithTeam() {
+      const userId = `user-${randomUUID()}`;
+      const personal = await personalWorkspaceService(db).ensure({ userId, userName: "Ada Lovelace" });
+      const team = await request(appAs(signedIn(userId))).post("/api/me/workspaces/teams").send({ name: "Bakery team" });
+      const teamId = team.body.companyId as string;
+      const app = appAs(signedIn(userId, [personal.companyId, teamId]));
+      const move = (amountCredits: number, requestId: string = randomUUID(), from = personal.companyId, to = teamId) =>
+        request(app).post(`/api/companies/${from}/credits/transfers`).send({ toCompanyId: to, amountCredits, requestId });
+      return { userId, personalId: personal.companyId, teamId, app, move };
+    }
+
+    it("moves credits once per request id, writes both entries and logs both workspaces", async () => {
+      const { personalId, teamId, move } = await personWithTeam();
+      const requestId = randomUUID();
+
+      const first = await move(30, requestId);
+      expect(first.status).toBe(201);
+      expect(first.body).toEqual({ fromBalanceMicro: "70000000", toBalanceMicro: "30000000", moved: true });
+
+      const again = await move(30, requestId);
+      expect(again.status).toBe(200);
+      expect(again.body).toEqual({ fromBalanceMicro: "70000000", toBalanceMicro: "30000000", moved: false });
+
+      const out = await db.select().from(creditLedgerEntries).where(eq(creditLedgerEntries.idempotencyKey, `transfer:${requestId}`));
+      expect(out.map((entry) => [entry.companyId, entry.kind, entry.amountMicro, entry.note]).sort()).toEqual([
+        [personalId, "transfer_out", -30_000_000n, "Moved to Bakery team"],
+        [teamId, "transfer_in", 30_000_000n, "Moved from Ada's workspace"],
+      ].sort());
+      for (const companyId of [personalId, teamId]) {
+        const actions = (await db.select().from(activityLog).where(eq(activityLog.companyId, companyId))).map((entry) => entry.action);
+        expect(actions.filter((action) => action === "company.credits.transferred")).toHaveLength(1);
+      }
+      expect((await creditsService(db).summary(teamId)).canStart).toBe(true);
+    });
+
+    it("refuses a move that is not from the caller's own workspace into their own team", async () => {
+      const ada = await personWithTeam();
+      const bob = await personWithTeam();
+
+      const fromTeam = await ada.move(5, randomUUID(), ada.teamId, ada.personalId);
+      expect(fromTeam.status).toBe(403);
+      expect(fromTeam.body).toMatchObject({ details: { code: "not_your_workspace" } });
+      // Bob's team: Ada is not a member. Bob's personal workspace: not a team.
+      expect((await ada.move(5, randomUUID(), ada.personalId, bob.teamId)).status).toBe(404);
+      expect((await ada.move(5, randomUUID(), ada.personalId, bob.personalId)).status).toBe(404);
+      const tooMuch = await ada.move(500);
+      expect(tooMuch.status).toBe(422);
+      expect(tooMuch.body).toMatchObject({ details: { code: "insufficient_credits" } });
+      expect((await ada.move(0)).status).toBe(400);
+
+      await instanceSettingsService(db).updateGeneral({ credits: { enabled: false } });
+      expect((await ada.move(5)).status).toBe(400);
+      expect(await db.select().from(creditLedgerEntries).where(eq(creditLedgerEntries.companyId, ada.teamId))).toEqual([]);
+    });
+
+    it("never moves more than the balance when moves arrive at once", async () => {
+      const { personalId, teamId, move } = await personWithTeam();
+
+      const results = await Promise.all([move(60), move(60), move(60)]);
+
+      expect(results.map((res) => res.status).sort()).toEqual([201, 422, 422]);
+      const balances = await creditsService(db);
+      expect((await balances.summary(personalId)).balanceMicro).toBe("40000000");
+      expect((await balances.summary(teamId)).balanceMicro).toBe("60000000");
+    });
   });
 });
