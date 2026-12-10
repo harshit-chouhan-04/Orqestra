@@ -61,6 +61,7 @@ import {
 } from "./cloud-fast-response-key-store.js";
 import { logger } from "../middleware/logger.js";
 import { PLATFORM_FAST_RESPONSE_PROVIDER, platformFastResponseModel, platformOpenRouterAccess } from "./platform-inference-proxy.js";
+import { creditsAdmissionBlock } from "./credits.js";
 import { queuedCommentIdsFromRunContext } from "../lib/queued-comment-context.js";
 import { firstTurnClaimedCommentIds } from "./native-runtime/first-turn-queued-input.js";
 
@@ -1383,6 +1384,10 @@ export function fastResponseService(
               return null;
           }
         }
+        // A quick reply on Orqestra's key needs credits, like any platform work.
+        if (current.mode === "platform" && await creditsAdmissionBlock(tx, request.companyId, {
+          reservationCents: unitsToCents(amount), excludeFastResponseRequestId: request.id,
+        })) return null;
         const [claimed] = await tx
           .update(fastResponseRequests)
           .set({

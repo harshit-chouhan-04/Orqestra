@@ -1970,12 +1970,14 @@ describe("quick replies on Orqestra's key", () => {
     PAPERCLIP_PLATFORM_OPENROUTER_BASE_URL: upstream,
   };
 
-  async function workspace(personal: boolean) {
+  async function workspace(personal: boolean, credits = 100) {
     const companyId = randomUUID(), agentId = randomUUID(), issueId = randomUUID();
     await db.insert(companies).values({
       id: companyId, name: "Personal", issuePrefix: `PW${++sequence}`,
       personalOwnerUserId: personal ? `owner-${companyId}` : null,
     });
+    if (credits > 0) await db.insert(creditLedgerEntries).values({ companyId, kind: "grant",
+      amountMicro: BigInt(credits) * 1_000_000n, idempotencyKey: "signup-grant" });
     await db.insert(agents).values({ id: agentId, companyId, name: "Strategist", adapterType: "opencode_local" });
     await db.insert(companyMemberships).values({
       companyId, principalType: "user", principalId: "alice", membershipRole: "owner", status: "active",
@@ -2033,6 +2035,14 @@ describe("quick replies on Orqestra's key", () => {
     expect(charges).toHaveLength(1);
     expect(charges[0]!.kind).toBe("usage");
     expect(charges[0]!.amountMicro < 0n).toBe(true);
+  });
+
+  it("does not reply on Orqestra's key once the workspace is out of credits", async () => {
+    const { request } = await workspace(true, 0);
+    const provider = vi.fn();
+    const service = fastResponseService(db, { provider: provider as never, env });
+    expect(await service.process(request!)).toMatchObject({ status: "unavailable", reason: "not_admitted" });
+    expect(provider).not.toHaveBeenCalled();
   });
 
   it("leaves other companies alone, and stops once credits are off", async () => {

@@ -1,6 +1,7 @@
 import { and, eq, sql } from "drizzle-orm";
 import { agents, budgetReservations, heartbeatRuns, nativeRunFinalizations, type Db } from "@paperclipai/db";
-import { centsToUnits, unitsToCents } from "@paperclipai/shared";
+import { centsToUnits, isAgentUsingPlatformInference, unitsToCents } from "@paperclipai/shared";
+import { creditsAdmissionBlock } from "./credits.js";
 import { conflict, notFound } from "../errors.js";
 import { withOperationAccountingTransaction } from "./accounting-transaction.js";
 import { queueBudgetEvaluation } from "./budget-evaluation-work.js";
@@ -153,7 +154,7 @@ export async function reserveRunBudget(db: Db, companyId: string, runId: string,
     if (block) return { admissionBlockReason: block.reason };
     // A budget release can start asynchronous resume hooks. Capacity alone
     // does not authorize dispatch before that lifecycle operation is ready.
-    const [agent] = await tx.select({ status: agents.status, lifecycleState: agents.lifecycleState }).from(agents)
+    const [agent] = await tx.select({ status: agents.status, lifecycleState: agents.lifecycleState, runtimeConfig: agents.runtimeConfig }).from(agents)
       .where(and(eq(agents.companyId, companyId), eq(agents.id, run.agentId)));
     if (!agent || agent.lifecycleState !== "ready" || ["paused", "terminated", "pending_approval"].includes(agent.status))
       return { admissionBlockReason: "Agent is paused or its lifecycle is not ready for new work" };
@@ -165,6 +166,11 @@ export async function reserveRunBudget(db: Db, companyId: string, runId: string,
       const committed = centsToUnits(observed.ledgerCents) + centsToUnits(observed.effectiveHeldCents);
       const limit = centsToUnits(policy.amount);
       if (committed >= limit || committed + amount > limit) return { admissionBlockReason: "Available budget is reserved by unfinished runs" };
+    }
+    // Credits, under the same lock, so two runs cannot both take the last credits.
+    if (isAgentUsingPlatformInference(agent.runtimeConfig)) {
+      const creditsBlock = await creditsAdmissionBlock(tx, companyId, { reservationCents: unitsToCents(amount), excludeRunId: runId });
+      if (creditsBlock) return { admissionBlockReason: creditsBlock.message };
     }
     // A zero-valued row also fences duplicate dispatch when estimates are off.
     const [reservation] = await tx.insert(budgetReservations).values({ companyId, runId, agentId: run.agentId, projectId,

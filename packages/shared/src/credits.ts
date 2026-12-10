@@ -157,6 +157,12 @@ export interface CompanyCreditsResponse {
   /** What one credit is worth, in US cents of marked-up model cost. */
   creditValueUsdCents: number;
   signupGrantCredits: number;
+  /**
+   * Whether work on Orqestra's key can start now: the balance, less work already
+   * holding credits, covers the minimum to start. Always true while credits are off
+   * and for team workspaces, which run on their own keys.
+   */
+  canStart: boolean;
 }
 
 export interface CreditLedgerEntryView {

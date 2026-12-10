@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { agents, companies, costEvents, createDb, creditLedgerEntries, heartbeatRuns } from "@paperclipai/db";
+import { agents, budgetReservations, companies, costEvents, createDb, creditLedgerEntries, heartbeatRuns } from "@paperclipai/db";
 import { costCentsToCreditMicro } from "@paperclipai/shared";
 import {
   getEmbeddedPostgresTestSupport,
@@ -10,7 +10,7 @@ import {
 import { withOperationAccountingTransaction } from "../services/accounting-transaction.js";
 import { applyCostCorrectionInTransaction } from "../services/accounting-corrections.js";
 import { costService, createCostEventInTransaction, resolveCostPaidBy } from "../services/costs.js";
-import { creditBalanceMicro, creditsService } from "../services/credits.js";
+import { creditBalanceMicro, creditsAdmissionBlock, creditsService, writeCreditEntry } from "../services/credits.js";
 import { instanceSettingsService } from "../services/instance-settings.js";
 
 describe("costCentsToCreditMicro", () => {
@@ -183,5 +183,62 @@ describeEmbeddedPostgres("credits charging", () => {
     const event = await record(ids.companyId, receipt(ids, "1"));
     const [row] = await db.select({ paidBy: costEvents.paidBy }).from(costEvents).where(eq(costEvents.id, event.id));
     expect(row?.paidBy).toBe("platform");
+  });
+
+  describe("the check before credit work starts", () => {
+    async function workspace(credits: number) {
+      const ids = await newRun({});
+      await writeCreditEntry(db, { companyId: ids.companyId, kind: "grant", amountMicro: BigInt(credits) * 1_000_000n, idempotencyKey: "grant" });
+      return ids;
+    }
+    async function holdRun(companyId: string, platform: boolean) {
+      const agentId = randomUUID(), runId = randomUUID();
+      await db.insert(agents).values({ id: agentId, companyId, name: "Runner", adapterType: "opencode_local",
+        runtimeConfig: platform ? { platformInference: true } : {} });
+      await db.insert(heartbeatRuns).values({ id: runId, companyId, agentId, status: "running" });
+      await db.insert(budgetReservations).values({ companyId, runId, agentId, amountCents: "0" });
+      return runId;
+    }
+
+    it("admits while the balance covers the minimum, counting held credit work against it", async () => {
+      await instanceSettingsService(db).updateGeneral({ credits: { enabled: true, markup: 2, creditValueUsdCents: 1, minimumToStartCredits: 5 } });
+      const { companyId } = await workspace(12);
+      expect(await creditsAdmissionBlock(db, companyId)).toBeNull();
+      // A held run on our key counts at least the minimum: 12 - 5 = 7 still covers 5.
+      const first = await holdRun(companyId, true);
+      expect(await creditsAdmissionBlock(db, companyId)).toBeNull();
+      // A second one leaves 2, so the third piece of work is refused.
+      await holdRun(companyId, true);
+      expect(await creditsAdmissionBlock(db, companyId)).toMatchObject({
+        code: "credits_exhausted", availableMicro: 2_000_000n, requiredMicro: 5_000_000n,
+      });
+      // A run's own hold is not counted against it.
+      expect(await creditsAdmissionBlock(db, companyId, { excludeRunId: first })).toBeNull();
+      // Work on another key holds no credits.
+      await holdRun(companyId, false);
+      expect((await creditsAdmissionBlock(db, companyId))?.availableMicro).toBe(2_000_000n);
+      // A reservation larger than the minimum is what must fit. 16 - 10 held = 6 available:
+      // 3 cents × 2 = 6 credits fits, 3.5 cents = 7 credits does not.
+      await writeCreditEntry(db, { companyId, kind: "grant", amountMicro: 4_000_000n, idempotencyKey: "top-up" });
+      expect(await creditsAdmissionBlock(db, companyId, { reservationCents: "3" })).toBeNull();
+      expect(await creditsAdmissionBlock(db, companyId, { reservationCents: "3.5" })).toMatchObject({ requiredMicro: 7_000_000n });
+    });
+
+    it("never blocks while credits are off", async () => {
+      await instanceSettingsService(db).updateGeneral({ credits: { enabled: false } });
+      const { companyId } = await workspace(0);
+      expect(await creditsAdmissionBlock(db, companyId)).toBeNull();
+    });
+
+    it("tells a personal workspace whether work can start; a team workspace always can", async () => {
+      await instanceSettingsService(db).updateGeneral({ credits: { enabled: true, minimumToStartCredits: 5 } });
+      const { companyId } = await workspace(3);
+      // A team workspace runs on its own keys, so its balance never stops work.
+      expect(await creditsService(db).summary(companyId)).toMatchObject({ canStart: true });
+      await db.update(companies).set({ personalOwnerUserId: `user-${randomUUID()}` }).where(eq(companies.id, companyId));
+      expect(await creditsService(db).summary(companyId)).toMatchObject({ canStart: false, balanceMicro: "3000000" });
+      await writeCreditEntry(db, { companyId, kind: "grant", amountMicro: 2_000_000n, idempotencyKey: "top-up" });
+      expect(await creditsService(db).summary(companyId)).toMatchObject({ canStart: true });
+    });
   });
 });

@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { and, desc, eq, ne, or, sql } from "drizzle-orm";
-import { costEvents, creditLedgerEntries, issues, type Db } from "@paperclipai/db";
+import { and, desc, eq, inArray, isNull, ne, or, sql } from "drizzle-orm";
+import { agents, budgetReservations, companies, costEvents, creditLedgerEntries, fastResponseRequests, heartbeatRuns, issues, type Db } from "@paperclipai/db";
 import {
   costCentsToCreditMicro,
   creditsToMicro,
@@ -84,6 +84,65 @@ export async function ensureSignupGrant(db: DbOrTx, companyId: string, settings:
 
 export async function loadCreditsSettings(db: Db): Promise<CreditsSettings> {
   return resolveCreditsSettings((await instanceSettingsService(db).getGeneral()).credits);
+}
+
+/** Stop code for work refused because the workspace has no credits left. */
+export const CREDITS_EXHAUSTED = "credits_exhausted" as const;
+
+async function isPersonalWorkspace(db: Db, companyId: string): Promise<boolean> {
+  const [row] = await db.select({ owner: companies.personalOwnerUserId }).from(companies).where(eq(companies.id, companyId));
+  return Boolean(row?.owner);
+}
+export const CREDITS_EXHAUSTED_MESSAGE = "This workspace is out of credits, so the work was not started.";
+
+export interface CreditsAdmissionBlock {
+  code: typeof CREDITS_EXHAUSTED;
+  message: string;
+  availableMicro: bigint;
+  requiredMicro: bigint;
+}
+
+/**
+ * The check before work charged in credits starts (credits plan, section 5).
+ * Available credits are the balance less every held reservation for credit work
+ * (runs of platform-key agents and quick replies on our key), each counted at
+ * least at the minimum to start. New work needs its own reservation, or that
+ * minimum, to fit. Callers that must not race run it under the admission lock.
+ * With credits off it never blocks.
+ */
+export async function creditsAdmissionBlock(
+  db: DbOrTx,
+  companyId: string,
+  options: { reservationCents?: MoneyInput | null; excludeRunId?: string | null; excludeFastResponseRequestId?: string | null;
+    settings?: CreditsSettings } = {},
+): Promise<CreditsAdmissionBlock | null> {
+  const settings = options.settings ?? await loadCreditsSettings(db as Db);
+  if (!settings.enabled) return null;
+  const rate: CreditRate = { markup: settings.markup, creditValueUsdCents: settings.creditValueUsdCents };
+  const minimum = creditsToMicro(settings.minimumToStartCredits);
+  const atLeastMinimum = (cents: MoneyInput | null | undefined) => {
+    const micro = cents == null ? 0n : costCentsToCreditMicro(cents, rate);
+    return micro > minimum ? micro : minimum;
+  };
+  const platformRuns = db.select({ id: heartbeatRuns.id }).from(heartbeatRuns)
+    .innerJoin(agents, eq(agents.id, heartbeatRuns.agentId))
+    .where(and(eq(heartbeatRuns.companyId, companyId), sql`${agents.runtimeConfig}->>'platformInference' = 'true'`));
+  const platformReplies = db.select({ id: fastResponseRequests.id }).from(fastResponseRequests)
+    .where(and(eq(fastResponseRequests.companyId, companyId), eq(fastResponseRequests.provider, "openrouter_platform")));
+  const rows = await db.select({ amountCents: budgetReservations.amountCents }).from(budgetReservations).where(and(
+    eq(budgetReservations.companyId, companyId),
+    eq(budgetReservations.state, "held"),
+    or(inArray(budgetReservations.runId, platformRuns), inArray(budgetReservations.fastResponseRequestId, platformReplies)),
+    options.excludeRunId ? or(isNull(budgetReservations.runId), ne(budgetReservations.runId, options.excludeRunId)) : undefined,
+    options.excludeFastResponseRequestId
+      ? or(isNull(budgetReservations.fastResponseRequestId), ne(budgetReservations.fastResponseRequestId, options.excludeFastResponseRequestId))
+      : undefined,
+  ));
+  const heldMicro = rows.reduce((sum, row) => sum + atLeastMinimum(row.amountCents), 0n);
+  const availableMicro = (await creditBalanceMicro(db, companyId)) - heldMicro;
+  const requiredMicro = atLeastMinimum(options.reservationCents);
+  if (availableMicro >= requiredMicro) return null;
+  return { code: CREDITS_EXHAUSTED, message: CREDITS_EXHAUSTED_MESSAGE, availableMicro, requiredMicro };
 }
 
 export const usageCreditKey = (costEventId: string) => `usage:${costEventId}`;
@@ -176,6 +235,8 @@ export function creditsService(db: Db) {
         balanceMicro: (await creditBalanceMicro(db, companyId)).toString(),
         creditValueUsdCents: resolved.creditValueUsdCents,
         signupGrantCredits: resolved.signupGrantCredits,
+        // Only personal workspaces run on Orqestra's key; team workspaces use their own.
+        canStart: !(await isPersonalWorkspace(db, companyId)) || !(await creditsAdmissionBlock(db, companyId, { settings: resolved })),
       };
     },
 

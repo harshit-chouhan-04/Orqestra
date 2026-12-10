@@ -53,7 +53,8 @@ import {
   CHAT_COMPLETION_WAKE_REASON,
   isCompletedOnboardingHandoffWake,
 } from "../chat-completion-delivery.js";
-import { hasWorkspaceRestoreFailure } from "@paperclipai/shared";
+import { hasWorkspaceRestoreFailure, isAgentUsingPlatformInference } from "@paperclipai/shared";
+import { CREDITS_EXHAUSTED, creditsAdmissionBlock } from "../credits.js";
 import { isVerifiedDependencyInteractionResponse, readQueuedInteractionResponse } from "../queued-interaction-response.js";
 import {
   isConversation,
@@ -1185,6 +1186,20 @@ export function createHeartbeatQueue(db: Db, dependencies: HeartbeatQueueDepende
     if (!run.startedAt && !await canStartNewExternalBotWork(agent)) return null;
 
     const context = parseObject(run.contextSnapshot);
+    // Work on Orqestra's key needs credits. A refused run is cancelled, not
+    // kept queued, and nothing is paused: credits bring the workspace back.
+    if (isAgentUsingPlatformInference(agent.runtimeConfig)) {
+      const creditsBlock = await creditsAdmissionBlock(db, run.companyId, { excludeRunId: run.id });
+      if (creditsBlock) {
+        if (caseHandoffReceipt) return null;
+        await cancelRunInternal(run.id, creditsBlock.message, {
+          errorCode: CREDITS_EXHAUSTED,
+          resultJson: { creditsAdmissionStop: { code: CREDITS_EXHAUSTED,
+            availableMicro: creditsBlock.availableMicro.toString(), requiredMicro: creditsBlock.requiredMicro.toString() } },
+        });
+        return null;
+      }
+    }
     const budgetBlock = await budgets.getInvocationBlock(
       run.companyId,
       run.agentId,

@@ -7818,7 +7818,7 @@ registry.registerPath({
   path: "/api/companies/{companyId}/credits",
   tags: ["credits"],
   summary: "Get the workspace's credit balance",
-  description: "For workspace members. enabled is false when credits are off on this instance; the balance is then informational only.",
+  description: "For workspace members. enabled is false when credits are off on this instance; the balance is then informational only. canStart says whether work on Orqestra's key can start now (the balance, less work already holding credits, covers the minimum to start); always true for team workspaces, which use their own keys.",
   request: { params: z.object({ companyId: z.string() }) },
   responses: {
     200: r.ok(z.object({
@@ -7826,6 +7826,7 @@ registry.registerPath({
       balanceMicro: creditAmountMicro,
       creditValueUsdCents: z.number(),
       signupGrantCredits: z.number(),
+      canStart: z.boolean(),
     }).strict()),
     401: r.unauthorized,
     403: r.forbidden,
