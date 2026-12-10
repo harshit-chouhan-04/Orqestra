@@ -9,6 +9,7 @@ import { conflict } from "../errors.js";
 import { logActivity } from "./activity-log.js";
 import { REMOTE_RUNNER_RECONNECT_GRACE_MS } from "./native-runtime/native-runner-recovery-contract.js";
 import { createCostEventInTransaction } from "./costs.js";
+import { chargeOwnKeyRunFee } from "./credits.js";
 import { readPlatformRunUsage } from "./platform-inference-meter.js";
 import { settleChargedImageReceiptsInTransaction } from "./native-runtime/generate-image-tool.js";
 import type { BudgetServiceHooks } from "./budgets.js";
@@ -430,6 +431,10 @@ export async function accountRunCost(db: Db, runId: string, hooks: BudgetService
       }
     } else {
       await createCostEventInTransaction(tx, run.companyId, receipt, publications, undefined, { deferBudgetEvaluation: true });
+    }
+    // A run on the workspace's own key pays OpenRouter directly; Orqestra charges its fee.
+    if (object(run.contextSnapshot).workspaceModelKey === true) {
+      await chargeOwnKeyRunFee(tx, { id: run.id, companyId: run.companyId, issueId: text(scope.issueId) ?? null });
     }
     await queueBudgetEvaluation(tx, { companyId: run.companyId, agentId: run.agentId, projectId: text(scope.projectId) });
     // Late usage reported by a later run can arrive before this charge posts.

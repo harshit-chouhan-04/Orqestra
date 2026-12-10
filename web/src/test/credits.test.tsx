@@ -7,7 +7,7 @@ import { OrqestraSettings } from "../pages/OrqestraSettings";
 import { StartWorkDialog } from "../components/StartWorkDialog";
 import type { MissionView } from "@paperclipai/shared";
 import { creditEntryTitle, formatCreditChange, formatCredits, isLowBalance } from "../lib/credits";
-import { byText, click, fakeServer, render, settle, type Rendered } from "./harness";
+import { byLabel, byText, click, fakeServer, render, settle, type, type Rendered } from "./harness";
 
 const SESSION = { session: { id: "s1", userId: "u1" }, user: { id: "u1", name: "Ada Lovelace", email: "ada@example.com" } };
 const WORKSPACE = { companyId: "c1", issuePrefix: "ADA", name: "Ada's workspace", created: false };
@@ -132,5 +132,63 @@ describe("out of credits", () => {
     await settle();
     expect(view.container.textContent).not.toContain("out of credits");
     expect(button("Start work")).toBeDefined();
+  });
+});
+
+describe("Settings → Model key", () => {
+  const noKey = { body: { key: null, runFeeCredits: 2, creditsEnabled: true } };
+  const withKey = (status: "ok" | "refused", message: string | null = null) => ({ body: {
+    key: { connectionId: "k1", name: "My OpenRouter key", status, message, addedAt: new Date().toISOString() },
+    runFeeCredits: 2, creditsEnabled: true,
+  } });
+
+  it("adds a key as a shared OpenRouter connection, with the fee explained", async () => {
+    let added = false;
+    const server = fakeServer({
+      ...SIGNED_IN,
+      "GET /api/companies/c1/credits": credits("50000000"),
+      "GET /api/companies/c1/credits/ledger": { body: { entries: [], nextCursor: null } },
+      "GET /api/companies/c1/model-key": () => (added ? withKey("ok") : noKey),
+      "POST /api/companies/c1/ai-connections": () => { added = true; return { status: 201, body: { connectionId: "k1", grantId: "g1" } }; },
+    });
+    view = render(<RequireWorkspace><OrqestraSettings /></RequireWorkspace>, { path: "/settings" });
+    await settle();
+    expect(view.container.textContent).toContain("You pay OpenRouter directly. Orqestra charges 2 credits for each run.");
+
+    await type(byLabel(view.container, "Your OpenRouter key"), "sk-or-test");
+    await click(byText(view.container, "Add key", "button"));
+    await settle();
+    expect(server.calls.find((call) => call.method === "POST" && call.path === "/api/companies/c1/ai-connections")?.body).toEqual({
+      provider: "openrouter", method: "api_key", name: "My OpenRouter key", ownership: "shared", apiKey: "sk-or-test", agentIds: [], allAgents: true,
+    });
+    expect(view.container.textContent).toContain("Your team uses My OpenRouter key.");
+  });
+
+  it("says when OpenRouter refuses a key, at saving and during work", async () => {
+    fakeServer({
+      ...SIGNED_IN,
+      "GET /api/companies/c1/credits": credits("50000000"),
+      "GET /api/companies/c1/credits/ledger": { body: { entries: [], nextCursor: null } },
+      "GET /api/companies/c1/model-key": noKey,
+      "POST /api/companies/c1/ai-connections": { status: 422, body: { error: "The provider rejected this API key.", code: "ai_connection_api_key_rejected" } },
+    });
+    view = render(<RequireWorkspace><OrqestraSettings /></RequireWorkspace>, { path: "/settings" });
+    await settle();
+    await type(byLabel(view.container, "Your OpenRouter key"), "sk-or-bad");
+    await click(byText(view.container, "Add key", "button"));
+    await settle();
+    expect(view.container.textContent).toContain("Your OpenRouter key was refused: The provider rejected this API key.");
+    view.unmount();
+
+    fakeServer({
+      ...SIGNED_IN,
+      "GET /api/companies/c1/credits": credits("50000000"),
+      "GET /api/companies/c1/credits/ledger": { body: { entries: [], nextCursor: null } },
+      "GET /api/companies/c1/model-key": withKey("refused", "Sign in again to restore this AI connection."),
+    });
+    view = render(<RequireWorkspace><OrqestraSettings /></RequireWorkspace>, { path: "/settings" });
+    await settle();
+    expect(view.container.textContent).toContain("Your OpenRouter key was refused: Sign in again to restore this AI connection.");
+    expect(view.container.textContent).toContain("it never moves to Orqestra's key on its own");
   });
 });

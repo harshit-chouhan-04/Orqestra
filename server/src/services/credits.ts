@@ -13,6 +13,7 @@ import {
   type MoneyInput,
 } from "@paperclipai/shared";
 import { instanceSettingsService } from "./instance-settings.js";
+import { findWorkspaceModelKey } from "./workspace-model-key.js";
 
 /**
  * Workspace credits (doc/plans/2026-12-09-orqestra-saas-step2-credits.md).
@@ -124,12 +125,15 @@ export async function creditsAdmissionBlock(
     const micro = cents == null ? 0n : costCentsToCreditMicro(cents, rate);
     return micro > minimum ? micro : minimum;
   };
+  // On the workspace's own key a run costs only the platform fee (credits plan, section 5).
+  const ownKey = await findWorkspaceModelKey(db as Db, companyId);
+  const feeMicro = creditsToMicro(settings.ownKeyFee.runCredits);
   const platformRuns = db.select({ id: heartbeatRuns.id }).from(heartbeatRuns)
     .innerJoin(agents, eq(agents.id, heartbeatRuns.agentId))
     .where(and(eq(heartbeatRuns.companyId, companyId), sql`${agents.runtimeConfig}->>'platformInference' = 'true'`));
   const platformReplies = db.select({ id: fastResponseRequests.id }).from(fastResponseRequests)
     .where(and(eq(fastResponseRequests.companyId, companyId), eq(fastResponseRequests.provider, "openrouter_platform")));
-  const rows = await db.select({ amountCents: budgetReservations.amountCents }).from(budgetReservations).where(and(
+  const rows = await db.select({ amountCents: budgetReservations.amountCents, runId: budgetReservations.runId }).from(budgetReservations).where(and(
     eq(budgetReservations.companyId, companyId),
     eq(budgetReservations.state, "held"),
     or(inArray(budgetReservations.runId, platformRuns), inArray(budgetReservations.fastResponseRequestId, platformReplies)),
@@ -138,14 +142,38 @@ export async function creditsAdmissionBlock(
       ? or(isNull(budgetReservations.fastResponseRequestId), ne(budgetReservations.fastResponseRequestId, options.excludeFastResponseRequestId))
       : undefined,
   ));
-  const heldMicro = rows.reduce((sum, row) => sum + atLeastMinimum(row.amountCents), 0n);
+  const heldMicro = rows.reduce((sum, row) => sum + (ownKey && row.runId ? feeMicro : atLeastMinimum(row.amountCents)), 0n);
   const availableMicro = (await creditBalanceMicro(db, companyId)) - heldMicro;
-  const requiredMicro = atLeastMinimum(options.reservationCents);
+  // Quick replies stay on Orqestra's key, so they still need their reservation.
+  const forReply = Boolean(options.excludeFastResponseRequestId);
+  const requiredMicro = ownKey && !forReply ? feeMicro : atLeastMinimum(options.reservationCents);
   if (availableMicro >= requiredMicro) return null;
   return { code: CREDITS_EXHAUSTED, message: CREDITS_EXHAUSTED_MESSAGE, availableMicro, requiredMicro };
 }
 
 export const usageCreditKey = (costEventId: string) => `usage:${costEventId}`;
+export const runFeeCreditKey = (runId: string) => `fee:run:${runId}`;
+
+/**
+ * The platform fee for a run on the workspace's own key (credits plan, section 4),
+ * written with the run's cost. The key `fee:run:<runId>` charges a run once.
+ */
+export async function chargeOwnKeyRunFee(
+  db: DbOrTx,
+  run: { id: string; companyId: string; issueId: string | null },
+  settings?: CreditsSettings,
+): Promise<boolean> {
+  const resolved = settings ?? await loadCreditsSettings(db as Db);
+  if (!resolved.enabled || resolved.ownKeyFee.runCredits <= 0) return false;
+  return writeCreditEntry(db, {
+    companyId: run.companyId,
+    kind: "fee",
+    amountMicro: -creditsToMicro(resolved.ownKeyFee.runCredits),
+    idempotencyKey: runFeeCreditKey(run.id),
+    heartbeatRunId: run.id,
+    issueId: run.issueId,
+  });
+}
 
 /**
  * Charges a cost row that Orqestra's own key paid for, in the transaction that

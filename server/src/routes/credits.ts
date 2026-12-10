@@ -1,11 +1,12 @@
 import { Router } from "express";
 import { eq } from "drizzle-orm";
 import { companies, type Db } from "@paperclipai/db";
-import { creditAdjustmentSchema, formatMicroCredits } from "@paperclipai/shared";
+import { creditAdjustmentSchema, formatMicroCredits, type WorkspaceModelKeyResponse } from "@paperclipai/shared";
 import { validate } from "../middleware/validate.js";
 import { badRequest, notFound } from "../errors.js";
 import { logActivity } from "../services/index.js";
-import { creditsService, decodeLedgerCursor } from "../services/credits.js";
+import { creditsService, decodeLedgerCursor, loadCreditsSettings } from "../services/credits.js";
+import { findWorkspaceModelKey } from "../services/workspace-model-key.js";
 import { assertCompanyAccess, assertInstanceAdmin, getActorInfo } from "./authz.js";
 
 /**
@@ -41,6 +42,19 @@ export function creditRoutes(db: Db) {
     }
     res.set("Cache-Control", "no-store");
     res.json(await credits.ledger(companyId, { cursor, limit }));
+  });
+
+  router.get("/companies/:companyId/model-key", async (req, res) => {
+    const companyId = req.params.companyId as string;
+    assertCompanyAccess(req, companyId);
+    const [key, settings] = await Promise.all([findWorkspaceModelKey(db, companyId), loadCreditsSettings(db)]);
+    const body: WorkspaceModelKeyResponse = {
+      key: key ? { connectionId: key.connectionId, name: key.name, status: key.status, message: key.message, addedAt: key.createdAt.toISOString() } : null,
+      runFeeCredits: settings.ownKeyFee.runCredits,
+      creditsEnabled: settings.enabled,
+    };
+    res.set("Cache-Control", "no-store");
+    res.json(body);
   });
 
   router.post("/companies/:companyId/credits/adjustments", validate(creditAdjustmentSchema), async (req, res) => {

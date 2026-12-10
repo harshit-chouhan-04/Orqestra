@@ -7835,6 +7835,30 @@ registry.registerPath({
 
 registry.registerPath({
   method: "get",
+  path: "/api/companies/{companyId}/model-key",
+  tags: ["credits"],
+  summary: "Get the workspace's own OpenRouter key",
+  description: "For workspace members. The newest shared OpenRouter API-key connection of a personal workspace, which agents on Orqestra's key use instead; null when there is none. Add or remove it with the AI connection routes. runFeeCredits is charged for each run on it while credits are on.",
+  request: { params: z.object({ companyId: z.string() }) },
+  responses: {
+    200: r.ok(z.object({
+      key: z.object({
+        connectionId: z.string(),
+        name: z.string(),
+        status: z.enum(["ok", "refused"]),
+        message: z.string().nullable(),
+        addedAt: z.string(),
+      }).strict().nullable(),
+      runFeeCredits: z.number(),
+      creditsEnabled: z.boolean(),
+    }).strict()),
+    401: r.unauthorized,
+    403: r.forbidden,
+  },
+});
+
+registry.registerPath({
+  method: "get",
   path: "/api/companies/{companyId}/credits/ledger",
   tags: ["credits"],
   summary: "List the workspace's credit history, newest first",

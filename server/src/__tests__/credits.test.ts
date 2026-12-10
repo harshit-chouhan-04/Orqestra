@@ -164,6 +164,15 @@ describeEmbeddedPostgres("credits ledger", () => {
       expect(badCursor.status).toBe(400);
     });
 
+    it("shows a member the workspace's model key state, and refuses other workspaces", async () => {
+      const companyId = await newCompany();
+      const key = await request(appAs(member(companyId))).get(`/api/companies/${companyId}/model-key`);
+      expect(key.status).toBe(200);
+      expect(key.body).toEqual({ key: null, runFeeCredits: 2, creditsEnabled: true });
+      const outsider = await request(appAs(member(await newCompany()))).get(`/api/companies/${companyId}/model-key`);
+      expect(outsider.status).toBe(403);
+    });
+
     it("lets only instance admins adjust credits, and logs each adjustment", async () => {
       const companyId = await newCompany();
       const path = `/api/companies/${companyId}/credits/adjustments`;

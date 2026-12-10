@@ -165,6 +165,24 @@ export interface CompanyCreditsResponse {
   canStart: boolean;
 }
 
+/**
+ * `GET /companies/:id/model-key`: the workspace's own OpenRouter key, if any.
+ * Adding and removing it use the AI connection routes; this only reads it.
+ */
+export interface WorkspaceModelKeyResponse {
+  key: null | {
+    connectionId: string;
+    name: string;
+    /** `refused` once OpenRouter turned the key down; work stops until it is replaced. */
+    status: "ok" | "refused";
+    message: string | null;
+    addedAt: string;
+  };
+  /** Credits charged for each run on the workspace's key, while credits are on. */
+  runFeeCredits: number;
+  creditsEnabled: boolean;
+}
+
 export interface CreditLedgerEntryView {
   id: string;
   kind: CreditLedgerKind;

@@ -307,6 +307,12 @@ OpenAPI spec (the coverage test from PR #6 enforces this).
    - binding agents to the workspace's connection;
    - the platform fee in `accountRunCost`;
    - the "key refused" stop.
+   - *As built:* the key is an ordinary shared OpenRouter connection, added and removed
+     through the existing AI connection routes; `GET /companies/:id/model-key` only reads it.
+     Agents keep `platformInference`; at run start a personal workspace's key, when present,
+     replaces Orqestra's key (`workspace-model-key.ts`), so adding or removing it needs no
+     agent rewrite. A refused key still binds, so the run stops rather than using ours.
+     Quick replies stay on Orqestra's key until the chat-reply fee lands.
 6. **Polish and docs:**
    - "Used N credits" on requests;
    - the history page;
