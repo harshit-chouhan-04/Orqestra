@@ -1,4 +1,5 @@
 import { CreditBalance } from "./CreditBalance";
+import { WorkspaceSwitcher } from "./WorkspaceSwitcher";
 import { useEffect, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Compass, FolderOpen, Home, LogOut, Settings, Sparkles, Users } from "lucide-react";
@@ -76,7 +77,10 @@ function TopBar() {
   const signOut = useSignOut();
   return (
     <header className="flex min-h-14 items-center justify-between gap-4">
-      <NavLink to="/" className="orq-focus orq-display rounded-md text-lg font-semibold text-orq-ink">Orqestra</NavLink>
+      <div className="flex min-w-0 items-center gap-2">
+        <NavLink to="/" className="orq-focus orq-display rounded-md text-lg font-semibold text-orq-ink">Orqestra</NavLink>
+        <WorkspaceSwitcher />
+      </div>
       <div className="flex min-w-0 items-center gap-2">
         <CreditBalance />
         <span className="hidden truncate text-sm text-orq-ink-muted sm:block">{user.name || user.email}</span>

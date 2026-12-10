@@ -5,6 +5,7 @@ export const queryKeys = {
     signInOptions: ["auth", "sign-in-options"] as const,
   },
   workspace: ["workspace"] as const,
+  workspaces: (userId: string) => ["workspaces", userId] as const,
   credits: {
     summary: (companyId: string) => ["credits", companyId, "summary"] as const,
     ledger: (companyId: string) => ["credits", companyId, "ledger"] as const,

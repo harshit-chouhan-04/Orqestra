@@ -1,6 +1,7 @@
-import { createContext, useContext, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useState, type ReactNode } from "react";
+import type { WorkspaceKind, WorkspaceSummary } from "@paperclipai/shared";
 import { useQuery } from "@tanstack/react-query";
-import { Navigate, useLocation } from "react-router-dom";
+import { Navigate, useLocation, useNavigate } from "react-router-dom";
 import { Sparkles } from "lucide-react";
 import { authApi, type SessionUser } from "../api/auth";
 import { ApiError } from "../api/client";
@@ -14,7 +15,46 @@ export interface Workspace {
   companyId: string;
   name: string;
   issuePrefix: string;
+  kind: WorkspaceKind;
+  /** The person's role here: owner, admin, member or viewer. */
+  role: string;
   user: SessionUser;
+  /** The personal workspace first, then each team. Only the personal one while the list is unavailable. */
+  workspaces: WorkspaceSummary[];
+  /** The team list's state, for the switcher. */
+  list: { error: unknown; retry: () => void; canCreateTeam: boolean };
+  /** Opens another workspace, by its prefix, on Home. */
+  switchTo: (issuePrefix: string) => void;
+}
+
+const STORAGE_PREFIX = "orqestra:workspace:";
+
+function readStoredChoice(userId: string): string | null {
+  try {
+    return window.localStorage.getItem(`${STORAGE_PREFIX}${userId}`);
+  } catch {
+    return null;
+  }
+}
+
+function storeChoice(userId: string, issuePrefix: string) {
+  try {
+    window.localStorage.setItem(`${STORAGE_PREFIX}${userId}`, issuePrefix);
+  } catch {
+    // Private mode or a full store: the choice lasts for this page only.
+  }
+}
+
+/**
+ * Which workspace to open: the link's `?w=` prefix, else the last choice on
+ * this device, else the personal one. A prefix the person cannot use is ignored.
+ */
+export function pickWorkspace(workspaces: WorkspaceSummary[], wanted: (string | null)[]): WorkspaceSummary {
+  for (const prefix of wanted) {
+    const match = prefix ? workspaces.find((workspace) => workspace.issuePrefix.toUpperCase() === prefix.toUpperCase()) : undefined;
+    if (match) return match;
+  }
+  return workspaces[0]!;
 }
 
 const WorkspaceContext = createContext<Workspace | null>(null);
@@ -50,6 +90,19 @@ export function RequireWorkspace({ children }: { children: ReactNode }) {
     staleTime: Infinity,
     retry: (count, error) => !(error instanceof ApiError && error.status < 500) && count < 2,
   });
+  const list = useQuery({
+    queryKey: queryKeys.workspaces(userId ?? ""),
+    queryFn: workspaceApi.list,
+    enabled: !!userId && workspace.isSuccess,
+    retry: false,
+  });
+  const navigate = useNavigate();
+  const [chosen, setChosen] = useState<string | null>(null);
+  const switchTo = useCallback((issuePrefix: string) => {
+    if (userId) storeChoice(userId, issuePrefix);
+    setChosen(issuePrefix);
+    navigate("/");
+  }, [navigate, userId]);
 
   if (session.isLoading) return <Centered><PageSkeleton /></Centered>;
   if (session.isError) {
@@ -72,11 +125,29 @@ export function RequireWorkspace({ children }: { children: ReactNode }) {
     return <Centered><QueryErrorState size="page" error={workspace.error} action="open your workspace" onRetry={() => void workspace.refetch()} /></Centered>;
   }
 
-  const value: Workspace = {
+  // Wait for the list only briefly: if it fails, the personal workspace still works.
+  if (list.isLoading) return <Centered><PageSkeleton /></Centered>;
+  const personal: WorkspaceSummary = {
     companyId: workspace.data.companyId,
     name: workspace.data.name,
     issuePrefix: workspace.data.issuePrefix,
+    kind: "personal",
+    role: "owner",
+  };
+  const listed = list.data?.workspaces ?? [];
+  const workspaces = [personal, ...listed.filter((item) => item.companyId !== personal.companyId)];
+  const fromLink = new URLSearchParams(location.search).get("w");
+  const current = pickWorkspace(workspaces, [chosen, fromLink, readStoredChoice(session.data.user.id)]);
+  const value: Workspace = {
+    companyId: current.companyId,
+    name: current.name,
+    issuePrefix: current.issuePrefix,
+    kind: current.kind,
+    role: current.role,
     user: session.data.user,
+    workspaces,
+    list: { error: list.error, retry: () => void list.refetch(), canCreateTeam: list.data?.canCreateTeam === true },
+    switchTo,
   };
   return <WorkspaceContext.Provider value={value}>{children}</WorkspaceContext.Provider>;
 }
