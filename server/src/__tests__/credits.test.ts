@@ -3,7 +3,7 @@ import express from "express";
 import request from "supertest";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { activityLog, companies, createDb, creditLedgerEntries } from "@paperclipai/db";
+import { activityLog, authUsers, companies, createDb, creditLedgerEntries } from "@paperclipai/db";
 import { creditsToMicro, formatMicroCredits } from "@paperclipai/shared";
 import {
   getEmbeddedPostgresTestSupport,
@@ -11,6 +11,7 @@ import {
 } from "./helpers/embedded-postgres.js";
 import { errorHandler } from "../middleware/index.js";
 import { creditRoutes } from "../routes/credits.js";
+import { instanceWorkspaceRoutes } from "../routes/instance-workspaces.js";
 import { creditBalanceMicro, creditsService, ensureSignupGrant, writeCreditEntry } from "../services/credits.js";
 import { instanceSettingsService } from "../services/instance-settings.js";
 import { personalWorkspaceService } from "../services/personal-workspace.js";
@@ -133,6 +134,7 @@ describeEmbeddedPostgres("credits ledger", () => {
         next();
       });
       app.use("/api", creditRoutes(db));
+      app.use("/api", instanceWorkspaceRoutes(db));
       app.use(errorHandler);
       return app;
     }
@@ -171,6 +173,26 @@ describeEmbeddedPostgres("credits ledger", () => {
       expect(key.body).toEqual({ key: null, runFeeCredits: 2, creditsEnabled: true });
       const outsider = await request(appAs(member(await newCompany()))).get(`/api/companies/${companyId}/model-key`);
       expect(outsider.status).toBe(403);
+    });
+
+    it("lists every workspace with its owner, balance and requests for instance admins only", async () => {
+      const ownerId = `user-${randomUUID()}`;
+      const email = `${ownerId}@example.com`;
+      await db.insert(authUsers).values({ id: ownerId, name: "Ada", email, emailVerified: true, createdAt: new Date(), updatedAt: new Date() });
+      const personal = await newCompany();
+      await db.update(companies).set({ personalOwnerUserId: ownerId }).where(eq(companies.id, personal));
+      await writeCreditEntry(db, { companyId: personal, kind: "grant", amountMicro: 7_000_000n, idempotencyKey: "seed" });
+      const team = await newCompany();
+
+      const refused = await request(appAs(member(personal))).get("/api/instance/workspaces");
+      expect(refused.status).toBe(403);
+      const listed = await request(appAs(member(personal, true))).get("/api/instance/workspaces");
+      expect(listed.status).toBe(200);
+      const rows = listed.body as Array<Record<string, unknown>>;
+      expect(rows.find((row) => row.companyId === personal)).toMatchObject({
+        kind: "personal", owner: { name: "Ada", email }, balanceMicro: "7000000", requestCount: 0,
+      });
+      expect(rows.find((row) => row.companyId === team)).toMatchObject({ kind: "team", owner: null, balanceMicro: "0" });
     });
 
     it("lets only instance admins adjust credits, and logs each adjustment", async () => {

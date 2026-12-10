@@ -5,6 +5,7 @@ import { approvalsApi } from "../api/approvals";
 import { ApiError } from "../api/client";
 import { queryKeys } from "../lib/queryKeys";
 import { stepCounts, stepStatusLabel, TEAM_MEMBER_STATUS_LABEL } from "../lib/status";
+import { creditsUsedText } from "../lib/credits";
 import { Button } from "@paperclipai/ui-kit/button";
 
 function StepIcon({ status }: { status: string | null }) {
@@ -26,6 +27,7 @@ export function StepList({ mission }: { mission: MissionView }) {
         {started
           ? <><span className="font-semibold">{counts.done} of {counts.total}</span> steps done{counts.active ? `, ${counts.active} in progress` : ""}.</>
           : "Steps begin once your whole team is ready."}
+        {mission.creditsUsedMicro !== null ? <span className="text-orq-ink-muted"> {creditsUsedText(mission.creditsUsedMicro)}.</span> : null}
       </p>
       <ol className="divide-y divide-orq-border rounded-xl border border-orq-border bg-orq-raised">
         {mission.nodes.map((node) => (

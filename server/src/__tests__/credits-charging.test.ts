@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { agents, budgetReservations, companies, costEvents, createDb, creditLedgerEntries, heartbeatRuns } from "@paperclipai/db";
+import { agents, budgetReservations, companies, costEvents, createDb, creditLedgerEntries, heartbeatRuns, issues, projects } from "@paperclipai/db";
+import { createMissionUnitOfWork } from "../modules/missions/adapters/platform.js";
 import { costCentsToCreditMicro } from "@paperclipai/shared";
 import {
   getEmbeddedPostgresTestSupport,
@@ -240,5 +241,27 @@ describeEmbeddedPostgres("credits charging", () => {
       await writeCreditEntry(db, { companyId, kind: "grant", amountMicro: 2_000_000n, idempotencyKey: "top-up" });
       expect(await creditsService(db).summary(companyId)).toMatchObject({ canStart: true });
     });
+  });
+
+  it("counts the credits a request's work used: charges and fees on its project's tasks only", async () => {
+    const { companyId } = await newRun({});
+    const [project] = await db.insert(projects).values({ companyId, name: "Request project" }).returning({ id: projects.id });
+    const [other] = await db.insert(projects).values({ companyId, name: "Other project" }).returning({ id: projects.id });
+    const task = randomUUID(), elsewhere = randomUUID();
+    await db.insert(issues).values([
+      { id: task, companyId, projectId: project!.id, title: "Step", status: "done" },
+      { id: elsewhere, companyId, projectId: other!.id, title: "Unrelated", status: "done" },
+    ]);
+    const entry = (key: string, kind: "grant" | "usage" | "fee", amountMicro: bigint, issueId: string | null) =>
+      writeCreditEntry(db, { companyId, kind, amountMicro, idempotencyKey: key, issueId });
+    await entry("grant", "grant", 100_000_000n, null);
+    await entry("usage-1", "usage", -3_500_000n, task);
+    await entry("fee-1", "fee", -2_000_000n, task);
+    await entry("usage-2", "usage", -9_000_000n, elsewhere);
+    const ports = createMissionUnitOfWork(db).root;
+    expect(await ports.creditsUsed(companyId, project!.id)).toBe(5_500_000n);
+
+    await instanceSettingsService(db).updateGeneral({ credits: { enabled: false } });
+    expect(await ports.creditsUsed(companyId, project!.id)).toBeNull();
   });
 });

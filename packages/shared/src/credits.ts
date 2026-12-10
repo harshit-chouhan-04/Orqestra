@@ -183,6 +183,21 @@ export interface WorkspaceModelKeyResponse {
   creditsEnabled: boolean;
 }
 
+/** `GET /instance/workspaces`: one workspace on the instance, for the admin app's home. */
+export interface InstanceWorkspaceRow {
+  companyId: string;
+  name: string;
+  issuePrefix: string;
+  /** `personal` for a person's own workspace; `team` for any other company. */
+  kind: "personal" | "team";
+  status: string;
+  /** The personal owner, or the earliest active owner of a team. */
+  owner: { name: string; email: string } | null;
+  balanceMicro: string;
+  requestCount: number;
+  createdAt: string;
+}
+
 export interface CreditLedgerEntryView {
   id: string;
   kind: CreditLedgerKind;

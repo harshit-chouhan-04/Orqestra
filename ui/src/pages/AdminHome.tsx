@@ -1,0 +1,167 @@
+import { useId, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { formatMicroCredits, type InstanceWorkspaceRow } from "@paperclipai/shared";
+import { creditsApi } from "@/api/credits";
+import { describeError } from "@/api/errors";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { useCompany } from "@/context/CompanyContext";
+import { useSignOut } from "@/hooks/useSignOut";
+import { Link } from "@/lib/router";
+import { BRAND_NAME } from "@/lib/brand";
+import { queryKeys } from "@/lib/queryKeys";
+import { InstanceGeneralSettings } from "./InstanceGeneralSettings";
+import { InstanceExperimentalSettings } from "./InstanceExperimentalSettings";
+
+/** Whether an adjustment can be sent: a non-zero number and a note. */
+export function canAdjustCredits(amount: string, note: string): boolean {
+  const value = Number(amount);
+  return amount.trim() !== "" && Number.isFinite(value) && value !== 0 && note.trim() !== "";
+}
+
+function AdjustCreditsDialog({ workspace, onClose }: { workspace: InstanceWorkspaceRow; onClose: () => void }) {
+  const queryClient = useQueryClient();
+  const idPrefix = useId();
+  const [amount, setAmount] = useState("");
+  const [note, setNote] = useState("");
+  const adjust = useMutation({
+    mutationFn: () => creditsApi.adjust(workspace.companyId, { amountCredits: Number(amount), note: note.trim() }),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: queryKeys.instanceWorkspaces });
+      onClose();
+    },
+  });
+  const canSubmit = canAdjustCredits(amount, note);
+  return (
+    <Dialog open onOpenChange={(open) => { if (!open && !adjust.isPending) onClose(); }}>
+      <DialogContent>
+        <form
+          className="space-y-4"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (canSubmit) adjust.mutate();
+          }}
+        >
+          <DialogHeader>
+            <DialogTitle>Adjust credits for {workspace.name}</DialogTitle>
+            <DialogDescription>
+              The balance is <span className="font-mono">{formatMicroCredits(workspace.balanceMicro)}</span> credits.
+              Use a negative amount to remove credits. The note goes to the activity log.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-1.5">
+            <Label htmlFor={`${idPrefix}-amount`}>Credits to add</Label>
+            <Input id={`${idPrefix}-amount`} type="number" step="any" className="font-mono" value={amount}
+              onChange={(event) => setAmount(event.target.value)} placeholder="50 or -20" />
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor={`${idPrefix}-note`}>Note</Label>
+            <Input id={`${idPrefix}-note`} value={note} maxLength={500}
+              onChange={(event) => setNote(event.target.value)} placeholder="Why the balance changes" />
+          </div>
+          {adjust.isError ? <p role="alert" className="text-sm text-destructive">{describeError(adjust.error).body}</p> : null}
+          <DialogFooter>
+            <Button type="button" variant="ghost" onClick={onClose} disabled={adjust.isPending}>Cancel</Button>
+            <Button type="submit" disabled={!canSubmit || adjust.isPending}>{adjust.isPending ? "Saving…" : "Adjust credits"}</Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function WorkspaceDirectory() {
+  const [adjusting, setAdjusting] = useState<InstanceWorkspaceRow | null>(null);
+  // A board opens only for a member; the list shows every workspace.
+  const { companies } = useCompany();
+  const memberOf = new Set(companies.map((company) => company.id));
+  const workspaces = useQuery({ queryKey: queryKeys.instanceWorkspaces, queryFn: () => creditsApi.workspaces() });
+  if (workspaces.isLoading) return <Skeleton className="h-40 w-full" />;
+  if (workspaces.isError) {
+    return (
+      <div role="alert" className="space-y-2">
+        <p className="text-sm text-destructive">The workspaces didn't load: {describeError(workspaces.error).body}</p>
+        <Button size="sm" variant="outline" onClick={() => workspaces.refetch()}>Try again</Button>
+      </div>
+    );
+  }
+  const rows = workspaces.data ?? [];
+  if (!rows.length) {
+    return <p className="text-sm text-muted-foreground">No workspaces yet. Each person gets one when they first sign in to {BRAND_NAME}.</p>;
+  }
+  return (
+    <>
+      <div className="overflow-x-auto rounded-md border border-border">
+        <table className="w-full text-sm">
+          <thead className="text-left text-muted-foreground">
+            <tr className="border-b border-border">
+              <th scope="col" className="px-4 py-2 font-medium">Workspace</th>
+              <th scope="col" className="px-4 py-2 font-medium">Owner</th>
+              <th scope="col" className="px-4 py-2 text-right font-medium">Requests</th>
+              <th scope="col" className="px-4 py-2 text-right font-medium">Credits</th>
+              <th scope="col" className="px-4 py-2"><span className="sr-only">Actions</span></th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((row) => (
+              <tr key={row.companyId} className="border-b border-border last:border-b-0">
+                <td className="px-4 py-3">
+                  {memberOf.has(row.companyId)
+                    ? <Link to={`/${row.issuePrefix}/dashboard`} className="font-medium underline-offset-4 hover:underline">{row.name}</Link>
+                    : <div className="font-medium">{row.name}</div>}
+                  <div className="text-muted-foreground">
+                    {row.kind === "personal" ? "Personal" : "Team"} · <span className="font-mono">{row.issuePrefix}</span>
+                    {row.status !== "active" ? ` · ${row.status}` : ""}
+                  </div>
+                </td>
+                <td className="px-4 py-3">
+                  {row.owner ? <><div>{row.owner.name}</div><div className="text-muted-foreground">{row.owner.email}</div></> : <span className="text-muted-foreground">No owner</span>}
+                </td>
+                <td className="px-4 py-3 text-right font-mono tabular-nums">{row.requestCount}</td>
+                <td className="px-4 py-3 text-right font-mono tabular-nums">{formatMicroCredits(row.balanceMicro)}</td>
+                <td className="px-4 py-3 text-right">
+                  <Button size="sm" variant="outline" onClick={() => setAdjusting(row)}>Adjust credits</Button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {adjusting ? <AdjustCreditsDialog workspace={adjusting} onClose={() => setAdjusting(null)} /> : null}
+    </>
+  );
+}
+
+/**
+ * The admin app's home, shown on the admin host to an instance admin who has
+ * no company of their own: every workspace, and the instance settings.
+ * Running the instance needs no organization or agents, so there is no wizard.
+ */
+export function AdminHome() {
+  const signOut = useSignOut();
+  return (
+    <div className="mx-auto max-w-5xl space-y-6 px-4 py-8">
+      <header className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-xl font-semibold">{BRAND_NAME} admin</h1>
+          <p className="text-sm text-muted-foreground">Workspaces and settings for this instance.</p>
+        </div>
+        <Button variant="outline" size="sm" onClick={() => signOut.mutate()} disabled={signOut.isPending}>Sign out</Button>
+      </header>
+      <Tabs defaultValue="workspaces">
+        <TabsList>
+          <TabsTrigger value="workspaces">Workspaces</TabsTrigger>
+          <TabsTrigger value="settings">Settings</TabsTrigger>
+          <TabsTrigger value="experimental">Experimental</TabsTrigger>
+        </TabsList>
+        <TabsContent value="workspaces" className="pt-4"><WorkspaceDirectory /></TabsContent>
+        <TabsContent value="settings" className="pt-4"><InstanceGeneralSettings embedded /></TabsContent>
+        <TabsContent value="experimental" className="pt-4"><InstanceExperimentalSettings /></TabsContent>
+      </Tabs>
+    </div>
+  );
+}

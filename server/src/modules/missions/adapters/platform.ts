@@ -10,6 +10,7 @@ import {
   issueDocuments,
   issueRelations,
   issues,
+  creditLedgerEntries,
   missionNodes,
   projects,
   type Db,
@@ -494,6 +495,20 @@ function bindPorts(db: Db, publications: ActivityPublication[] | undefined): Mis
         .where(and(eq(approvals.companyId, companyId), eq(approvals.id, approvalId)));
       if (!row || (row.status !== "pending" && row.status !== "revision_requested")) return;
       await approvalService(db).cancel(approvalId, reason, { cancelledByUserId: userId });
+    },
+    async creditsUsed(companyId, projectId) {
+      if (!(await loadCreditsSettings(db)).enabled) return null;
+      const [row] = await db.select({ total: sql<string>`coalesce(sum(${creditLedgerEntries.amountMicro}), 0)` })
+        .from(creditLedgerEntries)
+        .where(and(
+          eq(creditLedgerEntries.companyId, companyId),
+          inArray(creditLedgerEntries.kind, ["usage", "fee"]),
+          inArray(creditLedgerEntries.issueId, db.select({ id: issues.id }).from(issues)
+            .where(and(eq(issues.companyId, companyId), eq(issues.projectId, projectId)))),
+        ));
+      // Charges are negative entries; a corrected charge can only bring the total back toward zero.
+      const total = -BigInt(row?.total ?? "0");
+      return total > 0n ? total : 0n;
     },
     async creditsFacts(companyId, issueIds, since) {
       const settings = await loadCreditsSettings(db);

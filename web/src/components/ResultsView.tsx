@@ -8,6 +8,7 @@ import { copyTextToClipboard } from "../lib/clipboard";
 import type { ParsedPlan } from "../lib/documents";
 import { requestResults } from "../lib/results";
 import { spendCaveats, totalSpentCents, money } from "../lib/spend";
+import { creditsUsedText } from "../lib/credits";
 import { useNavigate } from "react-router-dom";
 import { useToastActions } from "../context/ToastContext";
 import { Button } from "@paperclipai/ui-kit/button";
@@ -182,6 +183,9 @@ export function ResultsView({ mission, brief, plan, report }: { mission: Mission
           <span className="font-mono text-2xl">{money(totalSpentCents(mission))}</span>
           <span className="text-orq-ink-muted"> in total, planning included</span>
         </p>
+        {mission.creditsUsedMicro !== null ? (
+          <p className="text-sm text-orq-ink">{creditsUsedText(mission.creditsUsedMicro)} from your workspace's balance.</p>
+        ) : null}
         <ul className="space-y-1 text-sm text-orq-ink-muted">
           <li>Costs covered by a subscription are not included.</li>
           {caveats.pending ? <li>Some spending is still being counted, so this may go up.</li> : null}

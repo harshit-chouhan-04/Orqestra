@@ -288,6 +288,8 @@ export interface MissionPorts {
   createProjectBudget(companyId: string, projectId: string, amountCents: number, reservationCents: number, actorUserId: string | null): Promise<{ policyId: string | null }>;
   updateProjectBudget(companyId: string, projectId: string, amountCents: number, reservationCents: number, actorUserId: string | null): Promise<void>;
   planningSpend(companyId: string, projectId: string, strategistAgentId: string | null): Promise<PlanningSpend>;
+  /** Credits charged for work on the mission project's tasks; null while credits are off. */
+  creditsUsed(companyId: string, projectId: string): Promise<bigint | null>;
 
   // Issues, documents and interactions.
   createIssue(companyId: string, draft: IssueDraft): Promise<{ id: string }>;

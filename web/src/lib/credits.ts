@@ -20,6 +20,13 @@ export function formatCreditChange(micro: string): string {
   return `${negative ? "−" : "+"}${shown}`;
 }
 
+/** Credits a request used, in whole credits rounded up: "Used 37 credits". */
+export function creditsUsedText(micro: string): string {
+  const value = BigInt(micro);
+  const whole = (value + MICRO_PER_CREDIT - 1n) / MICRO_PER_CREDIT;
+  return `Used ${Number(whole).toLocaleString("en-US")} ${whole === 1n ? "credit" : "credits"}`;
+}
+
 /** Low when below 20 credits, or below 10% of the starting grant when that is larger. */
 export function isLowBalance(credits: Pick<CompanyCreditsResponse, "balanceMicro" | "signupGrantCredits">): boolean {
   const threshold = Math.max(20, credits.signupGrantCredits * 0.1);

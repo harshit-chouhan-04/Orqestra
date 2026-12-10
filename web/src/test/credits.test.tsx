@@ -6,7 +6,7 @@ import { OrqestraHome } from "../pages/OrqestraHome";
 import { OrqestraSettings } from "../pages/OrqestraSettings";
 import { StartWorkDialog } from "../components/StartWorkDialog";
 import type { MissionView } from "@paperclipai/shared";
-import { creditEntryTitle, formatCreditChange, formatCredits, isLowBalance } from "../lib/credits";
+import { creditEntryTitle, creditsUsedText, formatCreditChange, formatCredits, isLowBalance } from "../lib/credits";
 import { byLabel, byText, click, fakeServer, render, settle, type, type Rendered } from "./harness";
 
 const SESSION = { session: { id: "s1", userId: "u1" }, user: { id: "u1", name: "Ada Lovelace", email: "ada@example.com" } };
@@ -36,6 +36,13 @@ describe("credit amounts in the consumer app", () => {
     expect(formatCreditChange("-2341000")).toBe("−2.35");
     expect(formatCreditChange("-2340000")).toBe("−2.34");
     expect(formatCreditChange("500000")).toBe("+0.50");
+  });
+
+  it("says how many credits a request used, rounded up so a charge never looks smaller", () => {
+    expect(creditsUsedText("0")).toBe("Used 0 credits");
+    expect(creditsUsedText("1")).toBe("Used 1 credit");
+    expect(creditsUsedText("36000001")).toBe("Used 37 credits");
+    expect(creditsUsedText("1240000000")).toBe("Used 1,240 credits");
   });
 
   it("calls a balance low below 20 credits or 10% of the starting grant", () => {

@@ -1702,6 +1702,8 @@ const BOARD_ONLY_OPERATIONS = new Set([
 const INSTANCE_ADMIN_OPERATIONS = new Set([
   // Adding or removing a workspace's credits (assertInstanceAdmin in routes/credits.ts).
   "POST /api/companies/{companyId}/credits/adjustments",
+  // Every workspace, for the admin app's home (assertInstanceAdmin in routes/instance-workspaces.ts).
+  "GET /api/instance/workspaces",
   // Instance-wide model price catalog (assertInstanceAdmin in routes/instance-model-prices.ts).
   "GET /api/instance/model-prices/openrouter",
   "POST /api/instance/model-prices/openrouter/refresh",
@@ -7828,6 +7830,29 @@ registry.registerPath({
       signupGrantCredits: z.number(),
       canStart: z.boolean(),
     }).strict()),
+    401: r.unauthorized,
+    403: r.forbidden,
+  },
+});
+
+registry.registerPath({
+  method: "get",
+  path: "/api/instance/workspaces",
+  tags: ["credits"],
+  summary: "List every workspace on the instance",
+  description: "For instance admins: each company with its kind (personal or team), owner, credit balance and request count, oldest first. Read-only; the admin app's home.",
+  responses: {
+    200: r.ok(z.array(z.object({
+      companyId: z.string(),
+      name: z.string(),
+      issuePrefix: z.string(),
+      kind: z.enum(["personal", "team"]),
+      status: z.string(),
+      owner: z.object({ name: z.string(), email: z.string() }).strict().nullable(),
+      balanceMicro: creditAmountMicro,
+      requestCount: z.number(),
+      createdAt: z.string(),
+    }).strict())),
     401: r.unauthorized,
     403: r.forbidden,
   },
