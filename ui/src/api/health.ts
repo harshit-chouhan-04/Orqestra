@@ -41,6 +41,11 @@ export type HealthStatus = {
   authReady?: boolean;
   bootstrapStatus?: "ready" | "bootstrap_pending";
   bootstrapInviteActive?: boolean;
+  /**
+   * Present when the server also serves the consumer app: this board UI is
+   * then the admin app and admits instance admins only.
+   */
+  adminApp?: { adminsOnly: true; consumerHostname: string };
   /** The unclaimed Cloud app is ready; this response did not probe SQL. */
   warmStandby?: boolean;
   features?: {

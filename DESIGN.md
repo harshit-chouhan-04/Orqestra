@@ -14,11 +14,13 @@ Paperclip is an operational control plane: org charts, tasks, heartbeat runs, bu
 
 ## The token layer (where visual values live)
 
-The single token source is **`ui/src/index.css`** (Tailwind v4; there is no tailwind config file — tokens are CSS custom properties consumed via `@theme`). Do NOT create a parallel token source such as `ui/src/tokens/` — that would produce two sources of truth. If index.css grows unwieldy, extracted values may live in a `tokens.css` **imported by index.css** so the pipeline still has one root.
+The single token source is **`packages/ui-kit/src/styles/tokens.css`** (`@paperclipai/ui-kit`; Tailwind v4, no tailwind config file — tokens are CSS custom properties consumed via `@theme`). It holds the `@theme` blocks, the theme `:root`/`.dark` blocks, the `--orq-*` consumer tokens and the tokens the shared primitives use. Both apps import it right after `tailwindcss`: the admin app (`ui/src/index.css`) and the consumer app (`web/src/index.css`). App-specific tokens and CSS stay in each app's stylesheet, imported after the kit so the pipeline still has one root. Do NOT create another token source such as `ui/src/tokens/`.
+
+The shared primitives (shadcn components and `cn()`) live in `packages/ui-kit/src/components/`. In the admin app, `ui/src/components/ui/*.tsx` are one-line re-exports, so imports there do not change; add or change a primitive in the kit. The kit imports no app code: the admin input adds its analytics marker in its own wrapper.
 
 Tailwind v4 gotcha: `@theme inline` bakes literal values at build time. Any token that must be runtime-tunable (theme editor, dark mode overrides) must be defined in a NON-inline block.
 
-Existing tiers already in index.css (~80+ tokens) — extraction maps to these on **exact value match** before minting anything new:
+Existing tiers already in the token layer (~80+ tokens) — extraction maps to these on **exact value match** before minting anything new:
 
 1. **Semantic tier** — shadcn core set: `--background`, `--foreground`, `--card`, `--primary`, `--secondary`, `--muted`, `--accent`, `--destructive`, `--border`, `--input`, `--ring`, `--sidebar-*`, `--chart-1..5` (OKLCH, light/dark overrides).
 2. **Brand tier** — agent gradients `--agent-1a/1b..10a/10b` (fixed hex) and status hues `--status-task-*` / `--status-agent-*` (WCAG-tuned; see inline comments).
@@ -37,10 +39,14 @@ Existing tiers already in index.css (~80+ tokens) — extraction maps to these o
 
 ## Consumer surfaces (Orqestra)
 
-The pages under `/orqestra` (flag `enableOrqestraHome`, which requires
-`enableMissions`) serve people who are not operators: small business owners,
+The consumer app in `web/` (served on the web hosts; flag `enableOrqestraHome`,
+which requires `enableMissions`) serves people who are not operators: small business owners,
 students, freelancers and creators who describe an outcome and expect results.
-The operator stance above does not fit them. Inside these pages only:
+The operator stance above does not fit them. People sign in there and get their
+own workspace; they never see the admin app, which admits instance
+administrators only once the web hosts are configured. So consumer pages link
+nowhere into `ui/`: anything a consumer must do happens in `web/`. Inside these
+pages only:
 
 - **Outcome first.** Each page answers: what did I ask for, what do I get, does
   it need me, what does it cost. Results and deliverables outrank agent
@@ -49,10 +55,10 @@ The operator stance above does not fit them. Inside these pages only:
   **specialists**, agents are **team members**, the Strategist is the
   **Planner**. Launch is **Start work**, the execution budget is the **spending
   limit**, unpriced and subscription costs are **cost not known in advance**.
-  The copy lives in `ui/src/lib/orqestra/`; pages never spell these terms
+  The copy lives in `web/src/lib/`; pages never spell these terms
   themselves. Principle 7's canonical *task* still applies everywhere else.
 - **Five statuses.** Planning, Needs you, Working, Done and Stopped, mapped from
-  mission phases in one place (`ui/src/lib/orqestra/status.ts`).
+  mission phases in one place (`web/src/lib/status.ts`).
 - **Honest progress and money.** Show counts of real steps ("3 of 8 steps
   done"), never invented percentages or events. Never claim a check that did not
   run. Never promise a strict spending cap: say that a running step can pass the
@@ -60,7 +66,7 @@ The operator stance above does not fit them. Inside these pages only:
 - **Advanced is opt-in.** Models, providers, runners and task identifiers stay
   behind an Advanced disclosure or a link to the operator page.
 - **Visual identity "Calm studio".** Light first, dark through the app theme.
-  The `--orq-*` tokens in `ui/src/index.css` (warm neutrals, a teal accent, amber
+  The `--orq-*` tokens in the kit (`packages/ui-kit/src/styles/tokens.css`; warm neutrals, a teal accent, amber
   only for spending) are the only colors these pages use. Status hues on these
   pages come from the same `--orq-*` set.
 

@@ -92,6 +92,8 @@ export function InstanceGeneralSettings({ embedded = false }: { embedded?: boole
   const showFeedbackDataSharing = !hiddenSettings.has("instance.general.feedbackDataSharingPreference");
   const showSignOut = !hiddenSettings.has("instance.general.signOut");
   const showOpenRouterPricing = !hiddenSettings.has("instance.general.openRouterPricing");
+  const showSignupWorkspace = !hiddenSettings.has("instance.general.signup");
+  const personalWorkspaces = generalQuery.data?.signup?.workspace === "personal";
   const visibleTopics = [
     ...(showCensorUsernameInLogs ? ["log display"] : []),
     ...(showBackupRetention ? ["backup retention"] : []),
@@ -370,6 +372,28 @@ export function InstanceGeneralSettings({ embedded = false }: { embedded?: boole
           onChange={(openRouterPricing) => updateGeneralMutation.mutate({ openRouterPricing })}
           saving={updateGeneralMutation.isPending}
         />
+      )}
+
+      {showSignupWorkspace && (
+      <section>
+        <div className="flex items-start justify-between gap-4">
+          <div className="space-y-1.5">
+            <h2 className="text-sm font-semibold">Personal workspace for every sign-up</h2>
+            <p className="max-w-2xl text-sm text-muted-foreground">
+              Give each person who signs in their own workspace, created on their first visit, instead of waiting for
+              an admin to add them to a company. This is off by default.
+            </p>
+          </div>
+          <ToggleSwitch
+            checked={personalWorkspaces}
+            onCheckedChange={() =>
+              updateGeneralMutation.mutate({ signup: { workspace: personalWorkspaces ? "none" : "personal" } })
+            }
+            disabled={updateGeneralMutation.isPending || signOutMutation.isPending}
+            aria-label="Toggle personal workspaces for sign-ups"
+          />
+        </div>
+      </section>
       )}
 
       {showSignOut && (

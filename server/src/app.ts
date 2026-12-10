@@ -74,6 +74,7 @@ import {
   derivePaperclipViteHmrPort,
   type DeploymentExposure,
   type DeploymentMode,
+  type SignInOptions,
 } from "@paperclipai/shared";
 import type { InspectDatabaseBackupHealthOptions } from "./services/database-backup-health.js";
 import type { StorageService } from "./storage/types.js";
@@ -180,6 +181,7 @@ import { smokeLabRoutes } from "./routes/smoke-lab.js";
 import { costRoutes } from "./routes/costs.js";
 import { agentCommentaryRoutes } from "./routes/agent-commentary.js";
 import { agentChatMessageRoutes } from "./routes/agent-chat-messages.js";
+import { meWorkspaceRoutes } from "./routes/me-workspace.js";
 import { activityRoutes } from "./routes/activity.js";
 import { dashboardRoutes } from "./routes/dashboard.js";
 import { attentionRoutes } from "./routes/attention.js";
@@ -279,6 +281,8 @@ import { pluginRegistryService } from "./services/plugin-registry.js";
 import { createHostClientHandlers } from "@paperclipai/plugin-sdk";
 import type { BetterAuthSessionResult } from "./auth/better-auth.js";
 import { createCachedViteHtmlRenderer } from "./vite-html-renderer.js";
+import type { UiAppHostnames } from "./ui-app-hostnames.js";
+import { createStaticWebUiRouter, createViteDevWebUiRouter, findWebUiDist, uiAppDispatcher, type ViteDevWebUi } from "./ui-apps.js";
 import {
   DEFAULT_JSON_BODY_LIMIT,
   PORTABLE_JSON_BODY_LIMIT,
@@ -510,6 +514,10 @@ export async function createApp(
     deploymentMode: DeploymentMode;
     deploymentExposure: DeploymentExposure;
     allowedHostnames: string[];
+    /** Host names for the web and admin apps; null serves the board UI on every host. */
+    uiApps?: UiAppHostnames | null;
+    /** Which sign-in buttons the apps show (GET /api/auth/sign-in-options). */
+    signInOptions?: SignInOptions;
     bindHost: string;
     authPublicBaseUrl?: string;
     chatWebhookPublicBaseUrl?: string;
@@ -557,6 +565,7 @@ export async function createApp(
     companyDeletionEnabled: opts.companyDeletionEnabled,
     databaseBackupHealth: opts.databaseBackupHealth,
     isWarmStandby,
+    uiApps: opts.uiApps,
   });
   const captureRawBody = (
     req: express.Request,
@@ -703,7 +712,7 @@ export async function createApp(
   app.use(runnerCallOutcomeMiddleware(db));
   app.use(connectionEventWakeRoutes(db));
   app.use(skillAccessRequestContext);
-  app.use("/api/auth", authRoutes(db));
+  app.use("/api/auth", authRoutes(db, { signInOptions: opts.signInOptions }));
   if (opts.betterAuthHandler) {
     app.all("/api/auth/{*authPath}", opts.betterAuthHandler);
   }
@@ -810,6 +819,7 @@ export async function createApp(
   api.use(inboxAgentPolicyRoutes(db));
   api.use(agentCommentaryRoutes(db));
   api.use(agentChatMessageRoutes(db));
+  api.use(meWorkspaceRoutes(db));
   api.use(builtInAgentRoutes(db));
   api.use(missionRoutes(db));
   api.use(summarySlotRoutes(db));
@@ -1079,6 +1089,7 @@ export async function createApp(
     null;
   let viteDevServer: { close(): Promise<void> } | null = null;
   let viteHmrServer: HttpServer | null = null;
+  let webUiDevServer: ViteDevWebUi | null = null;
   const loader = pluginLoader(
     db,
     {
@@ -1371,7 +1382,28 @@ export async function createApp(
     staticUi.use(vite.middlewares);
   }
 
-  app.use(staticUi);
+  let webUiRouter: express.RequestHandler | undefined;
+  if (opts.uiApps && opts.uiMode === "static") {
+    const webDist = findWebUiDist([path.resolve(__dirname, "../web-dist"), path.resolve(__dirname, "../../web/dist")]);
+    if (webDist) webUiRouter = createStaticWebUiRouter(webDist);
+    else console.warn("[paperclip] Web app dist not found; web hosts get 404");
+  }
+  if (opts.uiApps && opts.uiMode === "vite-dev") {
+    const configuredWebHmrPort = Number(process.env.PAPERCLIP_WEB_VITE_HMR_PORT);
+    webUiDevServer = await createViteDevWebUiRouter({
+      webRoot: path.resolve(__dirname, "../../web"),
+      hmrPort: Number.isInteger(configuredWebHmrPort) && configuredWebHmrPort > 0
+        ? configuredWebHmrPort
+        : undefined,
+      bindHost: opts.bindHost,
+      hmrHost: resolveViteHmrHost(opts.bindHost),
+      allowedHosts: privateHostnameGateEnabled ? Array.from(privateHostnameAllowSet) : undefined,
+    });
+    webUiRouter = webUiDevServer.router;
+  }
+  app.use(opts.uiApps && opts.uiMode !== "none"
+    ? uiAppDispatcher(opts.uiApps, { web: webUiRouter, admin: staticUi })
+    : staticUi);
   app.use(errorHandler);
 
   // A build whose asset names collide with different published bytes refuses
@@ -1557,6 +1589,7 @@ export async function createApp(
         devWatcher?.close();
         viteHtmlRenderer?.dispose();
         void viteDevServer?.close().catch(() => undefined);
+        void webUiDevServer?.close().catch(() => undefined);
         viteHmrServer?.close();
         hostServiceCleanup.disposeAll();
         hostServiceCleanup.teardown();

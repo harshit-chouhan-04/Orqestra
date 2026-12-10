@@ -243,6 +243,7 @@ import { initializeAdapterSettings } from "./services/adapter-settings.js";
 import { migrateCloudConfiguration } from "./services/cloud-configuration-migration.js";
 import { qualifyCloudConfigurationForCurrentImage } from "./services/cloud-configuration-qualification.js";
 import { systemdNotify } from "./services/systemd-notify.js";
+import { signInOptions } from "./auth/social-providers.js";
 import { flushInFlightRunLogMirrors } from "./services/run-log-store.js";
 import {
   createEmbeddedPostgresSupervisor,
@@ -1040,6 +1041,8 @@ async function startServerWithDatabaseTeardown(
     deploymentMode: config.deploymentMode,
     deploymentExposure: config.deploymentExposure,
     allowedHostnames: config.allowedHostnames,
+    uiApps: config.uiApps,
+    signInOptions: signInOptions({ google: config.authGoogle ?? null, disableSignUp: config.authDisableSignUp }),
     bindHost: config.host,
     authPublicBaseUrl: config.authPublicBaseUrl,
     chatWebhookPublicBaseUrl: config.chatWebhookPublicBaseUrl,

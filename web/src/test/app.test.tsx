@@ -1,0 +1,148 @@
+// @vitest-environment jsdom
+
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { RequireWorkspace, useWorkspace } from "../context/WorkspaceContext";
+import { AuthPage } from "../pages/AuthPages";
+import { OrqestraHome } from "../pages/OrqestraHome";
+import { byLabel, byText, click, fakeServer, locationOf, render, settle, type, type Rendered } from "./harness";
+
+const SESSION = { session: { id: "s1", userId: "u1" }, user: { id: "u1", name: "Ada Lovelace", email: "ada@example.com" } };
+const WORKSPACE = { companyId: "c1", issuePrefix: "ADA", name: "Ada's workspace", created: false };
+
+let view: Rendered | null = null;
+afterEach(() => {
+  view?.unmount();
+  view = null;
+  vi.unstubAllGlobals();
+});
+
+function WorkspaceName() {
+  const workspace = useWorkspace();
+  return <p>{`${workspace.name} for ${workspace.user.email}`}</p>;
+}
+
+describe("RequireWorkspace", () => {
+  it("sends a signed-out visitor to sign-in, remembering where they were going", async () => {
+    fakeServer({ "GET /api/auth/get-session": { status: 401, body: { error: "Unauthorized" } } });
+    view = render(<RequireWorkspace><WorkspaceName /></RequireWorkspace>, { path: "/work?tab=done" });
+    await settle();
+    expect(locationOf(view.container)).toBe(`/sign-in?next=${encodeURIComponent("/work?tab=done")}`);
+  });
+
+  it("loads the signed-in person's workspace before the page", async () => {
+    const server = fakeServer({
+      "GET /api/auth/get-session": { body: SESSION },
+      "POST /api/me/workspace/ensure": { body: WORKSPACE },
+    });
+    view = render(<RequireWorkspace><WorkspaceName /></RequireWorkspace>);
+    await settle();
+    expect(view.container.textContent).toContain("Ada's workspace for ada@example.com");
+    expect(server.calls.filter((call) => call.path === "/api/me/workspace/ensure")).toHaveLength(1);
+  });
+
+  it("explains a missing workspace when personal workspaces are off", async () => {
+    fakeServer({
+      "GET /api/auth/get-session": { body: SESSION },
+      "POST /api/me/workspace/ensure": { status: 404, body: { error: "off", code: "personal_workspace_disabled" } },
+    });
+    view = render(<RequireWorkspace><WorkspaceName /></RequireWorkspace>);
+    await settle();
+    expect(view.container.textContent).toContain("Ask your administrator to turn on personal workspaces");
+  });
+});
+
+describe("AuthPage", () => {
+  it("signs in with email and password, then goes where the person was headed", async () => {
+    let signedIn = false;
+    const server = fakeServer({
+      "GET /api/auth/get-session": () => (signedIn ? { body: SESSION } : { status: 401, body: {} }),
+      "GET /api/auth/sign-in-options": { body: { emailPassword: true, emailSignUp: true, google: false } },
+      "POST /api/auth/sign-in/email": () => {
+        signedIn = true;
+        return { body: { token: "t" } };
+      },
+    });
+    view = render(<AuthPage mode="sign-in" />, { path: "/sign-in?next=%2Fwork" });
+    await settle();
+    expect(byText(view.container, "Continue with Google")).toBeNull();
+
+    await type(byLabel(view.container, "Email"), "ada@example.com");
+    await type(byLabel(view.container, "Password"), "correct-horse");
+    await click(byText(view.container, "Sign in", "button"));
+    await settle();
+
+    expect(server.calls.find((call) => call.path === "/api/auth/sign-in/email")?.body)
+      .toEqual({ email: "ada@example.com", password: "correct-horse" });
+    expect(locationOf(view.container)).toBe("/work");
+  });
+
+  it("shows why a sign-in failed, in plain words", async () => {
+    fakeServer({
+      "GET /api/auth/get-session": { status: 401, body: {} },
+      "GET /api/auth/sign-in-options": { body: { emailPassword: true, emailSignUp: true, google: false } },
+      "POST /api/auth/sign-in/email": { status: 401, body: { code: "INVALID_EMAIL_OR_PASSWORD", message: "Invalid email or password" } },
+    });
+    view = render(<AuthPage mode="sign-in" />, { path: "/sign-in" });
+    await settle();
+    await type(byLabel(view.container, "Email"), "ada@example.com");
+    await type(byLabel(view.container, "Password"), "wrong");
+    await click(byText(view.container, "Sign in", "button"));
+    await settle();
+    expect(view.container.querySelector('[role="alert"]')?.textContent).toBe("That email and password don't match. Check them and try again.");
+  });
+
+  it("offers Google only when it is configured, and sends the person to Google", async () => {
+    const assign = vi.fn();
+    vi.stubGlobal("location", { ...window.location, assign, origin: "http://localhost" });
+    const server = fakeServer({
+      "GET /api/auth/get-session": { status: 401, body: {} },
+      "GET /api/auth/sign-in-options": { body: { emailPassword: true, emailSignUp: true, google: true } },
+      "POST /api/auth/sign-in/social": { body: { url: "https://accounts.google.com/o/oauth2/auth?x=1", redirect: true } },
+    });
+    view = render(<AuthPage mode="sign-up" />, { path: "/sign-up" });
+    await settle();
+    await click(byText(view.container, "Continue with Google", "button"));
+    await settle();
+    expect(server.calls.find((call) => call.path === "/api/auth/sign-in/social")?.body).toEqual({
+      provider: "google",
+      callbackURL: "http://localhost/",
+      errorCallbackURL: "http://localhost/sign-in",
+    });
+    expect(assign).toHaveBeenCalledWith("https://accounts.google.com/o/oauth2/auth?x=1");
+  });
+
+  it("says to use the password when Google can't link to a password account", async () => {
+    fakeServer({
+      "GET /api/auth/get-session": { status: 401, body: {} },
+      "GET /api/auth/sign-in-options": { body: { emailPassword: true, emailSignUp: true, google: true } },
+    });
+    view = render(<AuthPage mode="sign-in" />, { path: "/sign-in?error=account_not_linked" });
+    await settle();
+    expect(view.container.querySelector('[role="alert"]')?.textContent)
+      .toBe("This email already has a password account. Sign in with your password.");
+  });
+
+  it("does not follow a next link to another site", async () => {
+    fakeServer({ "GET /api/auth/get-session": { body: SESSION }, "GET /api/auth/sign-in-options": { body: {} } });
+    view = render(<AuthPage mode="sign-in" />, { path: "/sign-in?next=%2F%2Fevil.example" });
+    await settle();
+    expect(locationOf(view.container)).toBe("/");
+  });
+});
+
+describe("Home in the consumer app", () => {
+  it("renders the request box and recent work for the workspace", async () => {
+    const server = fakeServer({
+      "GET /api/auth/get-session": { body: SESSION },
+      "POST /api/me/workspace/ensure": { body: WORKSPACE },
+      "GET /api/instance/settings/experimental": { body: { enableMissions: true, enableOrqestraHome: true } },
+      "GET /api/companies/c1/missions": { body: [] },
+    });
+    view = render(<RequireWorkspace><OrqestraHome /></RequireWorkspace>);
+    await settle();
+    expect(view.container.textContent).toContain("What do you need done?");
+    expect(view.container.textContent).toContain("Nothing yet.");
+    expect(byText(view.container, "Sign out", "button")).not.toBeNull();
+    expect(server.calls.some((call) => call.path === "/api/companies/c1/missions")).toBe(true);
+  });
+});

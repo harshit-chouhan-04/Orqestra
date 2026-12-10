@@ -4,7 +4,8 @@
  *
  * Phase 2 (extraction) DONE-WHEN gate check for the design-token-extraction
  * run (branch design/token-extraction; see DESIGN.md, GOAL-PROMPT.md,
- * TOKEN-AUDIT.md). Scans `ui/src/components/**` and `ui/src/pages/**`
+ * TOKEN-AUDIT.md). Scans `ui/src/components/**`, `ui/src/pages/**` and the
+ * shared kit's `packages/ui-kit/src/components/**`
  * (excluding `ui/src/lib|context|plugins`, which are explicitly out of
  * scope for this run per TOKEN-AUDIT.md's Batch 4 log) for three gates:
  *
@@ -112,9 +113,13 @@ function walk(dir, out) {
   }
 }
 
+// The shared primitives moved out of ui/src/components/ui; the token rule still applies.
+const KIT_COMPONENTS = resolve(REPO_ROOT, "packages/ui-kit/src/components");
+
 function listFiles() {
   const files = [];
   for (const dir of SCAN_DIRS) walk(resolve(UI_SRC, dir), files);
+  walk(KIT_COMPONENTS, files);
   files.sort();
   return files;
 }
@@ -335,7 +340,7 @@ function main() {
 // Windows path separators never appear in this repo's CI, but keep relative
 // paths POSIX-style for allowlist substring matching regardless of platform.
 function relPathToPosix(filePath) {
-  return ("ui/src/" + relative(UI_SRC, filePath)).split("\\").join("/");
+  return relative(REPO_ROOT, filePath).split("\\").join("/");
 }
 
 main();

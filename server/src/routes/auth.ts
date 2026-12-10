@@ -2,6 +2,7 @@ import { Router } from "express";
 import { eq } from "drizzle-orm";
 import type { Db } from "@paperclipai/db";
 import { authUsers } from "@paperclipai/db";
+import type { SignInOptions } from "@paperclipai/shared";
 import {
   authSessionSchema,
   currentUserProfileSchema,
@@ -46,8 +47,15 @@ async function loadCurrentUserProfile(db: Db, userId: string) {
 
 const warnBrowserTracing = warnOnce((message) => logger.warn(message));
 
-export function authRoutes(db: Db) {
+const DEFAULT_SIGN_IN_OPTIONS: SignInOptions = { emailPassword: true, emailSignUp: true, google: false };
+
+export function authRoutes(db: Db, options: { signInOptions?: SignInOptions } = {}) {
   const router = Router();
+
+  // Public: the sign-in page asks which buttons to show. Names no secrets.
+  router.get("/sign-in-options", (_req, res) => {
+    res.json(options.signInOptions ?? DEFAULT_SIGN_IN_OPTIONS);
+  });
 
   router.get("/get-session", async (req, res) => {
     if (req.actor.type !== "board" || !req.actor.userId) {

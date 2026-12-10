@@ -1,0 +1,43 @@
+import { lazy, Suspense, type ReactNode } from "react";
+import { Navigate, Route, Routes } from "react-router-dom";
+import { RequireWorkspace } from "./context/WorkspaceContext";
+import { PageSkeleton } from "./components/PageSkeleton";
+import { AuthPage } from "./pages/AuthPages";
+
+// Signed-in pages load on first visit, so sign-in stays small and fast.
+const OrqestraHome = lazy(() => import("./pages/OrqestraHome").then((module) => ({ default: module.OrqestraHome })));
+const OrqestraWork = lazy(() => import("./pages/OrqestraWork").then((module) => ({ default: module.OrqestraWork })));
+const OrqestraRequest = lazy(() => import("./pages/OrqestraRequest").then((module) => ({ default: module.OrqestraRequest })));
+const OrqestraDiscover = lazy(() => import("./pages/OrqestraDiscover").then((module) => ({ default: module.OrqestraDiscover })));
+const OrqestraTeam = lazy(() => import("./pages/OrqestraTeam").then((module) => ({ default: module.OrqestraTeam })));
+const OrqestraSettings = lazy(() => import("./pages/OrqestraSettings").then((module) => ({ default: module.OrqestraSettings })));
+
+function Signed({ children }: { children: ReactNode }) {
+  return (
+    <RequireWorkspace>
+      <Suspense fallback={<div className="orq-surface min-h-dvh"><div className="orq-page mx-auto px-4 pt-16"><PageSkeleton /></div></div>}>
+        {children}
+      </Suspense>
+    </RequireWorkspace>
+  );
+}
+
+/**
+ * The consumer app's routes. Sign-in and sign-up are open; every other page
+ * needs a signed-in person and their workspace.
+ */
+export function AppRoutes() {
+  return (
+    <Routes>
+      <Route path="/sign-in" element={<AuthPage mode="sign-in" />} />
+      <Route path="/sign-up" element={<AuthPage mode="sign-up" />} />
+      <Route path="/" element={<Signed><OrqestraHome /></Signed>} />
+      <Route path="/work" element={<Signed><OrqestraWork /></Signed>} />
+      <Route path="/work/:missionId" element={<Signed><OrqestraRequest /></Signed>} />
+      <Route path="/discover" element={<Signed><OrqestraDiscover /></Signed>} />
+      <Route path="/team" element={<Signed><OrqestraTeam /></Signed>} />
+      <Route path="/settings" element={<Signed><OrqestraSettings /></Signed>} />
+      <Route path="*" element={<Navigate to="/" replace />} />
+    </Routes>
+  );
+}

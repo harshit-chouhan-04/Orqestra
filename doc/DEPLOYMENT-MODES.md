@@ -99,8 +99,55 @@ Paperclip now treats **bind** as a separate concern from auth:
 - explicit public URL required
 - stricter deployment checks and failures in doctor
 - Better Auth request rate limiting is on by default; set `PAPERCLIP_AUTH_RATE_LIMIT_ENABLED=false` only when an explicit front-door limiter covers the deployment
+- while rate limiting is on, email sign-ups are also limited per client address per hour (default 10); set `PAPERCLIP_AUTH_SIGNUPS_PER_HOUR` to change it, or `0` to keep only Better Auth's own burst limit
 - recommended bind is `loopback` behind a reverse proxy; direct `lan/custom` is advanced
 - local stdio MCP runtime slots fail closed by default; set `PAPERCLIP_TRUSTED_MCP_RUNTIME_HOST` only when a trusted worker/runtime host is configured to supervise those processes. Remote HTTP MCP remains the preferred public-hosted path.
+
+### Google sign-in (authenticated modes)
+
+Google sign-in is off until both of these are set (the environment wins over
+`auth.socialProviders.google.{clientId, clientSecret}` in the config file;
+prefer the environment for the secret):
+
+- `PAPERCLIP_AUTH_GOOGLE_CLIENT_ID`
+- `PAPERCLIP_AUTH_GOOGLE_CLIENT_SECRET`
+
+In the Google Cloud Console client, register
+`https://<app host>/api/auth/callback/google` as an authorized redirect URI for
+each host people sign in on. `GET /api/auth/sign-in-options` tells the sign-in
+pages whether to show the Google button. A Google sign-in for an email that
+already has a password account is refused with `account_not_linked` until that
+email is verified, so nobody can claim another person's email first and take
+over their Google sign-in.
+
+### Consumer and admin apps (authenticated modes)
+
+To serve Orqestra to the public, give the consumer app and the admin app their
+own host names, in the config file or the environment (the environment wins):
+
+```json
+{ "server": { "apps": {
+  "web": { "hostnames": ["orqestra.example.com"] },
+  "admin": { "hostnames": ["admin.orqestra.example.com"] }
+} } }
+```
+
+- `PAPERCLIP_WEB_HOSTNAMES` and `PAPERCLIP_ADMIN_HOSTNAMES` take comma-separated
+  lists. A host may not be in both. Both lists join `allowedHostnames` and the
+  auth trusted origins.
+- Point both names at the server (or the reverse proxy in front of it). `/api`
+  answers on every host; UI pages answer only on a listed host.
+- The admin app then admits instance administrators only. Anyone else who signs
+  in there gets a page that links to the first web host name. Claim the first
+  admin on the admin host, as before.
+- In Instance settings, turn on **Personal workspace for every sign-up** so each
+  new account gets its own workspace on its first visit, and turn on Missions
+  and Orqestra in Experimental.
+- For Google sign-in, register the callback for each host people sign in on,
+  at least `https://<web host>/api/auth/callback/google`.
+
+Without web host names, the board UI is served on every host and the admin-only
+rule does not apply.
 
 ### Paperclip Cloud warm-pool identity
 

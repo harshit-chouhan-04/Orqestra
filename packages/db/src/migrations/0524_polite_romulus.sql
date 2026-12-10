@@ -1,0 +1,3 @@
+-- paperclip:migration-compat online_compatible: personal_owner_user_id is a new nullable column added in this same migration, so every existing row is null and the previous release never writes it; a unique index allows any number of nulls, so no write of the previous release can violate it. companies holds one row per company, so building the index without CONCURRENTLY holds its lock only briefly.
+ALTER TABLE "companies" ADD COLUMN "personal_owner_user_id" text;--> statement-breakpoint
+CREATE UNIQUE INDEX "companies_personal_owner_user_id_idx" ON "companies" USING btree ("personal_owner_user_id");

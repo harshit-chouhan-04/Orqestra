@@ -370,3 +370,28 @@ describe("auth routes", () => {
     expect(res.status).toBe(400);
   });
 });
+
+describe("GET /api/auth/sign-in-options", () => {
+  function optionsApp(options?: Parameters<typeof authRoutes>[1]) {
+    const app = express();
+    app.use((req, _res, next) => {
+      req.actor = { type: "none", source: "none" };
+      next();
+    });
+    app.use("/api/auth", authRoutes(createDb({}), options));
+    app.use(errorHandler);
+    return app;
+  }
+
+  it("answers a signed-out visitor with the configured buttons", async () => {
+    const res = await request(optionsApp({ signInOptions: { emailPassword: true, emailSignUp: true, google: true } }))
+      .get("/api/auth/sign-in-options");
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ emailPassword: true, emailSignUp: true, google: true });
+  });
+
+  it("offers only email and password when nothing else is configured", async () => {
+    const res = await request(optionsApp()).get("/api/auth/sign-in-options");
+    expect(res.body).toEqual({ emailPassword: true, emailSignUp: true, google: false });
+  });
+});

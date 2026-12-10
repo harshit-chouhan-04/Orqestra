@@ -304,6 +304,47 @@ describe("CloudAccessGate restart recovery", () => {
     expect(container.querySelector("textarea")).not.toBeNull();
   });
 
+  describe("when the server serves a consumer app", () => {
+    const adminHealth = {
+      status: "ok", deploymentMode: "authenticated", bootstrapStatus: "ready",
+      adminApp: { adminsOnly: true, consumerHostname: "orqestra.test" },
+    };
+    async function withAccess(boardAccess: object, run: () => Promise<void>) {
+      const health = responses["/api/health"];
+      const access = responses["/api/cli-auth/me"];
+      responses["/api/health"] = adminHealth;
+      responses["/api/cli-auth/me"] = boardAccess;
+      try { await run(); } finally {
+        responses["/api/health"] = health;
+        responses["/api/cli-auth/me"] = access;
+      }
+    }
+
+    it("turns away workspace members who are not instance admins, pointing them to the consumer app", async () => {
+      await withAccess({ userId: "user", isInstanceAdmin: false, companyIds: ["company"] }, async () => {
+        await render();
+        expect(container.querySelector("textarea")).toBeNull();
+        expect(container.textContent).toContain("This app is for administrators");
+        const link = container.querySelector<HTMLAnchorElement>("a[href]");
+        const expected = new URL(window.location.href);
+        expected.hostname = "orqestra.test";
+        expected.pathname = "/";
+        expected.search = "";
+        expected.hash = "";
+        expect(link?.href).toBe(expected.toString());
+        expect(link?.textContent).toContain("Open Orqestra");
+        expect([...container.querySelectorAll("button")].map((b) => b.textContent)).toContain("Sign out");
+      });
+    });
+
+    it("opens the board for instance admins", async () => {
+      await withAccess({ userId: "user", isInstanceAdmin: true, companyIds: [] }, async () => {
+        await render();
+        expect(container.querySelector("textarea")).not.toBeNull();
+      });
+    });
+  });
+
   it("still redirects to sign-in when the session expires", async () => {
     await render();
     failingPath = "/api/auth/get-session";

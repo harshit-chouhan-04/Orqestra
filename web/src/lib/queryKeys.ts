@@ -1,0 +1,24 @@
+/** React Query keys for the consumer app. */
+export const queryKeys = {
+  auth: {
+    session: ["auth", "session"] as const,
+    signInOptions: ["auth", "sign-in-options"] as const,
+  },
+  workspace: ["workspace"] as const,
+  instance: {
+    experimentalSettings: ["instance", "experimental-settings"] as const,
+  },
+  agents: {
+    list: (companyId: string) => ["agents", companyId] as const,
+  },
+  interactions: {
+    list: (issueId: string) => ["interactions", issueId] as const,
+  },
+  missions: {
+    list: (companyId: string) => ["missions", companyId] as const,
+    detail: (companyId: string, id: string) => ["missions", companyId, "detail", id] as const,
+    settings: (companyId: string) => ["missions", companyId, "settings"] as const,
+    document: (companyId: string, issueId: string, key: string) => ["missions", companyId, "document", issueId, key] as const,
+    deliverables: (companyId: string, projectId: string) => ["missions", companyId, "deliverables", projectId] as const,
+  },
+};

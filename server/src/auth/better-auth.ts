@@ -11,6 +11,8 @@ import {
   authVerifications,
 } from "@paperclipai/db";
 import type { Config } from "../config.js";
+import { configuredSocialProviderIds } from "./social-providers.js";
+import { afterSignUpDeps, ensurePersonalWorkspaceAfterSignUp } from "../services/personal-workspace.js";
 import { resolvePaperclipInstanceId } from "../home-paths.js";
 import {
   workspaceLoginHandoffPlugin,
@@ -49,9 +51,18 @@ type BetterAuthInstance = BetterAuthHandlerTarget & BetterAuthSessionResolver;
 const AUTH_COOKIE_PREFIX_FALLBACK = "default";
 const AUTH_COOKIE_PREFIX_INVALID_SEGMENTS_RE = /[^a-zA-Z0-9_-]+/g;
 
-export function legacyAccountIssuerForCreate(account: { providerId: string; issuer?: unknown }): string | null {
+/**
+ * The issuer stored with a new account. A configured social provider gets
+ * `local:oauth:<providerId>`, the value migration 0230 backfilled; providers this
+ * instance did not configure get none.
+ */
+export function legacyAccountIssuerForCreate(
+  account: { providerId: string; issuer?: unknown },
+  socialProviderIds: readonly string[] = [],
+): string | null {
   if (typeof account.issuer === "string" && account.issuer.trim()) return account.issuer;
-  return account.providerId === "credential" ? "local:credential" : null;
+  if (account.providerId === "credential") return "local:credential";
+  return socialProviderIds.includes(account.providerId) ? `local:oauth:${account.providerId}` : null;
 }
 
 export function deriveAuthCookiePrefix(instanceId = resolvePaperclipInstanceId()): string {
@@ -81,13 +92,34 @@ export function shouldEnableAuthRateLimit(input: {
   return input.deploymentMode === "authenticated";
 }
 
+const DEFAULT_SIGNUPS_PER_HOUR = 10;
+
+/**
+ * Email sign-ups allowed per client address per hour (`PAPERCLIP_AUTH_SIGNUPS_PER_HOUR`).
+ * Better Auth's own rule (3 tries per 10 seconds) stops bursts; this one stops a slow
+ * stream of accounts. 0 keeps only Better Auth's rule.
+ */
+function resolveSignupsPerHour(raw: string | undefined): number {
+  if (raw === undefined || raw.trim() === "") return DEFAULT_SIGNUPS_PER_HOUR;
+  const value = Number(raw.trim());
+  if (!Number.isInteger(value) || value < 0) {
+    throw new Error(`PAPERCLIP_AUTH_SIGNUPS_PER_HOUR must be a whole number of 0 or more, got "${raw}"`);
+  }
+  return value;
+}
+
 export function buildBetterAuthRateLimitOptions(input: {
   deploymentMode: Config["deploymentMode"];
   deploymentExposure?: Config["deploymentExposure"];
   override?: string | undefined;
+  signupsPerHour?: string | undefined;
 }) {
+  const signupsPerHour = resolveSignupsPerHour(input.signupsPerHour);
   return {
     enabled: shouldEnableAuthRateLimit(input),
+    ...(signupsPerHour > 0
+      ? { customRules: { "/sign-up/email": { window: 3600, max: signupsPerHour } } }
+      : {}),
   };
 }
 
@@ -262,6 +294,8 @@ export function createBetterAuthInstance(db: Db, config: Config, trustedOrigins:
     publicUrl,
   });
 
+  const socialProviderIds = configuredSocialProviderIds(config.authGoogle ?? null);
+
   const authConfig = {
     baseURL: baseUrl,
     secret,
@@ -281,14 +315,37 @@ export function createBetterAuthInstance(db: Db, config: Config, trustedOrigins:
       },
     },
     databaseHooks: {
+      user: {
+        create: {
+          // Best effort: the personal workspace is usually ready on first load.
+          // It never throws; POST /api/me/workspace/ensure is the guarantee.
+          after: async (user: { id: string; name?: string | null; email?: string | null }) => {
+            await ensurePersonalWorkspaceAfterSignUp(user, afterSignUpDeps(db));
+          },
+        },
+      },
       account: {
         create: {
           before: async (account: { providerId: string; issuer?: unknown }) => ({
-            data: { ...account, issuer: legacyAccountIssuerForCreate(account) },
+            data: { ...account, issuer: legacyAccountIssuerForCreate(account, socialProviderIds) },
           }),
         },
       },
     },
+    // Google sign-in, when configured. Linking to an existing password account
+    // keeps Better Auth's default: only once that email is verified (refused
+    // with account_not_linked until then), so nobody can claim another person's
+    // email first and take over their Google sign-in.
+    ...(config.authGoogle
+      ? {
+          socialProviders: {
+            google: {
+              clientId: config.authGoogle.clientId,
+              clientSecret: config.authGoogle.clientSecret,
+            },
+          },
+        }
+      : {}),
     emailAndPassword: {
       enabled: true,
       requireEmailVerification: false,
@@ -298,6 +355,7 @@ export function createBetterAuthInstance(db: Db, config: Config, trustedOrigins:
       deploymentMode: config.deploymentMode,
       deploymentExposure: config.deploymentExposure,
       override: process.env.PAPERCLIP_AUTH_RATE_LIMIT_ENABLED,
+      signupsPerHour: process.env.PAPERCLIP_AUTH_SIGNUPS_PER_HOUR,
     }),
     advanced: buildBetterAuthAdvancedOptions({ disableSecureCookies }),
     // Registered only for a managed workspace instance: the plugin is what makes

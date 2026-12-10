@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Inbox, Boxes, CircleCheck, Compass, Folder, History, LayoutDashboard, MessageCircle, MoreHorizontal, Network, Plus, Repeat, Rocket, Search, Sparkles, Settings, SquarePen, Unplug, type LucideIcon } from "lucide-react";
+import { Inbox, Boxes, CircleCheck, Compass, Folder, History, LayoutDashboard, MessageCircle, MoreHorizontal, Network, Plus, Repeat, Rocket, Search, Settings, SquarePen, Unplug, type LucideIcon } from "lucide-react";
 import type { Agent, Issue, IssueSummary, Project } from "@paperclipai/shared";
 import { useCoordinatorAttentionCount } from "@/hooks/useCoordinatorAttentionCount";
 import { instanceSettingsApi } from "@/api/instanceSettings";
@@ -153,9 +153,8 @@ export function CoordinatorSidebar({ children }: { children?: ReactNode }) {
       : moreDestinations;
     const withCases = experimental?.enableCases ? [...base, { label: "Cases", to: "/cases", icon: Boxes }] : base;
     if (!experimental?.enableMissions) return withCases;
-    const missions = [...withCases, { label: "Missions", to: "/missions", icon: Rocket }];
-    return experimental.enableOrqestraHome ? [...missions, { label: "Orqestra", to: "/orqestra", icon: Sparkles }] : missions;
-  }, [experimental?.enableCases, experimental?.enableMissions, experimental?.enableOrqestraHome, responsibilitiesHome]);
+    return [...withCases, { label: "Missions", to: "/missions", icon: Rocket }];
+  }, [experimental?.enableCases, experimental?.enableMissions, responsibilitiesHome]);
   const [moreOpen, setMoreOpen] = useState(false);
   const [recentsOpen, setRecentsOpen] = useState(true);
   const moreContentRef = useRef<HTMLDivElement>(null);

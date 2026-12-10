@@ -71,14 +71,14 @@ describe("Better Auth cookie scoping", () => {
     expect(buildBetterAuthRateLimitOptions({
       deploymentMode: "authenticated",
       deploymentExposure: "private",
-    })).toEqual({ enabled: true });
+    })).toMatchObject({ enabled: true });
   });
 
   it("keeps Better Auth rate limiting enabled for authenticated public instances", () => {
     expect(buildBetterAuthRateLimitOptions({
       deploymentMode: "authenticated",
       deploymentExposure: "public",
-    })).toEqual({ enabled: true });
+    })).toMatchObject({ enabled: true });
   });
 
   it("allows an explicit Better Auth rate-limit override", () => {
@@ -86,13 +86,28 @@ describe("Better Auth cookie scoping", () => {
       deploymentMode: "authenticated",
       deploymentExposure: "private",
       override: "true",
-    })).toEqual({ enabled: true });
+    })).toMatchObject({ enabled: true });
 
     expect(buildBetterAuthRateLimitOptions({
       deploymentMode: "authenticated",
       deploymentExposure: "public",
       override: "false",
-    })).toEqual({ enabled: false });
+    })).toMatchObject({ enabled: false });
+  });
+
+  it("limits email sign-ups to 10 an hour per address by default", () => {
+    expect(buildBetterAuthRateLimitOptions({ deploymentMode: "authenticated" }).customRules).toEqual({
+      "/sign-up/email": { window: 3600, max: 10 },
+    });
+  });
+
+  it("takes the hourly sign-up limit from configuration, and 0 keeps Better Auth's default", () => {
+    expect(buildBetterAuthRateLimitOptions({ deploymentMode: "authenticated", signupsPerHour: "25" }).customRules)
+      .toEqual({ "/sign-up/email": { window: 3600, max: 25 } });
+    expect(buildBetterAuthRateLimitOptions({ deploymentMode: "authenticated", signupsPerHour: "0" }).customRules)
+      .toBeUndefined();
+    expect(() => buildBetterAuthRateLimitOptions({ deploymentMode: "authenticated", signupsPerHour: "lots" }))
+      .toThrow("PAPERCLIP_AUTH_SIGNUPS_PER_HOUR");
   });
 
   it("disables secure cookies for authenticated private auto-origin dev servers", () => {

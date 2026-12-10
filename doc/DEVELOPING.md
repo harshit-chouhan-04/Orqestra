@@ -75,6 +75,60 @@ byte-range responses retain their original representation. This reduces initial
 page downloads through bandwidth-limited HTTPS tunnels such as Tailscale Funnel.
 API responses and MCP transports keep their existing compression behavior.
 
+### Two UI apps by host (consumer and admin)
+
+The server can serve the consumer app (`web/`) and the board UI (`ui/`, as the
+admin app) on different host names. It is off by default: without web host
+names, the board UI is served on every host as before.
+
+```sh
+PAPERCLIP_WEB_HOSTNAMES=localhost PAPERCLIP_ADMIN_HOSTNAMES=admin.localhost pnpm dev
+```
+
+- `http://localhost:3100` serves the consumer app and `http://admin.localhost:3100`
+  the board UI. Browsers resolve `*.localhost` to this machine.
+- A host listed for neither app gets 404 for UI pages. `/api` answers on every host.
+- In dev each app has its own Vite server and HMR port. The web HMR port is any
+  free port the system gives, or `PAPERCLIP_WEB_VITE_HMR_PORT` to fix it.
+- In the config file the same setting is `server.apps.web.hostnames` and
+  `server.apps.admin.hostnames`. The environment wins over the file. Both lists
+  join `allowedHostnames` and the auth trusted origins automatically.
+- Static mode serves `web/dist` (or `server/web-dist` in a published package).
+  `pnpm --filter @paperclipai/web build` builds it.
+- With web host names set, the board UI is the admin app: in authenticated mode
+  it admits instance administrators only. Anyone else who signs in there is
+  sent to the consumer app. `/api/health` says so with
+  `adminApp: { adminsOnly: true, consumerHostname }`. The server still checks
+  access on every route.
+
+#### Trying the consumer app with sign-in
+
+The consumer app needs a signed-in user, so `local_trusted` (no sign-in) can
+only show its sign-in page. Run an authenticated instance with its own data
+folder, so your usual dev data stays untouched:
+
+```sh
+PAPERCLIP_HOME="$HOME/.paperclip-saas-dev" \
+PAPERCLIP_DEPLOYMENT_MODE=authenticated PAPERCLIP_DEPLOYMENT_EXPOSURE=private \
+PAPERCLIP_UI_DEV_MIDDLEWARE=true PORT=3200 \
+PAPERCLIP_WEB_HOSTNAMES=localhost PAPERCLIP_ADMIN_HOSTNAMES=admin.localhost \
+BETTER_AUTH_SECRET=local-dev-only PAPERCLIP_MIGRATION_AUTO_APPLY=true \
+pnpm --filter @paperclipai/server dev
+```
+
+`pnpm dev` drops `PAPERCLIP_DEPLOYMENT_MODE` unless you pass `--bind`, which is
+why this starts the server package directly. Then:
+
+1. Open `http://admin.localhost:3200`, create an account and claim the first
+   admin.
+2. In Instance settings, turn on **Personal workspace for every sign-up**, and
+   in Experimental turn on Missions and Orqestra.
+3. Open `http://localhost:3200/sign-up` in another browser profile and create a
+   second account. It lands in its own workspace in the consumer app.
+
+Google sign-in also needs a Google client; see "Google sign-in" in
+`doc/DEPLOYMENT-MODES.md`.
+
 ## Quick Health Checks
 
 In another terminal:

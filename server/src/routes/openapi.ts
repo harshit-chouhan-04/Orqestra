@@ -23,6 +23,7 @@ import { MUSE_ASSET_VERSION, museStopBoundarySchema, museDetectorCleanupAttestat
 import { slackTestMessageSchema, slackTestMessageResultSchema, slackManagerAuthorizationSchema, slackSetupOptionsSchema, slackManagedProvisionSchema, slackManagedResultSchema, slackRegistrationSchema, slackSetupActionSchema, slackInstallAuthorizationSchema, slackRegistrationStateSchema, slackAppConfigurationSchema, slackAvatarStateSchema, slackAccountStateSchema } from "@paperclipai/shared";
 import { experimentalApiMetadata } from "./experimental-api-metadata.js";
 import { LINK_PREVIEW_BATCH_LIMIT, ATTENTION_SOURCE_KINDS } from "@paperclipai/shared";
+import { cancelMissionSchema, createMissionSchema, launchMissionSchema, missionBriefProposalSchema, missionPhaseCommandSchema, missionPlanProposalSchema, resumeMissionSchema, updateMissionSettingsSchema } from "@paperclipai/shared";
 import { agentCaseHandoffSchema, caseWorkflowDocumentTextSchema, doneCaseHandoffSchema, createWorkflowSchema, updateWorkflowSchema, listWorkflowsSchema, readWorkflowQuerySchema } from "@paperclipai/shared";
 import {
   experimentalApiDocs,
@@ -1433,6 +1434,8 @@ const AGENT_SETUP_TOKEN_OPERATIONS = new Set([
 ]);
 
 const PUBLIC_OPERATIONS = new Set([
+  // The sign-in pages ask which buttons to show; the answer names no secrets.
+  "GET /api/auth/sign-in-options",
   "GET /api/agent-avatars/{version}/{palette}/{file}",
   "GET /api/health",
   "GET /api/liveness",
@@ -1503,6 +1506,15 @@ const mcpSkillsBoardOperations = [
 ] as const;
 
 const BOARD_ONLY_OPERATIONS = new Set([
+  // A signed-in person's own workspace (routes/me-workspace.ts); agents have none.
+  "POST /api/me/workspace/ensure",
+  // Mission writes need a board member (boardScope with write in routes/missions.ts).
+  "PUT /api/companies/{companyId}/mission-settings",
+  "POST /api/companies/{companyId}/missions",
+  "POST /api/companies/{companyId}/missions/{missionId}/cancel",
+  "POST /api/companies/{companyId}/missions/{missionId}/retry",
+  "POST /api/companies/{companyId}/missions/{missionId}/launch",
+  "POST /api/companies/{companyId}/missions/{missionId}/resume",
   // Workload identity status and key rotation are board-only (assertBoard in routes/workload-identity.ts).
   "GET /api/companies/{companyId}/workload-identity",
   "POST /api/companies/{companyId}/workload-identity/rotation",
@@ -1687,6 +1699,9 @@ const BOARD_ONLY_OPERATIONS = new Set([
 ]);
 
 const INSTANCE_ADMIN_OPERATIONS = new Set([
+  // Instance-wide model price catalog (assertInstanceAdmin in routes/instance-model-prices.ts).
+  "GET /api/instance/model-prices/openrouter",
+  "POST /api/instance/model-prices/openrouter/refresh",
   "GET /api/companies/{companyId}/tailscale-connections",
   "POST /api/companies/{companyId}/tailscale-connections",
   "POST /api/companies/{companyId}/tailscale-connections/{connectionId}/device-login",
@@ -1814,6 +1829,8 @@ function resolveOperationAuthLevel(
   // Agents may read their own commentary, or all of it with commentary:view; the routes enforce that.
   if (method.toUpperCase() === "GET" && path.startsWith("/api/companies/{companyId}/agent-commentary")) return "authenticated";
   if (key === "POST /api/mcp/project-tools" || key === "POST /api/companies/{companyId}/slack/tasks/{issueId}/tools") return "agent_run";
+  // The Strategist's mission step endpoints take a run-scoped agent token.
+  if (/^\/api\/missions\/\{missionId\}\/(?:context|brief-proposals|plan-proposals)$/.test(path)) return "agent_run";
   if (RUNTIME_TOOLS_OPERATIONS.has(key)) return "runtime_tools";
   if (INSTANCE_ADMIN_OPERATIONS.has(key)) return "instance_admin";
   if (
@@ -2062,6 +2079,10 @@ registry.registerPath({
           .optional(),
         bootstrapStatus: z.enum(["ready", "bootstrap_pending"]).optional(),
         bootstrapInviteActive: z.boolean().optional(),
+        adminApp: z
+          .object({ adminsOnly: z.literal(true), consumerHostname: z.string() })
+          .strict()
+          .optional(),
         databaseBackup: z
           .object({
             enabled: z.boolean(),
@@ -7789,6 +7810,117 @@ registry.registerPath({
 
 registry.registerPath({
   method: "get",
+  path: "/api/instance/model-prices/openrouter",
+  tags: ["instance"],
+  summary: "Get the OpenRouter model price catalog status",
+  description: "Instance admins only. The catalog is instance-wide data used to estimate model costs.",
+  responses: { 200: r.ok(), 401: r.unauthorized, 403: r.forbidden },
+});
+
+registry.registerPath({
+  method: "post",
+  path: "/api/instance/model-prices/openrouter/refresh",
+  tags: ["instance"],
+  summary: "Refresh the OpenRouter model price catalog",
+  description: "Instance admins only. Fetches current prices and logs the refresh to each company's activity.",
+  responses: { 200: r.ok(), 401: r.unauthorized, 403: r.forbidden },
+});
+
+const missionCompanyParams = z.object({ companyId: z.string() });
+const missionParams = z.object({ companyId: z.string(), missionId: z.string() });
+const MISSIONS_OFF = "Answers 404 when Missions is off in Experimental settings.";
+
+registry.registerPath({
+  method: "get",
+  path: "/api/companies/{companyId}/mission-settings",
+  tags: ["missions"],
+  summary: "Get the company's mission settings",
+  description: MISSIONS_OFF,
+  request: { params: missionCompanyParams },
+  responses: { 200: r.ok(), 401: r.unauthorized, 403: r.forbidden, 404: r.notFound },
+});
+
+registry.registerPath({
+  method: "put",
+  path: "/api/companies/{companyId}/mission-settings",
+  tags: ["missions"],
+  summary: "Update the company's mission settings",
+  description: `Board members only. ${MISSIONS_OFF}`,
+  request: { params: missionCompanyParams, body: jsonBody(updateMissionSettingsSchema) },
+  responses: { 200: r.ok(), 400: r.badRequest, 401: r.unauthorized, 403: r.forbidden, 404: r.notFound },
+});
+
+registry.registerPath({
+  method: "get",
+  path: "/api/companies/{companyId}/missions",
+  tags: ["missions"],
+  summary: "List missions",
+  description: MISSIONS_OFF,
+  request: { params: missionCompanyParams },
+  responses: { 200: r.ok(), 401: r.unauthorized, 403: r.forbidden, 404: r.notFound },
+});
+
+registry.registerPath({
+  method: "post",
+  path: "/api/companies/{companyId}/missions",
+  tags: ["missions"],
+  summary: "Create a mission",
+  description: `Board members only. Returns 201 for a new mission and 200 when the same request is replayed. ${MISSIONS_OFF}`,
+  request: { params: missionCompanyParams, body: jsonBody(createMissionSchema) },
+  responses: { 200: r.ok(), 201: r.ok(), 400: r.badRequest, 401: r.unauthorized, 403: r.forbidden, 404: r.notFound, 409: r.conflict },
+});
+
+registry.registerPath({
+  method: "get",
+  path: "/api/companies/{companyId}/missions/{missionId}",
+  tags: ["missions"],
+  summary: "Get a mission",
+  description: MISSIONS_OFF,
+  request: { params: missionParams },
+  responses: { 200: r.ok(), 401: r.unauthorized, 403: r.forbidden, 404: r.notFound },
+});
+
+for (const [command, summary, schema] of [
+  ["cancel", "Cancel a mission", cancelMissionSchema],
+  ["retry", "Retry the mission's current phase", missionPhaseCommandSchema],
+  ["launch", "Start work on an approved mission plan", launchMissionSchema],
+  ["resume", "Resume a stopped mission", resumeMissionSchema],
+] as const) {
+  registry.registerPath({
+    method: "post",
+    path: `/api/companies/{companyId}/missions/{missionId}/${command}`,
+    tags: ["missions"],
+    summary,
+    description: `Board members only. expectedPhaseVersion guards against acting on a stale phase (409). ${MISSIONS_OFF}`,
+    request: { params: missionParams, body: jsonBody(schema) },
+    responses: { 200: r.ok(), 400: r.badRequest, 401: r.unauthorized, 403: r.forbidden, 404: r.notFound, 409: r.conflict, 422: r.unprocessable },
+  });
+}
+
+registry.registerPath({
+  method: "get",
+  path: "/api/missions/{missionId}/context",
+  tags: ["missions"],
+  summary: "Read the mission context for the Strategist's current step",
+  description: `For the mission's Strategist agent during a live run on the step task. ${MISSIONS_OFF}`,
+  request: { params: z.object({ missionId: z.string() }) },
+  responses: { 200: r.ok(), 401: r.unauthorized, 403: r.forbidden, 404: r.notFound },
+});
+
+for (const [kind, schema] of [["brief", missionBriefProposalSchema], ["plan", missionPlanProposalSchema]] as const) {
+  registry.registerPath({
+    method: "post",
+    path: `/api/missions/{missionId}/${kind}-proposals`,
+    tags: ["missions"],
+    summary: `Submit the mission ${kind} for review`,
+    description: `For the mission's Strategist agent during a live run on the step task. A ${kind} that breaks the mission rules answers 422 with code mission_proposal_invalid and the issues to fix. ${MISSIONS_OFF}`,
+    request: { params: z.object({ missionId: z.string() }), body: jsonBody(schema) },
+    responses: { 201: r.ok(), 400: r.badRequest, 401: r.unauthorized, 403: r.forbidden, 404: r.notFound, 409: r.conflict, 422: r.unprocessable },
+  });
+}
+
+registry.registerPath({
+  method: "get",
   path: "/api/instance/settings/experimental",
   tags: ["instance"],
   summary: "Get experimental instance settings",
@@ -8210,6 +8342,26 @@ registry.registerPath({
   summary: "Get current session",
   description: "Authenticated board sessions can include an optional same-user boardBootstrap with accessible companies and boardAccess. Existing session fields are unchanged; clients retain ordinary company and access reads when the optional projection is absent.",
   responses: { 200: r.ok(), 401: r.unauthorized },
+});
+
+registry.registerPath({
+  method: "get",
+  path: "/api/auth/sign-in-options",
+  tags: ["auth"],
+  summary: "Which sign-in methods this instance offers",
+  description: "Public. The sign-in and sign-up pages use it to decide which buttons to show. Google is true only when a Google client is configured.",
+  responses: {
+    200: r.ok(z.object({ emailPassword: z.boolean(), emailSignUp: z.boolean(), google: z.boolean() }).strict()),
+  },
+});
+
+registry.registerPath({
+  method: "post",
+  path: "/api/me/workspace/ensure",
+  tags: ["auth"],
+  summary: "Get or create the signed-in person's personal workspace",
+  description: "For a signed-in person only. Returns 201 when the workspace was created now and 200 when it already existed. Answers 404 with code personal_workspace_disabled when personal workspaces are off in Instance settings, and 403 with code cloud_managed on a Cloud-managed instance.",
+  responses: { 200: r.ok(), 201: r.ok(), 401: r.unauthorized, 403: r.forbidden, 404: r.notFound },
 });
 
 registry.registerPath({

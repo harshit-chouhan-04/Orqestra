@@ -15,7 +15,7 @@ import { issueService } from "../services/issues.js";
 import { DELIVERY_QUEUES, subscribeDeliveryWork } from "../services/delivery-work-notifications.js";
 import { recoveryService } from "../services/recovery/service.js";
 import { budgetService, deliverBudgetEnforcement, flushBudgetEvaluationWork } from "../services/budgets.js";
-import { predictSpendingClass } from "../modules/missions/domain/spending-class.js";
+import { predictSpendingClass, type ModelPricingLookup } from "../modules/missions/domain/spending-class.js";
 import { resolveModelForRole, type ModelCandidate } from "../modules/missions/domain/model-resolver.js";
 
 const support = await getEmbeddedPostgresTestSupport();
@@ -275,7 +275,7 @@ const support = await getEmbeddedPostgresTestSupport();
   // S9: a hired role's spending class equals the candidate's only when the hire
   // carries the source agent's credential bindings, not just adapter and model.
   describe("S9: spending class of a hired role", () => {
-    const priced = (_provider: "anthropic" | "openai", model: string | null) => model === "claude-sonnet-5-5" || model === "gpt-6";
+    const priced: ModelPricingLookup = (_provider, model) => model === "claude-sonnet-5-5" || model === "gpt-6";
     const secretRef = { type: "secret_ref", secretId: randomUUID() };
     const sources = [
       { name: "anthropic key", adapterType: "claude_local", config: { model: "claude-sonnet-5-5", env: { ANTHROPIC_API_KEY: secretRef } } },
