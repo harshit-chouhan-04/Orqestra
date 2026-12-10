@@ -2,7 +2,7 @@ import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypt
 import { readFileSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { and, eq, inArray } from "drizzle-orm";
-import { heartbeatRuns, type Db } from "@paperclipai/db";
+import { companies, heartbeatRuns, type Db } from "@paperclipai/db";
 import {
   costCentsToCreditMicro,
   creditsToMicro,
@@ -74,6 +74,40 @@ function signingKeyFor(env: Env): Buffer {
 }
 
 /** Models the setting allows, as OpenRouter ids (`vendor/model`). */
+/** Marks a fast response that ran on Orqestra's key, as Cloud-sponsored ones mark theirs. */
+export const PLATFORM_FAST_RESPONSE_PROVIDER = "openrouter_platform" as const;
+
+/**
+ * The model quick replies use on Orqestra's key for a company, or null when
+ * they do not run there: only a personal workspace, only while credits are on
+ * and the key is configured, on the first allowed model that has a price.
+ */
+export async function platformFastResponseModel(db: Db, companyId: string, env: Env = process.env): Promise<string | null> {
+  if (!readPlatformOpenRouterKey(env)) return null;
+  const [company] = await db.select({ personalOwnerUserId: companies.personalOwnerUserId }).from(companies)
+    .where(eq(companies.id, companyId));
+  if (!company?.personalOwnerUserId) return null;
+  const settings = await loadCreditsSettings(db);
+  if (!settings.enabled) return null;
+  for (const model of settings.platformModels) {
+    const id = openRouterModelId(model);
+    if (id && (!isOpenRouterPricingEnabled() || openRouterRate(id))) return id;
+  }
+  return null;
+}
+
+/** For a call the server makes itself on Orqestra's key: the key, and a fetch that honours the upstream override. */
+export function platformOpenRouterAccess(env: Env = process.env, fetchImpl: typeof fetch = fetch): { credential: string; fetch: typeof fetch } | null {
+  const credential = readPlatformOpenRouterKey(env);
+  if (!credential) return null;
+  const upstreamBase = (env.PAPERCLIP_PLATFORM_OPENROUTER_BASE_URL?.trim() || DEFAULT_UPSTREAM).replace(/\/+$/, "");
+  const platformFetch: typeof fetch = (url, init) => {
+    const raw = typeof url === "string" ? url : url instanceof URL ? url.toString() : url.url;
+    return fetchImpl(raw.startsWith(DEFAULT_UPSTREAM) ? `${upstreamBase}${raw.slice(DEFAULT_UPSTREAM.length)}` : url, init);
+  };
+  return { credential, fetch: platformFetch };
+}
+
 export function allowedPlatformModels(settings: CreditsSettings): Set<string> {
   return new Set(settings.platformModels.map((model) => openRouterModelId(model)).filter((id): id is string => Boolean(id)));
 }

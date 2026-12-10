@@ -285,6 +285,10 @@ OpenAPI spec (the coverage test from PR #6 enforces this).
      - A cost an agent reports itself on a platform run is never charged.
    - *3b:* proxy support in `opencode_local`.
    - *3c:* personal workspaces default to the proxy; service usage on our key.
+     New built-in agents in a personal workspace get `opencode_local` on the first allowed
+     model. Quick replies there run on our key when the workspace has no setup of its own.
+     Decisions, safety checks and summaries run only on a key the person connected, so
+     nothing of theirs runs on our key.
 
    Original scope:
    - generalize the Cloud-trial proxy;
