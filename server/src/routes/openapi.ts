@@ -1524,6 +1524,9 @@ const BOARD_ONLY_OPERATIONS = new Set([
   "GET /api/companies/{companyId}/credits/orders",
   "POST /api/companies/{companyId}/credits/orders",
   "GET /api/companies/{companyId}/credits/orders/{orderId}",
+  "POST /api/companies/{companyId}/credits/subscriptions",
+  "GET /api/companies/{companyId}/credits/subscriptions/{subscriptionId}",
+  "POST /api/companies/{companyId}/credits/subscriptions/{subscriptionId}/cancel",
   // Mission writes need a board member (boardScope with write in routes/missions.ts).
   "PUT /api/companies/{companyId}/mission-settings",
   "POST /api/companies/{companyId}/missions",
@@ -1718,6 +1721,7 @@ const INSTANCE_ADMIN_OPERATIONS = new Set([
   // Payment provider status and orders across workspaces (assertInstanceAdmin in routes/billing.ts).
   "GET /api/instance/billing",
   "GET /api/instance/credit-orders",
+  "GET /api/instance/credit-subscriptions",
   // Adding or removing a workspace's credits (assertInstanceAdmin in routes/credits.ts).
   "POST /api/companies/{companyId}/credits/adjustments",
   // Every workspace, for the admin app's home (assertInstanceAdmin in routes/instance-workspaces.ts).
@@ -7845,16 +7849,32 @@ const creditOrderView = z.object({
   paidAt: z.string().nullable(),
 }).strict();
 const creditPack = z.object({ id: z.string(), name: z.string(), priceMinor: z.number(), credits: z.number() }).strict();
+const creditPlan = creditPack.extend({ providerPlanId: z.string() }).strict();
+const creditSubscriptionView = z.object({
+  subscriptionId: z.string(),
+  status: z.enum(["created", "active", "halted", "cancelled", "completed"]),
+  planId: z.string(),
+  planName: z.string(),
+  credits: z.number(),
+  amountMinor: z.number(),
+  currency: z.enum(["INR"]),
+  currentPeriodEnd: z.string().nullable(),
+  cancelAtPeriodEnd: z.boolean(),
+  createdAt: z.string(),
+}).strict();
 
 registry.registerPath({
   method: "get",
   path: "/api/companies/{companyId}/credits/packs",
   tags: ["credits"],
-  summary: "List the credit packs this person may buy here",
-  description: "available is false when no payment provider is configured, credits are off or no packs are set. canBuy is false for a team member who is not an owner or admin. 404 for a workspace that is not the caller's personal workspace or team.",
+  summary: "List the credit packs and monthly plans this person may buy here",
+  description: "available is false when no payment provider is configured, credits are off or no packs or plans are set. canBuy is false for a team member who is not an owner or admin. subscription is the workspace's running monthly plan, or null. 404 for a workspace that is not the caller's personal workspace or team.",
   request: { params: z.object({ companyId: z.string() }) },
   responses: {
-    200: r.ok(z.object({ available: z.boolean(), canBuy: z.boolean(), currency: z.enum(["INR"]), packs: z.array(creditPack) }).strict()),
+    200: r.ok(z.object({
+      available: z.boolean(), canBuy: z.boolean(), currency: z.enum(["INR"]), packs: z.array(creditPack), plans: z.array(creditPlan),
+      subscription: creditSubscriptionView.nullable(),
+    }).strict()),
     401: r.unauthorized, 403: r.forbidden, 404: r.notFound,
   },
 });
@@ -7891,6 +7911,55 @@ registry.registerPath({
   summary: "One credit order, for the page waiting on its payment",
   request: { params: z.object({ companyId: z.string(), orderId: z.string() }) },
   responses: { 200: r.ok(creditOrderView), 401: r.unauthorized, 403: r.forbidden, 404: r.notFound },
+});
+
+registry.registerPath({
+  method: "post",
+  path: "/api/companies/{companyId}/credits/subscriptions",
+  tags: ["credits"],
+  summary: "Start a monthly credit plan",
+  description: "Creates a subscription with the payment provider and returns what its checkout needs. Adds no credits: each monthly charge's signed webhook adds the plan's credits once. 403 team_role_required for a team member who is not an owner or admin; 409 plan_active when the workspace already has a running plan; 503 payments_unavailable without a provider; 502 provider_error when the provider refuses. Logged as company.credits.plan_started.",
+  request: { params: z.object({ companyId: z.string() }), body: jsonBody(z.object({ planId: z.string() }).strict()) },
+  responses: {
+    201: r.ok(z.object({
+      subscriptionId: z.string(), provider: z.string(), providerSubscriptionId: z.string(), publicKey: z.string(),
+      amountMinor: z.number(), currency: z.enum(["INR"]), credits: z.number(), planName: z.string(),
+    }).strict()),
+    400: r.badRequest, 401: r.unauthorized, 403: r.forbidden, 404: r.notFound, 409: r.conflict, 502: r.badRequest, 503: r.badRequest,
+  },
+});
+
+registry.registerPath({
+  method: "get",
+  path: "/api/companies/{companyId}/credits/subscriptions/{subscriptionId}",
+  tags: ["credits"],
+  summary: "One monthly plan, for the page waiting on its first charge",
+  request: { params: z.object({ companyId: z.string(), subscriptionId: z.string() }) },
+  responses: { 200: r.ok(creditSubscriptionView), 401: r.unauthorized, 403: r.forbidden, 404: r.notFound },
+});
+
+registry.registerPath({
+  method: "post",
+  path: "/api/companies/{companyId}/credits/subscriptions/{subscriptionId}/cancel",
+  tags: ["credits"],
+  summary: "Cancel a monthly plan at the end of the current month",
+  description: "The plan stops renewing; credits already added stay. Personal owner, or a team owner or admin. 409 plan_not_active for a plan that is not running. Logged as company.credits.plan_cancelled.",
+  request: { params: z.object({ companyId: z.string(), subscriptionId: z.string() }) },
+  responses: { 200: r.ok(creditSubscriptionView), 401: r.unauthorized, 403: r.forbidden, 404: r.notFound, 409: r.conflict, 502: r.badRequest, 503: r.badRequest },
+});
+
+registry.registerPath({
+  method: "get",
+  path: "/api/instance/credit-subscriptions",
+  tags: ["credits"],
+  summary: "Recent monthly plans across workspaces",
+  description: "Instance admins only. The newest 200 plans, with each one's workspace name and the buyer's email.",
+  responses: {
+    200: r.ok(z.object({ subscriptions: z.array(creditSubscriptionView.extend({
+      companyId: z.string(), companyName: z.string(), buyerEmail: z.string().nullable(),
+    }).strict()) }).strict()),
+    401: r.unauthorized, 403: r.forbidden,
+  },
 });
 
 registry.registerPath({

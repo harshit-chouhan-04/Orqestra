@@ -151,6 +151,26 @@ yourself; I never type keys.
 - `doc/CREDITS.md` and `doc/DEPLOYMENT-MODES.md` describe the setup now, since a
   deployer needs the variables; slice 4 finishes the docs.
 
+**As built, slice 3 (2026-12-10):**
+- Instance setting `billing.plans`: id, name, monthly price, credits a month and
+  the provider's plan id. Razorpay needs each plan to exist on its side, so the
+  operator creates it in Razorpay's dashboard and pastes its id.
+- `credit_subscriptions` (migration 0531) and `payment_events.subscription_id`.
+  The provider interface gained `createSubscription` and `cancelSubscription`, and
+  the `subscription.charged` and `subscription.updated` events.
+- Each charge writes one `plan_refill` entry keyed by its payment id, so a repeat
+  of the charge under another event id adds nothing. A charge whose amount differs
+  from the plan's price adds nothing and is logged as `payment_mismatch`.
+- One running (active or failing) plan per workspace: 409 `plan_active`. Cancel
+  calls the provider with "at cycle end"; the `subscription.cancelled` webhook ends
+  the plan. An ended plan is never revived by a late event.
+- Consumer app: Settings → Credits shows the running plan (renews on, ends on, or
+  payment failing) with **Cancel plan** behind a confirmation, or the plans to
+  start. Admin app: a plan editor next to the packs, and **Monthly plans** above
+  the orders on the admin home.
+- Refunding a plan's charge is left for slice 4: today its refund webhook finds no
+  order and changes nothing.
+
 ## Out of scope
 
 Cashfree and Stripe adapters (the interface is ready for them), GST invoices,

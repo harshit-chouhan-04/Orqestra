@@ -13,6 +13,21 @@ type Headers = Record<string, string | string[] | undefined>;
 
 const DEFAULT_BASE_URL = "https://api.razorpay.com/v1";
 const TIMEOUT_MS = 20_000;
+/** Monthly charges before Razorpay ends a subscription on its own: ten years. */
+const SUBSCRIPTION_MONTHS = 120;
+
+const SUBSCRIPTION_STATUS: Record<string, "active" | "halted" | "cancelled" | "completed"> = {
+  "subscription.activated": "active",
+  "subscription.resumed": "active",
+  "subscription.pending": "halted",
+  "subscription.halted": "halted",
+  "subscription.cancelled": "cancelled",
+  "subscription.completed": "completed",
+};
+
+function periodEnd(seconds: unknown): Date | null {
+  return typeof seconds === "number" && seconds > 0 ? new Date(seconds * 1000) : null;
+}
 
 function readSecret(env: Env, name: string): string | null {
   const direct = env[name]?.trim();
@@ -97,6 +112,18 @@ export function razorpayProvider(config: RazorpayConfig): PaymentProvider {
       return { providerRefundId: refund.id };
     },
 
+    async createSubscription(input) {
+      const subscription = await call("/subscriptions", {
+        plan_id: input.providerPlanId, total_count: SUBSCRIPTION_MONTHS, customer_notify: 1, notes: input.notes,
+      });
+      if (typeof subscription.id !== "string") throw new PaymentProviderError("The payment provider returned no subscription id.");
+      return { providerSubscriptionId: subscription.id };
+    },
+
+    async cancelSubscription(providerSubscriptionId) {
+      await call(`/subscriptions/${encodeURIComponent(providerSubscriptionId)}/cancel`, { cancel_at_cycle_end: 1 });
+    },
+
     verifyWebhook(rawBody, headers) {
       const given = header(headers, "x-razorpay-signature");
       if (!given || !/^[0-9a-f]{64}$/i.test(given)) return false;
@@ -110,6 +137,7 @@ export function razorpayProvider(config: RazorpayConfig): PaymentProvider {
         payload?: {
           payment?: { entity?: { id?: string; order_id?: string; amount?: number; currency?: string } };
           refund?: { entity?: { id?: string; payment_id?: string; amount?: number } };
+          subscription?: { entity?: { id?: string; current_end?: number } };
         };
       };
       const type = body.event ?? "unknown";
@@ -117,6 +145,18 @@ export function razorpayProvider(config: RazorpayConfig): PaymentProvider {
       const eventId = header(headers, "x-razorpay-event-id") ?? `body:${razorpaySignature(rawBody, "event-id")}`;
       const payment = body.payload?.payment?.entity;
       const refund = body.payload?.refund?.entity;
+      const subscription = body.payload?.subscription?.entity;
+      if (subscription?.id) {
+        const currentPeriodEnd = periodEnd(subscription.current_end);
+        if (type === "subscription.charged" && payment?.id && typeof payment.amount === "number" && payment.currency) {
+          return {
+            kind: "subscription.charged", eventId, providerSubscriptionId: subscription.id, providerPaymentId: payment.id,
+            amountMinor: payment.amount, currency: payment.currency, currentPeriodEnd,
+          };
+        }
+        const status = SUBSCRIPTION_STATUS[type];
+        if (status) return { kind: "subscription.updated", eventId, providerSubscriptionId: subscription.id, status, currentPeriodEnd };
+      }
       if ((type === "payment.captured" || type === "order.paid") && payment?.id && payment.order_id
         && typeof payment.amount === "number" && payment.currency) {
         return {

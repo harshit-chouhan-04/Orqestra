@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { packsFromDraft } from "./BillingSettings";
+import { packsFromDraft, plansFromDraft } from "./BillingSettings";
 
 describe("credit pack drafts", () => {
   it("turn rupees into paise and refuse bad rows", () => {
@@ -11,5 +11,12 @@ describe("credit pack drafts", () => {
       { id: "a", name: "A", priceRupees: "1", credits: "5" },
       { id: "a", name: "B", priceRupees: "2", credits: "9" },
     ])).toEqual({ error: "Each pack needs its own id." });
+  });
+
+  it("need a Razorpay plan id for each monthly plan", () => {
+    expect(plansFromDraft([{ id: "monthly", name: "Monthly", priceRupees: "999", credits: "1200", providerPlanId: "plan_abc" }]))
+      .toEqual({ plans: [{ id: "monthly", name: "Monthly", priceMinor: 99_900, credits: 1200, providerPlanId: "plan_abc" }] });
+    expect(plansFromDraft([{ id: "monthly", name: "Monthly", priceRupees: "999", credits: "1200", providerPlanId: "" }]))
+      .toEqual({ error: "Plan 1: check its Razorpay plan id." });
   });
 });

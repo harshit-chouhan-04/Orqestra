@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { and, desc, eq } from "drizzle-orm";
-import { authUsers, companies, companyMemberships, paymentEvents, paymentOrders, type Db } from "@paperclipai/db";
+import { and, desc, eq, inArray } from "drizzle-orm";
+import { authUsers, companies, companyMemberships, creditSubscriptions, paymentEvents, paymentOrders, type Db } from "@paperclipai/db";
 import {
   MICRO_PER_CREDIT,
   resolveBillingSettings,
@@ -8,10 +8,14 @@ import {
   type CreditOrderCheckout,
   type CreditOrderView,
   type CreditPacksResponse,
+  type CreditSubscriptionCheckout,
+  type CreditSubscriptionStatus,
+  type CreditSubscriptionView,
+  type InstanceCreditSubscriptionRow,
   type InstanceCreditOrderRow,
   type PaymentOrderStatus,
 } from "@paperclipai/shared";
-import { badRequest, forbidden, HttpError, notFound } from "../errors.js";
+import { badRequest, conflict, forbidden, HttpError, notFound } from "../errors.js";
 import { logActivity } from "./activity-log.js";
 import { writeCreditEntry, loadCreditsSettings } from "./credits.js";
 import { instanceSettingsService } from "./instance-settings.js";
@@ -25,6 +29,25 @@ import { PaymentProviderError, type PaymentEvent, type PaymentProvider } from ".
  */
 
 type OrderRow = typeof paymentOrders.$inferSelect;
+type SubscriptionRow = typeof creditSubscriptions.$inferSelect;
+
+/** A plan in these states still renews or is retrying a charge, so a second one can't start. */
+const LIVE_PLAN_STATUSES = ["active", "halted"] as const;
+
+function subscriptionView(row: SubscriptionRow): CreditSubscriptionView {
+  return {
+    subscriptionId: row.id,
+    status: row.status as CreditSubscriptionStatus,
+    planId: row.planId,
+    planName: row.planName,
+    credits: row.credits,
+    amountMinor: row.amountMinor,
+    currency: row.currency as BillingCurrency,
+    currentPeriodEnd: row.currentPeriodEnd?.toISOString() ?? null,
+    cancelAtPeriodEnd: row.cancelAtPeriodEnd,
+    createdAt: row.createdAt.toISOString(),
+  };
+}
 
 function view(row: OrderRow): CreditOrderView {
   return {
@@ -44,7 +67,8 @@ function providerUnavailable(): HttpError {
   return new HttpError(503, "Buying credits isn't available right now.", { code: "payments_unavailable" });
 }
 
-export type WebhookOutcome = "credited" | "refunded" | "failed" | "ignored" | "no_order" | "amount_mismatch" | "duplicate";
+export type WebhookOutcome =
+  | "credited" | "refunded" | "failed" | "ignored" | "no_order" | "no_subscription" | "updated" | "amount_mismatch" | "duplicate";
 
 export function billingService(db: Db, provider: PaymentProvider | null) {
   async function settings() {
@@ -76,10 +100,97 @@ export function billingService(db: Db, provider: PaymentProvider | null) {
     return Boolean(provider) && (await loadCreditsSettings(db)).enabled;
   }
 
+  async function livePlan(companyId: string): Promise<SubscriptionRow | null> {
+    const [row] = await db.select().from(creditSubscriptions)
+      .where(and(eq(creditSubscriptions.companyId, companyId), inArray(creditSubscriptions.status, [...LIVE_PLAN_STATUSES])))
+      .orderBy(desc(creditSubscriptions.createdAt)).limit(1);
+    return row ?? null;
+  }
+
   async function packs(companyId: string, userId: string): Promise<CreditPacksResponse> {
     const { canBuy } = await buyer(companyId, userId);
     const billing = await settings();
-    return { available: (await available()) && billing.packs.length > 0, canBuy, currency: billing.currency, packs: billing.packs };
+    const live = await livePlan(companyId);
+    return {
+      available: (await available()) && (billing.packs.length > 0 || billing.plans.length > 0),
+      canBuy, currency: billing.currency, packs: billing.packs, plans: billing.plans,
+      subscription: live ? subscriptionView(live) : null,
+    };
+  }
+
+  function providerFailure(error: unknown): never {
+    if (error instanceof PaymentProviderError) throw new HttpError(502, error.message, { code: "provider_error" });
+    throw error;
+  }
+
+  /** Start a monthly plan. Like an order, this adds nothing until the provider's charge webhook. */
+  async function createSubscription(companyId: string, userId: string, planId: string): Promise<CreditSubscriptionCheckout> {
+    const { canBuy } = await buyer(companyId, userId);
+    if (!canBuy) throw forbidden("Only a team owner or admin can start a plan for the team", { code: "team_role_required" });
+    if (!provider || !(await available())) throw providerUnavailable();
+    const billing = await settings();
+    const plan = billing.plans.find((item) => item.id === planId);
+    if (!plan) throw badRequest("That plan isn't offered", { code: "unknown_plan" });
+    if (await livePlan(companyId)) throw conflict("This workspace already has a monthly plan", { code: "plan_active" });
+    const subscriptionId = randomUUID();
+    let providerSubscriptionId: string;
+    try {
+      ({ providerSubscriptionId } = await provider.createSubscription({
+        providerPlanId: plan.providerPlanId, notes: { subscriptionId, companyId, planId: plan.id },
+      }));
+    } catch (error) {
+      providerFailure(error);
+    }
+    await db.insert(creditSubscriptions).values({
+      id: subscriptionId, companyId, createdByUserId: userId, planId: plan.id, planName: plan.name, credits: plan.credits,
+      amountMinor: plan.priceMinor, currency: billing.currency, provider: provider.name, providerPlanId: plan.providerPlanId,
+      providerSubscriptionId,
+    });
+    await logActivity(db, {
+      companyId, actorType: "user", actorId: userId, action: "company.credits.plan_started", entityType: "credit_subscription",
+      entityId: subscriptionId, details: { planId: plan.id, credits: plan.credits, amountMinor: plan.priceMinor, currency: billing.currency },
+    });
+    return {
+      subscriptionId, provider: provider.name, providerSubscriptionId, publicKey: provider.publicKey,
+      amountMinor: plan.priceMinor, currency: billing.currency, credits: plan.credits, planName: plan.name,
+    };
+  }
+
+  async function subscriptionRow(companyId: string, subscriptionId: string): Promise<SubscriptionRow> {
+    const [row] = await db.select().from(creditSubscriptions)
+      .where(and(eq(creditSubscriptions.id, subscriptionId), eq(creditSubscriptions.companyId, companyId)));
+    if (!row) throw notFound("Plan not found");
+    return row;
+  }
+
+  /** One plan, for the page waiting on its first charge. Anyone in the workspace may read it. */
+  async function subscription(companyId: string, userId: string, subscriptionId: string): Promise<CreditSubscriptionView> {
+    await buyer(companyId, userId);
+    return subscriptionView(await subscriptionRow(companyId, subscriptionId));
+  }
+
+  /** Stop renewing at the end of the current month. Credits already added stay. */
+  async function cancelSubscription(companyId: string, userId: string, subscriptionId: string): Promise<CreditSubscriptionView> {
+    const { canBuy } = await buyer(companyId, userId);
+    if (!canBuy) throw forbidden("Only a team owner or admin can cancel the team's plan", { code: "team_role_required" });
+    if (!provider) throw providerUnavailable();
+    const row = await subscriptionRow(companyId, subscriptionId);
+    if (!(LIVE_PLAN_STATUSES as readonly string[]).includes(row.status)) {
+      throw conflict("This plan isn't running", { code: "plan_not_active" });
+    }
+    if (row.cancelAtPeriodEnd) return subscriptionView(row);
+    try {
+      await provider.cancelSubscription(row.providerSubscriptionId);
+    } catch (error) {
+      providerFailure(error);
+    }
+    const [updated] = await db.update(creditSubscriptions).set({ cancelAtPeriodEnd: true, updatedAt: new Date() })
+      .where(eq(creditSubscriptions.id, row.id)).returning();
+    await logActivity(db, {
+      companyId, actorType: "user", actorId: userId, action: "company.credits.plan_cancelled", entityType: "credit_subscription",
+      entityId: row.id, details: { planId: row.planId, endsAt: row.currentPeriodEnd?.toISOString() ?? null },
+    });
+    return subscriptionView(updated!);
   }
 
   async function createOrder(companyId: string, userId: string, packId: string): Promise<CreditOrderCheckout> {
@@ -97,8 +208,7 @@ export function billingService(db: Db, provider: PaymentProvider | null) {
         notes: { orderId, companyId, packId: pack.id },
       }));
     } catch (error) {
-      if (error instanceof PaymentProviderError) throw new HttpError(502, error.message, { code: "provider_error" });
-      throw error;
+      providerFailure(error);
     }
     await db.insert(paymentOrders).values({
       id: orderId, companyId, createdByUserId: userId, packId: pack.id, packName: pack.name, credits: pack.credits,
@@ -129,10 +239,16 @@ export function billingService(db: Db, provider: PaymentProvider | null) {
     return rows.map(view);
   }
 
-  async function logSystem(companyId: string, action: string, orderId: string, details: Record<string, unknown>) {
-    await logActivity(db, {
-      companyId, actorType: "system", actorId: "payments", action, entityType: "payment_order", entityId: orderId, details,
-    });
+  interface SystemLog {
+    companyId: string;
+    action: string;
+    entityType: "payment_order" | "credit_subscription";
+    entityId: string;
+    details: Record<string, unknown>;
+  }
+
+  async function logSystem(log: SystemLog) {
+    await logActivity(db, { ...log, actorType: "system", actorId: "payments" });
   }
 
   /**
@@ -160,11 +276,60 @@ export function billingService(db: Db, provider: PaymentProvider | null) {
       }).onConflictDoNothing({ target: [paymentEvents.provider, paymentEvents.providerEventId] }).returning({ id: paymentEvents.id });
       if (!stored) return { outcome: "duplicate" as const, log: null };
 
-      const finish = async (outcome: WebhookOutcome, row: OrderRow | null) => {
-        await tx.update(paymentEvents).set({ outcome, companyId: row?.companyId ?? null, orderId: row?.id ?? null })
-          .where(eq(paymentEvents.id, stored.id));
+      const finish = async (outcome: WebhookOutcome, row: OrderRow | null, plan: SubscriptionRow | null = null) => {
+        await tx.update(paymentEvents).set({
+          outcome, companyId: row?.companyId ?? plan?.companyId ?? null, orderId: row?.id ?? null, subscriptionId: plan?.id ?? null,
+        }).where(eq(paymentEvents.id, stored.id));
         return outcome;
       };
+      const orderLog = (row: OrderRow, action: string, details: Record<string, unknown>): SystemLog =>
+        ({ companyId: row.companyId, action, entityType: "payment_order", entityId: row.id, details });
+      const planLog = (row: SubscriptionRow, action: string, details: Record<string, unknown>): SystemLog =>
+        ({ companyId: row.companyId, action, entityType: "credit_subscription", entityId: row.id, details });
+
+      if (event.kind === "subscription.charged" || event.kind === "subscription.updated") {
+        const [plan] = await tx.select().from(creditSubscriptions)
+          .where(and(eq(creditSubscriptions.provider, provider.name), eq(creditSubscriptions.providerSubscriptionId, event.providerSubscriptionId)))
+          .for("update");
+        if (!plan) return { outcome: await finish("no_subscription", null), log: null };
+        const ended = plan.status === "cancelled" || plan.status === "completed";
+
+        if (event.kind === "subscription.updated") {
+          // An ended plan stays ended; a late "activated" must not revive it.
+          if (ended || plan.status === event.status) {
+            if (event.currentPeriodEnd && !ended) {
+              await tx.update(creditSubscriptions).set({ currentPeriodEnd: event.currentPeriodEnd, updatedAt: new Date() })
+                .where(eq(creditSubscriptions.id, plan.id));
+            }
+            return { outcome: await finish("ignored", null, plan), log: null };
+          }
+          await tx.update(creditSubscriptions).set({
+            status: event.status, currentPeriodEnd: event.currentPeriodEnd ?? plan.currentPeriodEnd, updatedAt: new Date(),
+          }).where(eq(creditSubscriptions.id, plan.id));
+          return { outcome: await finish("updated", null, plan), log: event.status === "active" ? null
+            : planLog(plan, `company.credits.plan_${event.status}`, { planId: plan.planId }) };
+        }
+
+        if (event.amountMinor !== plan.amountMinor || event.currency !== plan.currency) {
+          return { outcome: await finish("amount_mismatch", null, plan), log: planLog(plan, "company.credits.payment_mismatch", {
+            expectedMinor: plan.amountMinor, paidMinor: event.amountMinor, expectedCurrency: plan.currency, paidCurrency: event.currency,
+          }) };
+        }
+        const added = await writeCreditEntry(tx, {
+          companyId: plan.companyId, kind: "plan_refill", amountMicro: BigInt(plan.credits) * MICRO_PER_CREDIT,
+          idempotencyKey: `plan_refill:${event.providerPaymentId}`, createdByUserId: plan.createdByUserId,
+          note: `Monthly ${plan.planName} plan`,
+        });
+        if (!ended) {
+          await tx.update(creditSubscriptions).set({
+            status: "active", currentPeriodEnd: event.currentPeriodEnd ?? plan.currentPeriodEnd, updatedAt: new Date(),
+          }).where(eq(creditSubscriptions.id, plan.id));
+        }
+        if (!added) return { outcome: await finish("ignored", null, plan), log: null };
+        return { outcome: await finish("credited", null, plan), log: planLog(plan, "company.credits.plan_refilled", {
+          credits: plan.credits, amountMinor: plan.amountMinor, currency: plan.currency, providerPaymentId: event.providerPaymentId,
+        }) };
+      }
 
       if (event.kind === "ignored") return { outcome: await finish("ignored", null), log: null };
 
@@ -180,9 +345,9 @@ export function billingService(db: Db, provider: PaymentProvider | null) {
           return { outcome: await finish("failed", row), log: null };
         }
         if (event.amountMinor !== row.amountMinor || event.currency !== row.currency) {
-          return { outcome: await finish("amount_mismatch", row), log: { row, action: "company.credits.payment_mismatch", details: {
+          return { outcome: await finish("amount_mismatch", row), log: orderLog(row, "company.credits.payment_mismatch", {
             expectedMinor: row.amountMinor, paidMinor: event.amountMinor, expectedCurrency: row.currency, paidCurrency: event.currency,
-          } } };
+          }) };
         }
         // A failed attempt may be followed by a successful retry of the same order.
         if (row.status !== "created" && row.status !== "failed") return { outcome: await finish("ignored", row), log: null };
@@ -193,9 +358,9 @@ export function billingService(db: Db, provider: PaymentProvider | null) {
           companyId: row.companyId, kind: "purchase", amountMicro: BigInt(row.credits) * MICRO_PER_CREDIT,
           idempotencyKey: `purchase:${row.id}`, createdByUserId: row.createdByUserId, note: `Bought ${row.packName}`,
         });
-        return { outcome: await finish("credited", row), log: { row, action: "company.credits.purchased", details: {
+        return { outcome: await finish("credited", row), log: orderLog(row, "company.credits.purchased", {
           credits: row.credits, amountMinor: row.amountMinor, currency: row.currency,
-        } } };
+        }) };
       }
 
       // refund.succeeded
@@ -205,9 +370,9 @@ export function billingService(db: Db, provider: PaymentProvider | null) {
       if (!row) return { outcome: await finish("no_order", null), log: null };
       const refundable = row.amountMinor - row.refundedMinor;
       if (row.paidAt === null || event.amountMinor <= 0 || event.amountMinor > refundable) {
-        return { outcome: await finish("amount_mismatch", row), log: { row, action: "company.credits.payment_mismatch", details: {
+        return { outcome: await finish("amount_mismatch", row), log: orderLog(row, "company.credits.payment_mismatch", {
           refundMinor: event.amountMinor, refundableMinor: refundable,
-        } } };
+        }) };
       }
       // The refunded share of the order's credits, rounded up so a full refund removes them all.
       const totalMicro = BigInt(row.credits) * MICRO_PER_CREDIT;
@@ -222,12 +387,12 @@ export function billingService(db: Db, provider: PaymentProvider | null) {
         companyId: row.companyId, kind: "refund", amountMicro: -refundMicro, idempotencyKey: `refund:${event.providerRefundId}`,
         createdByUserId: null, note: `Refund for ${row.packName}`,
       });
-      return { outcome: await finish("refunded", row), log: { row, action: "company.credits.refunded", details: {
+      return { outcome: await finish("refunded", row), log: orderLog(row, "company.credits.refunded", {
         refundMinor: event.amountMinor, creditsMicro: refundMicro.toString(), providerRefundId: event.providerRefundId,
-      } } };
+      }) };
     });
 
-    if (result.log) await logSystem(result.log.row.companyId, result.log.action, result.log.row.id, result.log.details);
+    if (result.log) await logSystem(result.log);
     return result.outcome;
   }
 
@@ -246,5 +411,22 @@ export function billingService(db: Db, provider: PaymentProvider | null) {
     }));
   }
 
-  return { packs, createOrder, order, orders, handleWebhook, instanceOrders, providerName: () => provider?.name ?? null };
+  /** Instance admins: the newest monthly plans across every workspace. */
+  async function instanceSubscriptions(limit = 200): Promise<InstanceCreditSubscriptionRow[]> {
+    const rows = await db
+      .select({ plan: creditSubscriptions, companyName: companies.name, buyerEmail: authUsers.email })
+      .from(creditSubscriptions)
+      .innerJoin(companies, eq(companies.id, creditSubscriptions.companyId))
+      .leftJoin(authUsers, eq(authUsers.id, creditSubscriptions.createdByUserId))
+      .orderBy(desc(creditSubscriptions.createdAt))
+      .limit(limit);
+    return rows.map((row) => ({
+      ...subscriptionView(row.plan), companyId: row.plan.companyId, companyName: row.companyName, buyerEmail: row.buyerEmail ?? null,
+    }));
+  }
+
+  return {
+    packs, createOrder, order, orders, createSubscription, subscription, cancelSubscription, handleWebhook,
+    instanceOrders, instanceSubscriptions, providerName: () => provider?.name ?? null,
+  };
 }

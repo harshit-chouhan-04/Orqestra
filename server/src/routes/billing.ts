@@ -1,6 +1,6 @@
 import { Router, type Request } from "express";
 import type { Db } from "@paperclipai/db";
-import { createCreditOrderSchema } from "@paperclipai/shared";
+import { createCreditOrderSchema, createCreditSubscriptionSchema } from "@paperclipai/shared";
 import { forbidden, unauthorized } from "../errors.js";
 import { validate } from "../middleware/validate.js";
 import { billingService } from "../services/billing.js";
@@ -48,6 +48,25 @@ export function billingRoutes(db: Db, opts: { provider?: PaymentProvider | null 
     res.json(await billing.order(companyId, signedInUserId(req), req.params.orderId as string));
   });
 
+  router.post("/companies/:companyId/credits/subscriptions", validate(createCreditSubscriptionSchema), async (req, res) => {
+    const companyId = req.params.companyId as string;
+    assertCompanyAccess(req, companyId);
+    res.status(201).json(await billing.createSubscription(companyId, signedInUserId(req), (req.body as { planId: string }).planId));
+  });
+
+  router.get("/companies/:companyId/credits/subscriptions/:subscriptionId", async (req, res) => {
+    const companyId = req.params.companyId as string;
+    assertCompanyAccess(req, companyId);
+    res.set("Cache-Control", "no-store");
+    res.json(await billing.subscription(companyId, signedInUserId(req), req.params.subscriptionId as string));
+  });
+
+  router.post("/companies/:companyId/credits/subscriptions/:subscriptionId/cancel", async (req, res) => {
+    const companyId = req.params.companyId as string;
+    assertCompanyAccess(req, companyId);
+    res.json(await billing.cancelSubscription(companyId, signedInUserId(req), req.params.subscriptionId as string));
+  });
+
   /** Instance admins: whether the deployment configured a payment provider. */
   router.get("/instance/billing", async (req, res) => {
     assertInstanceAdmin(req);
@@ -60,6 +79,13 @@ export function billingRoutes(db: Db, opts: { provider?: PaymentProvider | null 
     assertInstanceAdmin(req);
     res.set("Cache-Control", "no-store");
     res.json({ orders: await billing.instanceOrders() });
+  });
+
+  /** Instance admins: recent monthly plans across every workspace. */
+  router.get("/instance/credit-subscriptions", async (req, res) => {
+    assertInstanceAdmin(req);
+    res.set("Cache-Control", "no-store");
+    res.json({ subscriptions: await billing.instanceSubscriptions() });
   });
 
   /**

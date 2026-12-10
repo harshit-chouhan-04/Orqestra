@@ -4,10 +4,10 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { AdminHome, canAdjustCredits, CreditOrders, formatRupees } from "./AdminHome";
+import { AdminHome, canAdjustCredits, CreditOrders, CreditPlans, formatRupees } from "./AdminHome";
 
-const mocks = vi.hoisted(() => ({ workspaces: vi.fn(), adjust: vi.fn(), signOut: vi.fn(), orders: vi.fn() }));
-vi.mock("@/api/billing", () => ({ billingApi: { orders: mocks.orders, status: vi.fn() } }));
+const mocks = vi.hoisted(() => ({ workspaces: vi.fn(), adjust: vi.fn(), signOut: vi.fn(), orders: vi.fn(), subscriptions: vi.fn() }));
+vi.mock("@/api/billing", () => ({ billingApi: { orders: mocks.orders, subscriptions: mocks.subscriptions, status: vi.fn() } }));
 vi.mock("@/api/credits", () => ({ creditsApi: { workspaces: mocks.workspaces, adjust: mocks.adjust } }));
 vi.mock("@/context/CompanyContext", () => ({ useCompany: () => ({ companies: [{ id: "c2", issuePrefix: "BAK" }] }) }));
 vi.mock("@/lib/router", () => ({ Link: ({ to, children }: { to: string; children: React.ReactNode }) => <a href={to}>{children}</a> }));
@@ -110,5 +110,27 @@ describe("the admin home", () => {
     expect(container.textContent).toContain("−₹99.80 refunded");
     expect(container.textContent).toContain("Partly refunded");
     expect(formatRupees(49_950)).toBe("₹499.50");
+  });
+
+  it("lists monthly plans with their status, and nothing before the first one", async () => {
+    mocks.subscriptions.mockResolvedValue({ subscriptions: [{
+      subscriptionId: "s1", status: "active", planId: "monthly", planName: "Monthly", credits: 1200, amountMinor: 99_900,
+      currency: "INR", currentPeriodEnd: "2027-01-10T12:00:00Z", cancelAtPeriodEnd: true, createdAt: "2026-12-10T10:00:00Z",
+      companyId: "c1", companyName: "Ada's workspace", buyerEmail: "ada@example.com",
+    }] });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    await act(async () => root.render(<QueryClientProvider client={client}><CreditPlans /></QueryClientProvider>));
+    await settle();
+    expect(container.textContent).toContain("Monthly plans");
+    expect(container.textContent).toContain("₹999");
+    expect(container.textContent).toContain("Cancelled, ends with this month");
+
+    mocks.subscriptions.mockResolvedValue({ subscriptions: [] });
+    act(() => root.unmount());
+    root = createRoot(container);
+    const empty = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    await act(async () => root.render(<QueryClientProvider client={empty}><CreditPlans /></QueryClientProvider>));
+    await settle();
+    expect(container.textContent).toBe("");
   });
 });

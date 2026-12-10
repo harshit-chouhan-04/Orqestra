@@ -112,7 +112,14 @@ personal workspace buys for it; a team's owners and admins buy for the team.
 - The out-of-credits and running-low notices say **Buy credits** to someone who can
   buy, "Ask a team owner or admin" to other team members, and "Ask your administrator"
   when buying is unavailable.
-- The admin home's **Orders** tab lists recent orders across workspaces.
+- A **monthly plan** adds a fixed number of credits with each monthly payment. Starting
+  one creates a subscription (`credit_subscriptions`) and opens the same checkout. Each
+  `subscription.charged` webhook adds the plan's credits once, as a `plan_refill` entry
+  keyed `plan_refill:<providerPaymentId>`. A workspace has at most one running plan.
+  Cancelling stops renewal at the end of the current month; credits already added stay.
+  When a monthly payment fails the plan shows as failing, and nothing is added until a
+  payment succeeds.
+- The admin home's **Orders** tab lists monthly plans and recent orders across workspaces.
 
 ## API
 
@@ -127,7 +134,11 @@ personal workspace buys for it; a team's owners and admins buy for the team.
 | `POST /companies/:id/credits/orders` | personal owner; team owners and admins | `{ packId }`: starts checkout; adds no credits. |
 | `GET /companies/:id/credits/orders[/:orderId]` | members | Recent orders, or one order's status. |
 | `POST /payments/webhooks/:provider` | the provider (signature) | Payment and refund events. |
+| `POST /companies/:id/credits/subscriptions` | personal owner; team owners and admins | `{ planId }`: starts a monthly plan's checkout; adds no credits. |
+| `GET /companies/:id/credits/subscriptions/:subscriptionId` | members | One plan's status. |
+| `POST /companies/:id/credits/subscriptions/:subscriptionId/cancel` | personal owner; team owners and admins | Stops renewal at the end of the month. |
 | `GET /instance/billing` | instance admins | Which payment provider is configured, if any. |
+| `GET /instance/credit-subscriptions` | instance admins | Recent monthly plans across workspaces. |
 | `GET /instance/credit-orders` | instance admins | Recent orders across workspaces. |
 
 Adding and removing the own key use the AI connection routes:

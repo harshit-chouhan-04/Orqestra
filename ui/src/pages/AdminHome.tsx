@@ -1,6 +1,8 @@
 import { useId, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { formatMicroCredits, type InstanceCreditOrderRow, type InstanceWorkspaceRow } from "@paperclipai/shared";
+import {
+  formatMicroCredits, type InstanceCreditOrderRow, type InstanceCreditSubscriptionRow, type InstanceWorkspaceRow,
+} from "@paperclipai/shared";
 import { billingApi } from "@/api/billing";
 import { creditsApi } from "@/api/credits";
 import { describeError } from "@/api/errors";
@@ -96,6 +98,67 @@ const ORDER_STATUS_LABEL: Record<InstanceCreditOrderRow["status"], string> = {
 export function formatRupees(amountMinor: number): string {
   return new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: amountMinor % 100 === 0 ? 0 : 2 })
     .format(amountMinor / 100);
+}
+
+const PLAN_STATUS_LABEL: Record<InstanceCreditSubscriptionRow["status"], string> = {
+  created: "Not paid",
+  active: "Active",
+  halted: "Payment failing",
+  cancelled: "Cancelled",
+  completed: "Ended",
+};
+
+/** Monthly plans across every workspace, newest first. Shows nothing until someone starts one. */
+export function CreditPlans() {
+  const plans = useQuery({ queryKey: queryKeys.instanceCreditSubscriptions, queryFn: () => billingApi.subscriptions() });
+  if (plans.isLoading) return <Skeleton className="h-24 w-full" />;
+  if (plans.isError) {
+    return (
+      <div role="alert" className="space-y-2">
+        <p className="text-sm text-destructive">The monthly plans didn't load: {describeError(plans.error).body}</p>
+        <Button size="sm" variant="outline" onClick={() => plans.refetch()}>Try again</Button>
+      </div>
+    );
+  }
+  const rows = plans.data?.subscriptions ?? [];
+  if (!rows.length) return null;
+  return (
+    <section className="space-y-2" aria-labelledby="admin-monthly-plans">
+      <h2 id="admin-monthly-plans" className="text-sm font-semibold">Monthly plans</h2>
+      <div className="overflow-x-auto rounded-md border border-border">
+        <table className="w-full text-sm">
+          <thead className="bg-muted/50 text-left text-muted-foreground">
+            <tr>
+              <th scope="col" className="px-4 py-2 font-medium">Workspace</th>
+              <th scope="col" className="px-4 py-2 font-medium">Plan</th>
+              <th scope="col" className="px-4 py-2 text-right font-medium">A month</th>
+              <th scope="col" className="px-4 py-2 text-right font-medium">Credits</th>
+              <th scope="col" className="px-4 py-2 font-medium">Status</th>
+              <th scope="col" className="px-4 py-2 font-medium">Renews or ends</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-border">
+            {rows.map((row) => (
+              <tr key={row.subscriptionId}>
+                <td className="px-4 py-3">
+                  <div className="font-medium">{row.companyName}</div>
+                  <div className="text-xs text-muted-foreground">{row.buyerEmail ?? "—"}</div>
+                </td>
+                <td className="px-4 py-3">{row.planName}</td>
+                <td className="px-4 py-3 text-right font-mono tabular-nums">{formatRupees(row.amountMinor)}</td>
+                <td className="px-4 py-3 text-right font-mono tabular-nums">{row.credits}</td>
+                <td className="px-4 py-3">
+                  {PLAN_STATUS_LABEL[row.status]}
+                  {row.cancelAtPeriodEnd && row.status === "active" ? <div className="text-xs text-muted-foreground">Cancelled, ends with this month</div> : null}
+                </td>
+                <td className="px-4 py-3 text-muted-foreground">{row.currentPeriodEnd ? new Date(row.currentPeriodEnd).toLocaleDateString() : "—"}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
 }
 
 /** Recent credit orders across every workspace, newest first. */
@@ -249,7 +312,7 @@ export function AdminHome() {
           <TabsTrigger value="experimental">Experimental</TabsTrigger>
         </TabsList>
         <TabsContent value="workspaces" className="pt-4"><WorkspaceDirectory /></TabsContent>
-        <TabsContent value="orders" className="pt-4"><CreditOrders /></TabsContent>
+        <TabsContent value="orders" className="space-y-6 pt-4"><CreditPlans /><CreditOrders /></TabsContent>
         <TabsContent value="settings" className="pt-4"><InstanceGeneralSettings embedded /></TabsContent>
         <TabsContent value="experimental" className="pt-4"><InstanceExperimentalSettings /></TabsContent>
       </Tabs>

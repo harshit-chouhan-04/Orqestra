@@ -24,11 +24,33 @@ export const creditPackSchema = z.object({
 }).strict();
 export type CreditPack = z.infer<typeof creditPackSchema>;
 
+export const CREDIT_SUBSCRIPTION_STATUSES = ["created", "active", "halted", "cancelled", "completed"] as const;
+export type CreditSubscriptionStatus = (typeof CREDIT_SUBSCRIPTION_STATUSES)[number];
+
+/**
+ * A monthly plan: each month's charge adds `credits`. The provider needs the
+ * plan to exist on its side too, so `providerPlanId` names it (Razorpay:
+ * `plan_…`, created in its dashboard with the same monthly price).
+ */
+export const creditPlanSchema = z.object({
+  id: z.string().trim().regex(/^[a-z0-9][a-z0-9-]{0,39}$/, "Use lowercase letters, digits and dashes"),
+  name: z.string().trim().min(1).max(60),
+  /** Monthly price in the smallest currency unit. Must equal the provider plan's amount. */
+  priceMinor: z.number().int().positive().max(100_000_000),
+  /** Whole credits each monthly charge adds. */
+  credits: z.number().int().positive().max(100_000_000),
+  providerPlanId: z.string().trim().regex(/^[A-Za-z0-9_-]{1,100}$/, "Use the plan id from the payment provider"),
+}).strict();
+export type CreditPlan = z.infer<typeof creditPlanSchema>;
+
 /** Instance general setting `billing`: every key optional; see `resolveBillingSettings`. */
 export const billingSettingsOverrideSchema = z.object({
   currency: z.enum(BILLING_CURRENCIES).optional(),
   packs: z.array(creditPackSchema).max(20)
     .refine((packs) => new Set(packs.map((pack) => pack.id)).size === packs.length, "Each pack needs its own id")
+    .optional(),
+  plans: z.array(creditPlanSchema).max(10)
+    .refine((plans) => new Set(plans.map((plan) => plan.id)).size === plans.length, "Each plan needs its own id")
     .optional(),
 }).strict();
 export type BillingSettingsOverride = z.infer<typeof billingSettingsOverrideSchema>;
@@ -36,15 +58,48 @@ export type BillingSettingsOverride = z.infer<typeof billingSettingsOverrideSche
 export interface BillingSettings {
   currency: BillingCurrency;
   packs: CreditPack[];
+  plans: CreditPlan[];
 }
 
 export function resolveBillingSettings(override: BillingSettingsOverride | undefined): BillingSettings {
-  return { currency: override?.currency ?? "INR", packs: override?.packs ?? [] };
+  return { currency: override?.currency ?? "INR", packs: override?.packs ?? [], plans: override?.plans ?? [] };
 }
 
 /** `POST /companies/:companyId/credits/orders`: start buying a pack. */
 export const createCreditOrderSchema = z.object({ packId: z.string().trim().min(1).max(40) }).strict();
 export type CreateCreditOrder = z.infer<typeof createCreditOrderSchema>;
+
+/** `POST /companies/:companyId/credits/subscriptions`: start a monthly plan. */
+export const createCreditSubscriptionSchema = z.object({ planId: z.string().trim().min(1).max(40) }).strict();
+export type CreateCreditSubscription = z.infer<typeof createCreditSubscriptionSchema>;
+
+/** What the browser needs to open the provider's checkout for a plan. Never a secret. */
+export interface CreditSubscriptionCheckout {
+  subscriptionId: string;
+  provider: string;
+  providerSubscriptionId: string;
+  publicKey: string;
+  amountMinor: number;
+  currency: BillingCurrency;
+  credits: number;
+  planName: string;
+}
+
+export interface CreditSubscriptionView {
+  subscriptionId: string;
+  status: CreditSubscriptionStatus;
+  planId: string;
+  planName: string;
+  /** Credits each monthly charge adds. */
+  credits: number;
+  amountMinor: number;
+  currency: BillingCurrency;
+  /** When the current month ends: the next charge, or the end of a cancelled plan. */
+  currentPeriodEnd: string | null;
+  /** True once someone cancelled; the plan keeps its credits until currentPeriodEnd. */
+  cancelAtPeriodEnd: boolean;
+  createdAt: string;
+}
 
 /** What the browser needs to open the provider's checkout. Never a secret. */
 export interface CreditOrderCheckout {
@@ -79,6 +134,10 @@ export interface CreditPacksResponse {
   canBuy: boolean;
   currency: BillingCurrency;
   packs: CreditPack[];
+  /** Monthly plans; empty when none is configured. */
+  plans: CreditPlan[];
+  /** This workspace's plan while it is active or retrying a failed charge; otherwise null. */
+  subscription: CreditSubscriptionView | null;
 }
 
 /** `GET /instance/billing`: whether the deployment configured a payment provider. Instance admins only. */
@@ -93,4 +152,11 @@ export interface InstanceCreditOrderRow extends CreditOrderView {
   companyName: string;
   buyerEmail: string | null;
   refundedMinor: number;
+}
+
+/** `GET /instance/credit-subscriptions`: monthly plans across workspaces. Instance admins only. */
+export interface InstanceCreditSubscriptionRow extends CreditSubscriptionView {
+  companyId: string;
+  companyName: string;
+  buyerEmail: string | null;
 }

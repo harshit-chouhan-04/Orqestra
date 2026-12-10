@@ -5,12 +5,20 @@ import { RequireWorkspace } from "../context/WorkspaceContext";
 import { BuyCreditsPanel } from "../components/BuyCredits";
 import { OutOfCreditsNotice, outOfCreditsCopy, topUpAdvice } from "../components/CreditBalance";
 import { formatPrice } from "../lib/checkout";
-import { click, fakeServer, render, settle, type Rendered } from "./harness";
+import { byText, click, fakeServer, render, settle, type Rendered } from "./harness";
 
 const SESSION = { session: { id: "s1", userId: "u1" }, user: { id: "u1", name: "Ada Lovelace", email: "ada@example.com" } };
 const PERSONAL = { companyId: "c1", issuePrefix: "ADA", name: "Ada's workspace", kind: "personal", role: "owner" } as const;
 const TEAM = { companyId: "c2", issuePrefix: "BAK", name: "Bakery team", kind: "team", role: "operator" } as const;
-const PACKS = { available: true, canBuy: true, currency: "INR", packs: [{ id: "starter", name: "Starter", priceMinor: 49_900, credits: 500 }] };
+const PLAN = { id: "monthly", name: "Monthly", priceMinor: 99_900, credits: 1_200, providerPlanId: "plan_monthly" };
+const PACKS = {
+  available: true, canBuy: true, currency: "INR", packs: [{ id: "starter", name: "Starter", priceMinor: 49_900, credits: 500 }],
+  plans: [PLAN], subscription: null,
+};
+const RUNNING = {
+  subscriptionId: "s1", status: "active", planId: "monthly", planName: "Monthly", credits: 1_200, amountMinor: 99_900, currency: "INR",
+  currentPeriodEnd: "2027-01-10T12:00:00.000Z", cancelAtPeriodEnd: false, createdAt: "2026-12-10T00:00:00.000Z",
+};
 const CHECKOUT = {
   orderId: "o1", provider: "razorpay", providerOrderId: "order_1", publicKey: "rzp_test_x",
   amountMinor: 49_900, currency: "INR", credits: 500, packName: "Starter",
@@ -101,5 +109,45 @@ describe("buying credits", () => {
     expect(packButton()).toBeNull();
     expect(document.body.textContent).toContain("A team owner or admin can buy credits for the team.");
     expect(document.body.textContent).toContain("Ask a team owner or admin to buy credits.");
+  });
+
+  it("starts a monthly plan in checkout and says so once its first payment lands", async () => {
+    let polls = 0;
+    const calls = server({
+      "POST /api/companies/c1/credits/subscriptions": { status: 201, body: {
+        subscriptionId: "s1", provider: "razorpay", providerSubscriptionId: "sub_1", publicKey: "rzp_test_x",
+        amountMinor: 99_900, currency: "INR", credits: 1_200, planName: "Monthly",
+      } },
+      "GET /api/companies/c1/credits/subscriptions/s1": () => ({ body: { ...RUNNING, status: ++polls < 2 ? "created" : "active" } }),
+    });
+    const opened = stubRazorpay("paid");
+    view = render(<RequireWorkspace><BuyCreditsPanel pollMs={1} /></RequireWorkspace>);
+    await settle();
+    await click(document.querySelector<HTMLElement>('button[aria-label^="Start Monthly"]'));
+    await settle(20);
+    expect(calls.calls.find((call) => call.path === "/api/companies/c1/credits/subscriptions")?.body).toEqual({ planId: "monthly" });
+    expect(opened[0]).toMatchObject({ key: "rzp_test_x", subscription_id: "sub_1" });
+    expect(opened[0]).not.toHaveProperty("order_id");
+    expect(document.body.textContent).toContain("Your Monthly plan is on.");
+  });
+
+  it("shows the running plan instead of the plans, and cancels it after a confirmation", async () => {
+    let cancelled = false;
+    const calls = server({
+      "GET /api/companies/c1/credits/packs": () => ({ body: { ...PACKS, subscription: { ...RUNNING, cancelAtPeriodEnd: cancelled } } }),
+      "POST /api/companies/c1/credits/subscriptions/s1/cancel": () => { cancelled = true; return { body: { ...RUNNING, cancelAtPeriodEnd: true } }; },
+    });
+    view = render(<RequireWorkspace><BuyCreditsPanel /></RequireWorkspace>);
+    await settle();
+    expect(document.body.textContent).toContain("Renews on 10 January 2027.");
+    expect(document.querySelector('button[aria-label^="Start Monthly"]')).toBeNull();
+    await click(byText(document.body, "Cancel plan", "button"));
+    await settle();
+    expect(document.body.textContent).toContain("Cancel the Monthly plan?");
+    const confirm = [...document.querySelectorAll<HTMLElement>("[role=alertdialog] button")].find((node) => node.textContent === "Cancel plan");
+    await click(confirm ?? null);
+    await settle();
+    expect(calls.calls.some((call) => call.path === "/api/companies/c1/credits/subscriptions/s1/cancel")).toBe(true);
+    expect(document.body.textContent).toContain("Cancelled. It ends on 10 January 2027, and you keep the credits you have.");
   });
 });

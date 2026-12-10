@@ -24,10 +24,13 @@ const PACKS = [
   { id: "starter", name: "Starter", priceMinor: 49_900, credits: 500 },
   { id: "big", name: "Big", priceMinor: 199_900, credits: 2_500 },
 ];
+const PLANS = [{ id: "monthly", name: "Monthly", priceMinor: 99_900, credits: 1_200, providerPlanId: "plan_monthly" }];
 
 describe("billing settings", () => {
   it("default to INR with no packs, and refuse two packs with one id", () => {
-    expect(resolveBillingSettings(undefined)).toEqual({ currency: "INR", packs: [] });
+    expect(resolveBillingSettings(undefined)).toEqual({ currency: "INR", packs: [], plans: [] });
+    expect(billingSettingsOverrideSchema.safeParse({ plans: PLANS }).success).toBe(true);
+    expect(billingSettingsOverrideSchema.safeParse({ plans: [{ ...PLANS[0], providerPlanId: "plan monthly" }] }).success).toBe(false);
     expect(billingSettingsOverrideSchema.safeParse({ packs: [PACKS[0], PACKS[0]] }).success).toBe(false);
     expect(billingSettingsOverrideSchema.safeParse({ currency: "USD" }).success).toBe(false);
   });
@@ -54,6 +57,30 @@ describe("the Razorpay adapter", () => {
     expect(JSON.parse(init.body as string)).toMatchObject({ amount: 49_900, currency: "INR", receipt: "o1" });
   });
 
+  it("starts a monthly subscription and reads its charge and state events", async () => {
+    fetchImpl.mockImplementationOnce(async () => new Response(JSON.stringify({ id: "sub_123" }), { status: 200 }));
+    await expect(provider.createSubscription({ providerPlanId: "plan_monthly", notes: { subscriptionId: "s1" } }))
+      .resolves.toEqual({ providerSubscriptionId: "sub_123" });
+    const [url, init] = fetchImpl.mock.calls.at(-1) as unknown as [string, RequestInit];
+    expect(url).toBe("https://stub.test/v1/subscriptions");
+    expect(JSON.parse(init.body as string)).toMatchObject({ plan_id: "plan_monthly", total_count: 120 });
+
+    const charged = Buffer.from(JSON.stringify({
+      event: "subscription.charged",
+      payload: {
+        subscription: { entity: { id: "sub_123", status: "active", current_end: 1_800_000_000 } },
+        payment: { entity: { id: "pay_9", order_id: "order_9", amount: 99_900, currency: "INR" } },
+      },
+    }));
+    expect(provider.parseWebhook(charged, { "x-razorpay-event-id": "e1" })).toEqual({
+      kind: "subscription.charged", eventId: "e1", providerSubscriptionId: "sub_123", providerPaymentId: "pay_9",
+      amountMinor: 99_900, currency: "INR", currentPeriodEnd: new Date(1_800_000_000_000),
+    });
+    const halted = Buffer.from(JSON.stringify({ event: "subscription.halted", payload: { subscription: { entity: { id: "sub_123" } } } }));
+    expect(provider.parseWebhook(halted, { "x-razorpay-event-id": "e2" }))
+      .toEqual({ kind: "subscription.updated", eventId: "e2", providerSubscriptionId: "sub_123", status: "halted", currentPeriodEnd: null });
+  });
+
   it("accepts only a body signed with the webhook secret", () => {
     const body = Buffer.from(JSON.stringify({ event: "payment.captured" }));
     expect(provider.verifyWebhook(body, { "x-razorpay-signature": razorpaySignature(body, WEBHOOK_SECRET) })).toBe(true);
@@ -71,10 +98,18 @@ describeEmbeddedPostgres("buying credits", () => {
   let tempDb: Awaited<ReturnType<typeof startEmbeddedPostgresTestDatabase>> | null = null;
   let orderCounter = 0;
   const refunds: Array<{ providerPaymentId: string; amountMinor: number }> = [];
+  let subscriptionCounter = 0;
+  const cancelled: string[] = [];
   const provider = razorpayProvider({
     keyId: "rzp_test_x", keySecret: "secret", webhookSecret: WEBHOOK_SECRET, baseUrl: "https://stub.test/v1",
     fetchImpl: (async (url: string, init: RequestInit) => {
       if (url.endsWith("/orders")) return new Response(JSON.stringify({ id: `order_${++orderCounter}` }), { status: 200 });
+      if (url.endsWith("/subscriptions")) return new Response(JSON.stringify({ id: `sub_${++subscriptionCounter}` }), { status: 200 });
+      const cancel = /\/subscriptions\/([^/]+)\/cancel$/.exec(url);
+      if (cancel) {
+        cancelled.push(cancel[1]!);
+        return new Response(JSON.stringify({ id: cancel[1], status: "active" }), { status: 200 });
+      }
       const match = /\/payments\/([^/]+)\/refund$/.exec(url);
       if (match) {
         refunds.push({ providerPaymentId: match[1]!, amountMinor: JSON.parse(init.body as string).amount });
@@ -97,7 +132,7 @@ describeEmbeddedPostgres("buying credits", () => {
     await instanceSettingsService(db).updateGeneral({
       signup: { workspace: "personal", teams: true, maxTeamsPerUser: 5 },
       credits: { enabled: true, signupGrantCredits: 0 },
-      billing: { packs: PACKS },
+      billing: { packs: PACKS, plans: PLANS },
     });
   });
 
@@ -254,5 +289,91 @@ describeEmbeddedPostgres("buying credits", () => {
     expect((await request(app).get("/api/instance/billing")).status).toBe(403);
     expect((await request(app).get("/api/instance/credit-orders")).status).toBe(403);
     expect((await request(appAs(signedIn("admin"), false)).get("/api/instance/billing")).status).toBe(403);
+  });
+
+  const subscriptionEvent = (event: string, providerSubscriptionId: string, payment?: { id: string; amount: number }) => ({
+    event,
+    payload: {
+      subscription: { entity: { id: providerSubscriptionId, current_end: 1_800_000_000 } },
+      ...(payment ? { payment: { entity: { ...payment, currency: "INR" } } } : {}),
+    },
+  });
+
+  it("adds a plan's credits once per monthly charge, and stops at the end of the month after a cancel", async () => {
+    const { companyId, app } = await personalOf(`user-${randomUUID()}`);
+    const started = await request(app).post(`/api/companies/${companyId}/credits/subscriptions`).send({ planId: "monthly" });
+    expect(started.status).toBe(201);
+    expect(started.body).toMatchObject({ provider: "razorpay", publicKey: "rzp_test_x", amountMinor: 99_900, credits: 1_200, planName: "Monthly" });
+    const { subscriptionId, providerSubscriptionId } = started.body as { subscriptionId: string; providerSubscriptionId: string };
+    // Starting adds nothing, and an unpaid plan doesn't count as running.
+    expect((await creditsService(db).summary(companyId)).balanceMicro).toBe("0");
+    expect((await request(app).get(`/api/companies/${companyId}/credits/packs`)).body).toMatchObject({ plans: PLANS, subscription: null });
+
+    expect((await webhook(subscriptionEvent("subscription.activated", providerSubscriptionId))).body.outcome).toBe("updated");
+    const month1 = subscriptionEvent("subscription.charged", providerSubscriptionId, { id: "pay_m1", amount: 99_900 });
+    expect((await webhook(month1)).body.outcome).toBe("credited");
+    // The same charge under another event id adds nothing more.
+    expect((await webhook(month1)).body.outcome).toBe("ignored");
+    expect((await webhook(subscriptionEvent("subscription.charged", providerSubscriptionId, { id: "pay_m2", amount: 99_900 }))).body.outcome)
+      .toBe("credited");
+    expect((await webhook(subscriptionEvent("subscription.charged", providerSubscriptionId, { id: "pay_m3", amount: 100 }))).body.outcome)
+      .toBe("amount_mismatch");
+    expect((await creditsService(db).summary(companyId)).balanceMicro).toBe("2400000000");
+    const entries = await db.select().from(creditLedgerEntries).where(eq(creditLedgerEntries.companyId, companyId));
+    expect(entries.map((entry) => [entry.kind, entry.idempotencyKey]).sort())
+      .toEqual([["plan_refill", "plan_refill:pay_m1"], ["plan_refill", "plan_refill:pay_m2"]]);
+
+    const packs = await request(app).get(`/api/companies/${companyId}/credits/packs`);
+    expect(packs.body.subscription).toMatchObject({ subscriptionId, status: "active", cancelAtPeriodEnd: false, currentPeriodEnd: new Date(1_800_000_000_000).toISOString() });
+    const second = await request(app).post(`/api/companies/${companyId}/credits/subscriptions`).send({ planId: "monthly" });
+    expect([second.status, second.body.details?.code]).toEqual([409, "plan_active"]);
+
+    const cancel = await request(app).post(`/api/companies/${companyId}/credits/subscriptions/${subscriptionId}/cancel`);
+    expect(cancel.body).toMatchObject({ status: "active", cancelAtPeriodEnd: true });
+    expect(cancelled).toContain(providerSubscriptionId);
+    expect((await webhook(subscriptionEvent("subscription.cancelled", providerSubscriptionId))).body.outcome).toBe("updated");
+    // A late activation must not revive an ended plan.
+    expect((await webhook(subscriptionEvent("subscription.activated", providerSubscriptionId))).body.outcome).toBe("ignored");
+    expect((await request(app).get(`/api/companies/${companyId}/credits/subscriptions/${subscriptionId}`)).body.status).toBe("cancelled");
+    expect((await request(app).get(`/api/companies/${companyId}/credits/packs`)).body.subscription).toBeNull();
+    expect((await creditsService(db).summary(companyId)).balanceMicro).toBe("2400000000");
+
+    const logged = await db.select({ action: activityLog.action }).from(activityLog).where(eq(activityLog.companyId, companyId));
+    expect(logged.map((row) => row.action)).toEqual(expect.arrayContaining([
+      "company.credits.plan_started", "company.credits.plan_refilled", "company.credits.plan_cancelled", "company.credits.plan_cancelled",
+    ]));
+    const events = await db.select({ subscriptionId: paymentEvents.subscriptionId }).from(paymentEvents)
+      .where(eq(paymentEvents.companyId, companyId));
+    expect(events.every((row) => row.subscriptionId === subscriptionId)).toBe(true);
+
+    const admin = appAs({ ...signedIn(`user-${randomUUID()}`), isInstanceAdmin: true } as Express.Request["actor"]);
+    const listed = await request(admin).get("/api/instance/credit-subscriptions");
+    expect(listed.body.subscriptions.find((row: { companyId: string }) => row.companyId === companyId)).toMatchObject({ status: "cancelled", planName: "Monthly" });
+    expect((await request(app).get("/api/instance/credit-subscriptions")).status).toBe(403);
+  });
+
+  it("lets only a team's owners and admins start or cancel its plan, and ignores charges for unknown plans", async () => {
+    const owner = `user-${randomUUID()}`;
+    await personalWorkspaceService(db).ensure({ userId: owner });
+    const team = await request(appAs(signedIn(owner))).post("/api/me/workspaces/teams").send({ name: "Plan team" });
+    const teamId = team.body.companyId as string;
+    const memberId = `user-${randomUUID()}`;
+    await accessService(db).ensureMembership(teamId, "user", memberId, "operator", "active");
+    const member = appAs(signedIn(memberId, [teamId]));
+    const refused = await request(member).post(`/api/companies/${teamId}/credits/subscriptions`).send({ planId: "monthly" });
+    expect([refused.status, refused.body.details?.code]).toEqual([403, "team_role_required"]);
+
+    const ownerOfTeam = appAs(signedIn(owner, [teamId]));
+    const started = await request(ownerOfTeam).post(`/api/companies/${teamId}/credits/subscriptions`).send({ planId: "monthly" });
+    expect(started.status).toBe(201);
+    expect((await request(ownerOfTeam).post(`/api/companies/${teamId}/credits/subscriptions`).send({ planId: "nope" })).body.details?.code)
+      .toBe("unknown_plan");
+    // An unpaid plan can't be cancelled; a member can't cancel either way.
+    const notRunning = await request(ownerOfTeam).post(`/api/companies/${teamId}/credits/subscriptions/${started.body.subscriptionId}/cancel`);
+    expect([notRunning.status, notRunning.body.details?.code]).toEqual([409, "plan_not_active"]);
+    expect((await request(member).post(`/api/companies/${teamId}/credits/subscriptions/${started.body.subscriptionId}/cancel`)).status).toBe(403);
+
+    expect((await webhook(subscriptionEvent("subscription.charged", "sub_unknown", { id: "pay_x", amount: 99_900 }))).body.outcome)
+      .toBe("no_subscription");
   });
 });

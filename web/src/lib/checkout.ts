@@ -1,7 +1,7 @@
-import type { CreditOrderCheckout } from "@paperclipai/shared";
+import type { CreditOrderCheckout, CreditSubscriptionCheckout } from "@paperclipai/shared";
 
 /**
- * Opens the payment provider's own checkout for an order. Card and UPI details
+ * Opens the payment provider's own checkout for an order or a monthly plan. Card and UPI details
  * go to the provider, never to Orqestra. Resolves when the person finishes or
  * closes it; credits still arrive only through the provider's webhook.
  */
@@ -9,9 +9,12 @@ export type CheckoutResult = "paid" | "closed";
 
 interface RazorpayOptions {
   key: string;
-  amount: number;
-  currency: string;
-  order_id: string;
+  amount?: number;
+  currency?: string;
+  /** A one-off order, or… */
+  order_id?: string;
+  /** …a monthly plan: the provider takes the plan's amount. */
+  subscription_id?: string;
   name: string;
   description: string;
   prefill?: { name?: string; email?: string };
@@ -47,7 +50,7 @@ function loadScript(src: string): Promise<void> {
 export class CheckoutError extends Error {}
 
 export async function openCheckout(
-  checkout: CreditOrderCheckout,
+  checkout: CreditOrderCheckout | CreditSubscriptionCheckout,
   who: { name?: string | null; email?: string | null },
 ): Promise<CheckoutResult> {
   if (checkout.provider !== "razorpay") throw new CheckoutError("This payment provider isn't supported yet.");
@@ -61,13 +64,17 @@ export async function openCheckout(
   const Razorpay = window.Razorpay;
   if (!Razorpay) throw new CheckoutError("The payment page couldn't load. Try again.");
   return new Promise<CheckoutResult>((resolve, reject) => {
+    const credits = checkout.credits.toLocaleString("en-IN");
+    const target = "providerSubscriptionId" in checkout
+      ? { subscription_id: checkout.providerSubscriptionId, description: `${checkout.planName} plan · ${credits} credits a month` }
+      : {
+        amount: checkout.amountMinor, currency: checkout.currency, order_id: checkout.providerOrderId,
+        description: `${checkout.packName} · ${credits} credits`,
+      };
     const instance = new Razorpay({
       key: checkout.publicKey,
-      amount: checkout.amountMinor,
-      currency: checkout.currency,
-      order_id: checkout.providerOrderId,
+      ...target,
       name: "Orqestra",
-      description: `${checkout.packName} · ${checkout.credits.toLocaleString("en-IN")} credits`,
       prefill: { name: who.name ?? undefined, email: who.email ?? undefined },
       handler: () => resolve("paid"),
       modal: { ondismiss: () => resolve("closed") },

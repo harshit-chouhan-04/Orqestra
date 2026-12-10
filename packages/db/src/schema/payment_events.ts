@@ -1,6 +1,7 @@
 import { index, jsonb, pgTable, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 import { companies } from "./companies.js";
 import { paymentOrders } from "./payment_orders.js";
+import { creditSubscriptions } from "./credit_subscriptions.js";
 
 /**
  * Every verified provider webhook, stored once by the provider's event id, so a
@@ -17,6 +18,8 @@ export const paymentEvents = pgTable(
     type: text("type").notNull(),
     companyId: uuid("company_id").references(() => companies.id, { onDelete: "set null" }),
     orderId: uuid("order_id").references(() => paymentOrders.id, { onDelete: "set null" }),
+    /** The monthly plan the event matched, if any. */
+    subscriptionId: uuid("subscription_id").references(() => creditSubscriptions.id, { onDelete: "set null" }),
     /** `credited`, `refunded`, `failed`, `ignored`, `no_order` or `amount_mismatch`. */
     outcome: text("outcome").notNull(),
     payload: jsonb("payload").$type<Record<string, unknown>>().notNull(),

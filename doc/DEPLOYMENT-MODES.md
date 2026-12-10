@@ -186,9 +186,15 @@ To sell credit packs (Razorpay is the first provider):
   keys until you go live.
 - In the Razorpay dashboard, add a webhook to
   `https://<web host>/api/payments/webhooks/razorpay` with the same webhook secret, for
-  the events `payment.captured`, `order.paid`, `payment.failed` and `refund.processed`.
+  the events `payment.captured`, `order.paid`, `payment.failed` and `refund.processed`,
+  and for monthly plans also `subscription.activated`, `subscription.charged`,
+  `subscription.pending`, `subscription.halted`, `subscription.cancelled` and
+  `subscription.completed`.
 - In Instance settings → **Buying credits**, add the packs: an id, a name, a price in
   rupees and the credits it adds. The section says whether a provider is configured.
+- For monthly plans, first create each plan in the Razorpay dashboard (monthly, same
+  price), then add it under **Monthly plans** with its Razorpay plan id. A payment whose
+  amount differs from the plan's price adds no credits.
 - `PAPERCLIP_RAZORPAY_BASE_URL` changes the API address, for example to test against a stub.
 
 Without a provider, the packs are not offered and people are told to ask their
