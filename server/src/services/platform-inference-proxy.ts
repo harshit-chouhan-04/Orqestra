@@ -2,7 +2,7 @@ import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypt
 import { readFileSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { and, eq, inArray } from "drizzle-orm";
-import { companies, heartbeatRuns, type Db } from "@paperclipai/db";
+import { heartbeatRuns, type Db } from "@paperclipai/db";
 import {
   costCentsToCreditMicro,
   creditsToMicro,
@@ -15,6 +15,7 @@ import { loadCreditsSettings } from "./credits.js";
 import { isOpenRouterPricingEnabled, openRouterRate } from "./openrouter-prices.js";
 import { openRouterModelId } from "./openrouter-pricing.js";
 import { platformRunSpentCents, recordPlatformCall, type PlatformCallUsage } from "./platform-inference-meter.js";
+import { isConsumerWorkspace } from "./consumer-workspace.js";
 
 /**
  * Orqestra's own OpenRouter key, kept on the server
@@ -79,14 +80,12 @@ export const PLATFORM_FAST_RESPONSE_PROVIDER = "openrouter_platform" as const;
 
 /**
  * The model quick replies use on Orqestra's key for a company, or null when
- * they do not run there: only a personal workspace, only while credits are on
+ * they do not run there: only a consumer workspace (personal or team), only while credits are on
  * and the key is configured, on the first allowed model that has a price.
  */
 export async function platformFastResponseModel(db: Db, companyId: string, env: Env = process.env): Promise<string | null> {
   if (!readPlatformOpenRouterKey(env)) return null;
-  const [company] = await db.select({ personalOwnerUserId: companies.personalOwnerUserId }).from(companies)
-    .where(eq(companies.id, companyId));
-  if (!company?.personalOwnerUserId) return null;
+  if (!(await isConsumerWorkspace(db, companyId))) return null;
   const settings = await loadCreditsSettings(db);
   if (!settings.enabled) return null;
   for (const model of settings.platformModels) {

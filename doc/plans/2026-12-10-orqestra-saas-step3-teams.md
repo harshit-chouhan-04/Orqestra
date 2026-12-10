@@ -59,14 +59,14 @@ to all members of that team, as issues are today.
 ## Design
 
 ### Server
-1. **Create a team:** `POST /workspaces/teams { name }`, for any signed-in
+1. **Create a team:** `POST /me/workspaces/teams { name }`, for any signed-in
    person when **Teams** is turned on in instance settings (default off). It
    creates a company with the Orqestra defaults, the same as a personal
    workspace (missions, the consumer home, the Designer agent), and it makes the
    creator its owner. It writes no signup grant and logs `team.created`. A
    person may own a limited number of teams (`maxTeamsPerUser`, default 5) so
    free accounts cannot create many teams.
-2. **List my workspaces:** `GET /workspaces` returns the personal workspace
+2. **List my workspaces:** `GET /me/workspaces` returns the personal workspace
    first, then every team the person is an active member of, each with kind,
    role and balance.
 3. **Credits for teams:**
@@ -108,6 +108,18 @@ to all members of that team, as issues are today.
 - Add a member count column and a filter (All, Personal, Team).
 
 ## Slices
+
+**As built, slice 1 (2026-12-10):**
+- The column `companies.team_creator_user_id` (migration 0528) marks a team.
+  `services/consumer-workspace.ts` treats personal workspaces and teams the same
+  for Orqestra's key, the credits check (`canStart`), the own key, built-in
+  agents and quick replies.
+- The settings are `signup.teams` and `signup.maxTeamsPerUser`. Teams are on
+  only while personal workspaces are on. The admin app has a **Teams** switch
+  under the personal workspace switch.
+- `GET /me/workspaces` returns `{ workspaces, canCreateTeam, maxTeamsPerUser }`
+  without balances. The switcher reads each balance from the credits summary.
+- A per-user advisory lock enforces the team limit.
 
 1. **Teams on the server:** the setting, `POST /workspaces/teams`, `GET /workspaces`, the credits check and own key for teams, and tests.
 2. **Moving credits:** the ledger kinds, the transfer route, and tests, including a concurrent double-spend test.

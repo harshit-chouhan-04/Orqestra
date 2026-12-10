@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { and, desc, eq, inArray, isNull, ne, or, sql } from "drizzle-orm";
-import { agents, budgetReservations, companies, costEvents, creditLedgerEntries, fastResponseRequests, heartbeatRuns, issues, type Db } from "@paperclipai/db";
+import { agents, budgetReservations, costEvents, creditLedgerEntries, fastResponseRequests, heartbeatRuns, issues, type Db } from "@paperclipai/db";
 import {
   costCentsToCreditMicro,
   creditsToMicro,
@@ -14,6 +14,7 @@ import {
 } from "@paperclipai/shared";
 import { instanceSettingsService } from "./instance-settings.js";
 import { findWorkspaceModelKey } from "./workspace-model-key.js";
+import { isConsumerWorkspace } from "./consumer-workspace.js";
 
 /**
  * Workspace credits (doc/plans/2026-12-09-orqestra-saas-step2-credits.md).
@@ -90,10 +91,6 @@ export async function loadCreditsSettings(db: Db): Promise<CreditsSettings> {
 /** Stop code for work refused because the workspace has no credits left. */
 export const CREDITS_EXHAUSTED = "credits_exhausted" as const;
 
-async function isPersonalWorkspace(db: Db, companyId: string): Promise<boolean> {
-  const [row] = await db.select({ owner: companies.personalOwnerUserId }).from(companies).where(eq(companies.id, companyId));
-  return Boolean(row?.owner);
-}
 export const CREDITS_EXHAUSTED_MESSAGE = "This workspace is out of credits, so the work was not started.";
 
 export interface CreditsAdmissionBlock {
@@ -263,8 +260,8 @@ export function creditsService(db: Db) {
         balanceMicro: (await creditBalanceMicro(db, companyId)).toString(),
         creditValueUsdCents: resolved.creditValueUsdCents,
         signupGrantCredits: resolved.signupGrantCredits,
-        // Only personal workspaces run on Orqestra's key; team workspaces use their own.
-        canStart: !(await isPersonalWorkspace(db, companyId)) || !(await creditsAdmissionBlock(db, companyId, { settings: resolved })),
+        // Only consumer workspaces (personal or team) run on Orqestra's key; others use their own setup.
+        canStart: !(await isConsumerWorkspace(db, companyId)) || !(await creditsAdmissionBlock(db, companyId, { settings: resolved })),
       };
     },
 

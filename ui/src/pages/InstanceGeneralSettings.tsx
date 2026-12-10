@@ -1,11 +1,12 @@
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { PatchInstanceGeneralSettings, BackupRetentionPolicy } from "@paperclipai/shared";
+import type { PatchInstanceGeneralSettings, BackupRetentionPolicy, SignupSettingsOverride } from "@paperclipai/shared";
 import {
   DAILY_RETENTION_PRESETS,
   WEEKLY_RETENTION_PRESETS,
   MONTHLY_RETENTION_PRESETS,
   DEFAULT_BACKUP_RETENTION,
+  DEFAULT_MAX_TEAMS_PER_USER,
 } from "@paperclipai/shared";
 import { LogOut, SlidersHorizontal } from "lucide-react";
 import { describeError } from "@/api/errors";
@@ -96,6 +97,9 @@ export function InstanceGeneralSettings({ embedded = false }: { embedded?: boole
   const showSignupWorkspace = !hiddenSettings.has("instance.general.signup");
   const showCredits = !hiddenSettings.has("instance.general.credits");
   const personalWorkspaces = generalQuery.data?.signup?.workspace === "personal";
+  const teamsOn = personalWorkspaces && generalQuery.data?.signup?.teams === true;
+  // `signup` is saved whole, so each toggle keeps the other keys.
+  const signupWith = (patch: SignupSettingsOverride) => ({ signup: { ...generalQuery.data?.signup, ...patch } });
   const visibleTopics = [
     ...(showCensorUsernameInLogs ? ["log display"] : []),
     ...(showBackupRetention ? ["backup retention"] : []),
@@ -389,12 +393,30 @@ export function InstanceGeneralSettings({ embedded = false }: { embedded?: boole
           <ToggleSwitch
             checked={personalWorkspaces}
             onCheckedChange={() =>
-              updateGeneralMutation.mutate({ signup: { workspace: personalWorkspaces ? "none" : "personal" } })
+              updateGeneralMutation.mutate(signupWith({ workspace: personalWorkspaces ? "none" : "personal" }))
             }
             disabled={updateGeneralMutation.isPending || signOutMutation.isPending}
             aria-label="Toggle personal workspaces for sign-ups"
           />
         </div>
+        {personalWorkspaces ? (
+          <div className="mt-6 flex items-start justify-between gap-4">
+            <div className="space-y-1.5">
+              <h2 className="text-sm font-semibold">Teams</h2>
+              <p className="max-w-2xl text-sm text-muted-foreground">
+                Let people create teams to work with others. A team starts with no credits. Its creator moves credits in
+                from their own workspace, or the team adds its own OpenRouter key. Each person can create up to{" "}
+                {generalQuery.data?.signup?.maxTeamsPerUser ?? DEFAULT_MAX_TEAMS_PER_USER} teams. This is off by default.
+              </p>
+            </div>
+            <ToggleSwitch
+              checked={teamsOn}
+              onCheckedChange={() => updateGeneralMutation.mutate(signupWith({ teams: !teamsOn }))}
+              disabled={updateGeneralMutation.isPending || signOutMutation.isPending}
+              aria-label="Toggle teams"
+            />
+          </div>
+        ) : null}
       </section>
       )}
 

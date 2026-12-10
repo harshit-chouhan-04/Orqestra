@@ -1509,6 +1509,8 @@ const mcpSkillsBoardOperations = [
 const BOARD_ONLY_OPERATIONS = new Set([
   // A signed-in person's own workspace (routes/me-workspace.ts); agents have none.
   "POST /api/me/workspace/ensure",
+  "GET /api/me/workspaces",
+  "POST /api/me/workspaces/teams",
   // Mission writes need a board member (boardScope with write in routes/missions.ts).
   "PUT /api/companies/{companyId}/mission-settings",
   "POST /api/companies/{companyId}/missions",
@@ -8465,6 +8467,37 @@ registry.registerPath({
   summary: "Get or create the signed-in person's personal workspace",
   description: "For a signed-in person only. Returns 201 when the workspace was created now and 200 when it already existed. Answers 404 with code personal_workspace_disabled when personal workspaces are off in Instance settings, and 403 with code cloud_managed on a Cloud-managed instance.",
   responses: { 200: r.ok(), 201: r.ok(), 401: r.unauthorized, 403: r.forbidden, 404: r.notFound },
+});
+
+const workspaceSummarySchema = z.object({
+  companyId: z.string(),
+  name: z.string(),
+  issuePrefix: z.string(),
+  kind: z.enum(["personal", "team"]),
+  role: z.string(),
+}).strict();
+
+registry.registerPath({
+  method: "get",
+  path: "/api/me/workspaces",
+  tags: ["auth"],
+  summary: "List the signed-in person's workspaces",
+  description: "For a signed-in person only. Their personal workspace first, then each team they are an active member of. canCreateTeam says whether teams are on and the person is under the team limit.",
+  responses: {
+    200: r.ok(z.object({ workspaces: z.array(workspaceSummarySchema), canCreateTeam: z.boolean(), maxTeamsPerUser: z.number() }).strict()),
+    401: r.unauthorized,
+    403: r.forbidden,
+  },
+});
+
+registry.registerPath({
+  method: "post",
+  path: "/api/me/workspaces/teams",
+  tags: ["auth"],
+  summary: "Create a team",
+  description: "For a signed-in person only, while teams are on in Instance settings (else 403 with code teams_disabled). The caller becomes the owner. The team starts with no credits. Answers 409 with code team_limit when the caller already created the most teams allowed.",
+  request: { body: jsonBody(z.object({ name: z.string().min(1).max(80) }).strict()) },
+  responses: { 201: r.ok(workspaceSummarySchema), 400: r.badRequest, 401: r.unauthorized, 403: r.forbidden, 409: r.conflict },
 });
 
 registry.registerPath({

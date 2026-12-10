@@ -1,6 +1,6 @@
 import type { AgentIdentityPolicy, InteractionResolverGovernance } from "@paperclipai/shared";
 import { sql } from "drizzle-orm";
-import { check, numeric, pgTable, uuid, text, integer, timestamp, boolean, jsonb, uniqueIndex } from "drizzle-orm/pg-core";
+import { check, index, numeric, pgTable, uuid, text, integer, timestamp, boolean, jsonb, uniqueIndex } from "drizzle-orm/pg-core";
 
 export const companies = pgTable(
   "companies",
@@ -44,12 +44,17 @@ export const companies = pgTable(
     // Set on a user's personal workspace (instance setting signup.workspace =
     // "personal"). Unique, so each user has at most one; null for every other company.
     personalOwnerUserId: text("personal_owner_user_id"),
+    // Set on a team a person created in the consumer app (SaaS step 3): the
+    // creator. Not unique; it counts a person's teams against the instance limit.
+    // Null for personal workspaces and for companies an admin created.
+    teamCreatorUserId: text("team_creator_user_id"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => ({
     issuePrefixUniqueIdx: uniqueIndex("companies_issue_prefix_idx").on(table.issuePrefix),
     personalOwnerUniqueIdx: uniqueIndex("companies_personal_owner_user_id_idx").on(table.personalOwnerUserId),
+    teamCreatorIdx: index("companies_team_creator_user_id_idx").on(table.teamCreatorUserId),
     agentIdentityPolicyCheck: check(
       "companies_agent_identity_policy_check",
       sql`${table.agentIdentityPolicy} is null or ${table.agentIdentityPolicy} in ('open_local_profiles', 'delegated_profiles', 'strict_agent_keys')`,

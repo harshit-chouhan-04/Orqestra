@@ -1,10 +1,11 @@
 import { and, desc, eq, inArray, ne, sql } from "drizzle-orm";
-import { companies, connectionGrants, toolConnections, type Db } from "@paperclipai/db";
+import { connectionGrants, toolConnections, type Db } from "@paperclipai/db";
 import type { AiConnectionBinding } from "@paperclipai/shared";
+import { isConsumerWorkspace } from "./consumer-workspace.js";
 
 /**
  * A workspace's own OpenRouter key (credits plan, section 4): the newest shared
- * OpenRouter API-key connection of a personal workspace. It is an ordinary AI
+ * OpenRouter API-key connection of a consumer workspace (personal or team). It is an ordinary AI
  * connection; this module only finds it, so runs that would use Orqestra's key
  * use it instead, and the apps can show its state.
  */
@@ -19,8 +20,7 @@ export interface WorkspaceModelKey {
 }
 
 export async function findWorkspaceModelKey(db: Db, companyId: string): Promise<WorkspaceModelKey | null> {
-  const [company] = await db.select({ owner: companies.personalOwnerUserId }).from(companies).where(eq(companies.id, companyId));
-  if (!company?.owner) return null;
+  if (!(await isConsumerWorkspace(db, companyId))) return null;
   const [row] = await db
     .select({
       connectionId: toolConnections.id,

@@ -37,6 +37,7 @@ import {
   stockHash,
   type ManagedResourceStockStatus,
 } from "./managed-resource-drift.js";
+import { isConsumerWorkspaceRow } from "./consumer-workspace.js";
 
 export type BuiltInAgentStatus = "not_provisioned" | "pending_approval" | "needs_setup" | "ready" | "paused";
 
@@ -929,7 +930,7 @@ export function builtInAgentService(db: Db) {
   }
 
   /**
-   * A personal workspace runs its built-in agents on Orqestra's key while
+   * A consumer workspace (personal or team) runs its built-in agents on Orqestra's key while
    * credits are on: OpenCode through the metered proxy, on the first model the
    * admin allows. Anything the caller chose, or any other company, is left alone.
    */
@@ -940,7 +941,7 @@ export function builtInAgentService(db: Db) {
   ): Promise<ResolvedProvisionInput | null> {
     if (definition.allowedAdapterTypes && !definition.allowedAdapterTypes.includes("opencode_local")) return null;
     const company = await ensureCompany(companyId);
-    if (!company.personalOwnerUserId) return null;
+    if (!isConsumerWorkspaceRow(company)) return null;
     const settings = await loadCreditsSettings(db);
     if (!settings.enabled) return null;
     const modelId = settings.platformModels.map((model) => openRouterModelId(model)).find(Boolean);
@@ -1731,6 +1732,7 @@ export function builtInAgentService(db: Db) {
         id: companies.id,
         requireBoardApprovalForNewAgents: companies.requireBoardApprovalForNewAgents,
         personalOwnerUserId: companies.personalOwnerUserId,
+        teamCreatorUserId: companies.teamCreatorUserId,
       })
       .from(companies)
       .where(eq(companies.id, companyId))
