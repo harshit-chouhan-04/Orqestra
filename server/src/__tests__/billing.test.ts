@@ -1,0 +1,245 @@
+import { randomUUID } from "node:crypto";
+import express from "express";
+import request from "supertest";
+import { eq } from "drizzle-orm";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { activityLog, createDb, creditLedgerEntries, paymentEvents, paymentOrders } from "@paperclipai/db";
+import { billingSettingsOverrideSchema, resolveBillingSettings } from "@paperclipai/shared";
+import {
+  getEmbeddedPostgresTestSupport,
+  startEmbeddedPostgresTestDatabase,
+} from "./helpers/embedded-postgres.js";
+import { errorHandler } from "../middleware/index.js";
+import { billingRoutes } from "../routes/billing.js";
+import { meWorkspaceRoutes } from "../routes/me-workspace.js";
+import { accessService } from "../services/access.js";
+import { creditsService } from "../services/credits.js";
+import { instanceSettingsService } from "../services/instance-settings.js";
+import { paymentProviderFromEnv } from "../services/payments/index.js";
+import { razorpayProvider, razorpaySignature } from "../services/payments/razorpay.js";
+import { personalWorkspaceService } from "../services/personal-workspace.js";
+
+const WEBHOOK_SECRET = "test-webhook-secret";
+const PACKS = [
+  { id: "starter", name: "Starter", priceMinor: 49_900, credits: 500 },
+  { id: "big", name: "Big", priceMinor: 199_900, credits: 2_500 },
+];
+
+describe("billing settings", () => {
+  it("default to INR with no packs, and refuse two packs with one id", () => {
+    expect(resolveBillingSettings(undefined)).toEqual({ currency: "INR", packs: [] });
+    expect(billingSettingsOverrideSchema.safeParse({ packs: [PACKS[0], PACKS[0]] }).success).toBe(false);
+    expect(billingSettingsOverrideSchema.safeParse({ currency: "USD" }).success).toBe(false);
+  });
+
+  it("pick a provider only when the deployment names one and gives all its keys", () => {
+    expect(paymentProviderFromEnv({})).toBeNull();
+    expect(paymentProviderFromEnv({ PAPERCLIP_PAYMENTS_PROVIDER: "razorpay", PAPERCLIP_RAZORPAY_KEY_ID: "rzp_test_x" })).toBeNull();
+    expect(paymentProviderFromEnv({
+      PAPERCLIP_PAYMENTS_PROVIDER: "razorpay", PAPERCLIP_RAZORPAY_KEY_ID: "rzp_test_x",
+      PAPERCLIP_RAZORPAY_KEY_SECRET: "s", PAPERCLIP_RAZORPAY_WEBHOOK_SECRET: "w",
+    })?.name).toBe("razorpay");
+  });
+});
+
+describe("the Razorpay adapter", () => {
+  const fetchImpl = vi.fn(async () => new Response(JSON.stringify({ id: "order_123" }), { status: 200 }));
+  const provider = razorpayProvider({ keyId: "rzp_test_x", keySecret: "secret", webhookSecret: WEBHOOK_SECRET, baseUrl: "https://stub.test/v1", fetchImpl });
+
+  it("creates an order with basic auth and the amount in paise", async () => {
+    await expect(provider.createOrder({ amountMinor: 49_900, currency: "INR", receipt: "o1", notes: {} })).resolves.toEqual({ providerOrderId: "order_123" });
+    const [url, init] = fetchImpl.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe("https://stub.test/v1/orders");
+    expect((init.headers as Record<string, string>).Authorization).toBe(`Basic ${Buffer.from("rzp_test_x:secret").toString("base64")}`);
+    expect(JSON.parse(init.body as string)).toMatchObject({ amount: 49_900, currency: "INR", receipt: "o1" });
+  });
+
+  it("accepts only a body signed with the webhook secret", () => {
+    const body = Buffer.from(JSON.stringify({ event: "payment.captured" }));
+    expect(provider.verifyWebhook(body, { "x-razorpay-signature": razorpaySignature(body, WEBHOOK_SECRET) })).toBe(true);
+    expect(provider.verifyWebhook(body, { "x-razorpay-signature": razorpaySignature(body, "other") })).toBe(false);
+    expect(provider.verifyWebhook(Buffer.from(`${body} `), { "x-razorpay-signature": razorpaySignature(body, WEBHOOK_SECRET) })).toBe(false);
+    expect(provider.verifyWebhook(body, {})).toBe(false);
+  });
+});
+
+const embeddedPostgresSupport = await getEmbeddedPostgresTestSupport();
+const describeEmbeddedPostgres = embeddedPostgresSupport.supported ? describe : describe.skip;
+
+describeEmbeddedPostgres("buying credits", () => {
+  let db!: ReturnType<typeof createDb>;
+  let tempDb: Awaited<ReturnType<typeof startEmbeddedPostgresTestDatabase>> | null = null;
+  let orderCounter = 0;
+  const refunds: Array<{ providerPaymentId: string; amountMinor: number }> = [];
+  const provider = razorpayProvider({
+    keyId: "rzp_test_x", keySecret: "secret", webhookSecret: WEBHOOK_SECRET, baseUrl: "https://stub.test/v1",
+    fetchImpl: (async (url: string, init: RequestInit) => {
+      if (url.endsWith("/orders")) return new Response(JSON.stringify({ id: `order_${++orderCounter}` }), { status: 200 });
+      const match = /\/payments\/([^/]+)\/refund$/.exec(url);
+      if (match) {
+        refunds.push({ providerPaymentId: match[1]!, amountMinor: JSON.parse(init.body as string).amount });
+        return new Response(JSON.stringify({ id: `rfnd_${refunds.length}` }), { status: 200 });
+      }
+      return new Response("{}", { status: 404 });
+    }) as typeof fetch,
+  });
+
+  beforeAll(async () => {
+    tempDb = await startEmbeddedPostgresTestDatabase("paperclip-billing-");
+    db = createDb(tempDb.connectionString);
+  }, 60_000);
+
+  afterAll(async () => {
+    await tempDb?.cleanup();
+  });
+
+  beforeEach(async () => {
+    await instanceSettingsService(db).updateGeneral({
+      signup: { workspace: "personal", teams: true, maxTeamsPerUser: 5 },
+      credits: { enabled: true, signupGrantCredits: 0 },
+      billing: { packs: PACKS },
+    });
+  });
+
+  function appAs(actor: Express.Request["actor"], withProvider = true) {
+    const app = express();
+    app.use(express.json({ verify: (req, _res, buf) => { (req as unknown as { rawBody: Buffer }).rawBody = buf; } }));
+    app.use((req, _res, next) => {
+      req.actor = actor;
+      next();
+    });
+    app.use("/api", meWorkspaceRoutes(db));
+    app.use("/api", billingRoutes(db, { provider: withProvider ? provider : null }));
+    app.use(errorHandler);
+    return app;
+  }
+
+  const signedIn = (userId: string, companyIds: string[] = []): Express.Request["actor"] => ({
+    type: "board", userId, userName: "Ada", userEmail: "ada@example.com", source: "session", isInstanceAdmin: false,
+    companyIds, memberships: companyIds.map((companyId) => ({ companyId, membershipRole: "owner", status: "active" })),
+  });
+  const nobody: Express.Request["actor"] = { type: "none", source: "none" } as Express.Request["actor"];
+
+  function webhook(event: Record<string, unknown>, eventId = `evt_${randomUUID()}`, secret = WEBHOOK_SECRET) {
+    const body = JSON.stringify(event);
+    return request(appAs(nobody)).post("/api/payments/webhooks/razorpay")
+      .set("Content-Type", "application/json")
+      .set("X-Razorpay-Signature", razorpaySignature(body, secret))
+      .set("X-Razorpay-Event-Id", eventId)
+      .send(body);
+  }
+  const captured = (orderId: string, amount: number, paymentId = `pay_${randomUUID()}`) => ({
+    event: "payment.captured",
+    payload: { payment: { entity: { id: paymentId, order_id: orderId, amount, currency: "INR", status: "captured" } } },
+  });
+
+  async function personalOf(userId: string) {
+    const workspace = await personalWorkspaceService(db).ensure({ userId });
+    return { companyId: workspace.companyId, app: appAs(signedIn(userId, [workspace.companyId])) };
+  }
+
+  it("credits a paid order once, however often the webhook arrives", async () => {
+    const userId = `user-${randomUUID()}`;
+    const { companyId, app } = await personalOf(userId);
+
+    const packs = await request(app).get(`/api/companies/${companyId}/credits/packs`);
+    expect(packs.body).toMatchObject({ available: true, canBuy: true, currency: "INR", packs: PACKS });
+
+    const checkout = await request(app).post(`/api/companies/${companyId}/credits/orders`).send({ packId: "starter" });
+    expect(checkout.status).toBe(201);
+    expect(checkout.body).toMatchObject({ provider: "razorpay", publicKey: "rzp_test_x", amountMinor: 49_900, currency: "INR", credits: 500 });
+    expect(JSON.stringify(checkout.body)).not.toContain("secret");
+    const { orderId, providerOrderId } = checkout.body as { orderId: string; providerOrderId: string };
+
+    // Starting checkout adds nothing.
+    expect((await creditsService(db).summary(companyId)).balanceMicro).toBe("0");
+    expect((await request(app).get(`/api/companies/${companyId}/credits/orders/${orderId}`)).body.status).toBe("created");
+
+    const event = captured(providerOrderId, 49_900);
+    const first = await webhook(event, "evt_paid_1");
+    expect(first.body).toEqual({ received: true, outcome: "credited" });
+    expect((await webhook(event, "evt_paid_1")).body.outcome).toBe("duplicate");
+    // order.paid for the same payment under another event id adds nothing more.
+    expect((await webhook({ ...event, event: "order.paid" }, "evt_paid_2")).body.outcome).toBe("ignored");
+
+    expect((await creditsService(db).summary(companyId)).balanceMicro).toBe("500000000");
+    const entries = await db.select().from(creditLedgerEntries).where(eq(creditLedgerEntries.companyId, companyId));
+    expect(entries.map((entry) => [entry.kind, entry.idempotencyKey])).toEqual([["purchase", `purchase:${orderId}`]]);
+    expect((await request(app).get(`/api/companies/${companyId}/credits/orders/${orderId}`)).body).toMatchObject({ status: "paid" });
+    const logged = await db.select({ action: activityLog.action }).from(activityLog).where(eq(activityLog.companyId, companyId));
+    expect(logged.map((row) => row.action)).toEqual(expect.arrayContaining(["company.credits.order_created", "company.credits.purchased"]));
+  });
+
+  it("refuses a bad signature, a wrong amount and an unknown order, and adds nothing", async () => {
+    const { companyId, app } = await personalOf(`user-${randomUUID()}`);
+    const checkout = await request(app).post(`/api/companies/${companyId}/credits/orders`).send({ packId: "starter" });
+    const { providerOrderId } = checkout.body as { providerOrderId: string };
+
+    const forged = await webhook(captured(providerOrderId, 49_900), `evt_${randomUUID()}`, "not-the-secret");
+    expect(forged.status).toBe(401);
+    expect((await webhook(captured(providerOrderId, 100))).body.outcome).toBe("amount_mismatch");
+    expect((await webhook(captured("order_unknown", 49_900))).body.outcome).toBe("no_order");
+    expect((await webhook({ event: "subscription.charged", payload: {} })).body.outcome).toBe("ignored");
+    expect((await creditsService(db).summary(companyId)).balanceMicro).toBe("0");
+
+    const stored = await db.select({ outcome: paymentEvents.outcome, companyId: paymentEvents.companyId }).from(paymentEvents);
+    expect(stored.filter((row) => row.companyId === companyId).map((row) => row.outcome)).toEqual(["amount_mismatch"]);
+  });
+
+  it("lets a team's owners and admins buy, not its members, and no one buy for another workspace", async () => {
+    const ownerId = `user-${randomUUID()}`;
+    await personalWorkspaceService(db).ensure({ userId: ownerId });
+    const team = await request(appAs(signedIn(ownerId))).post("/api/me/workspaces/teams").send({ name: "Bakery team" });
+    const teamId = team.body.companyId as string;
+    const adminId = `user-${randomUUID()}`;
+    const memberId = `user-${randomUUID()}`;
+    await accessService(db).ensureMembership(teamId, "user", adminId, "admin", "active");
+    await accessService(db).ensureMembership(teamId, "user", memberId, "operator", "active");
+
+    expect((await request(appAs(signedIn(adminId, [teamId]))).post(`/api/companies/${teamId}/credits/orders`).send({ packId: "big" })).status).toBe(201);
+    const member = appAs(signedIn(memberId, [teamId]));
+    expect((await request(member).get(`/api/companies/${teamId}/credits/packs`)).body).toMatchObject({ canBuy: false });
+    const refused = await request(member).post(`/api/companies/${teamId}/credits/orders`).send({ packId: "big" });
+    expect(refused.status).toBe(403);
+    expect(refused.body).toMatchObject({ details: { code: "team_role_required" } });
+
+    // Someone with access to a company but no membership in it learns nothing.
+    const stranger = appAs(signedIn(`user-${randomUUID()}`, [teamId]));
+    expect((await request(stranger).get(`/api/companies/${teamId}/credits/packs`)).status).toBe(404);
+  });
+
+  it("says buying is unavailable without a provider or with credits off, and refuses unknown packs", async () => {
+    const userId = `user-${randomUUID()}`;
+    const { companyId } = await personalOf(userId);
+    const without = appAs(signedIn(userId, [companyId]), false);
+    expect((await request(without).get(`/api/companies/${companyId}/credits/packs`)).body.available).toBe(false);
+    expect((await request(without).post(`/api/companies/${companyId}/credits/orders`).send({ packId: "starter" })).status).toBe(503);
+
+    const app = appAs(signedIn(userId, [companyId]));
+    expect((await request(app).post(`/api/companies/${companyId}/credits/orders`).send({ packId: "nope" })).status).toBe(400);
+    await instanceSettingsService(db).updateGeneral({ credits: { enabled: false } });
+    expect((await request(app).get(`/api/companies/${companyId}/credits/packs`)).body.available).toBe(false);
+  });
+
+  it("removes the refunded share of credits when the refund webhook arrives", async () => {
+    const { companyId, app } = await personalOf(`user-${randomUUID()}`);
+    const checkout = await request(app).post(`/api/companies/${companyId}/credits/orders`).send({ packId: "starter" });
+    const { orderId, providerOrderId } = checkout.body as { orderId: string; providerOrderId: string };
+    await webhook(captured(providerOrderId, 49_900, "pay_refund_me"));
+
+    const refund = (id: string, amount: number) => ({
+      event: "refund.processed", payload: { refund: { entity: { id, payment_id: "pay_refund_me", amount } } },
+    });
+    expect((await webhook(refund("rfnd_a", 9_980))).body.outcome).toBe("refunded");
+    expect((await creditsService(db).summary(companyId)).balanceMicro).toBe("400000000");
+    const [partly] = await db.select().from(paymentOrders).where(eq(paymentOrders.id, orderId));
+    expect(partly).toMatchObject({ status: "partly_refunded", refundedMinor: 9_980 });
+
+    // More than what is left to refund changes nothing.
+    expect((await webhook(refund("rfnd_b", 49_900))).body.outcome).toBe("amount_mismatch");
+    expect((await webhook(refund("rfnd_c", 39_920))).body.outcome).toBe("refunded");
+    expect((await creditsService(db).summary(companyId)).balanceMicro).toBe("0");
+    const [done] = await db.select().from(paymentOrders).where(eq(paymentOrders.id, orderId));
+    expect(done!.status).toBe("refunded");
+  });
+});

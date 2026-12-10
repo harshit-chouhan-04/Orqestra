@@ -42,6 +42,7 @@ import {
   openRouterPricingSettingsOverrideSchema,
   signupSettingsOverrideSchema,
   creditsSettingsOverrideSchema,
+  billingSettingsOverrideSchema,
   type InstanceGeneralSettings,
   instanceExperimentalSettingsSchema,
   type InstanceExperimentalSettings,
@@ -67,7 +68,7 @@ import { announceInstanceSettingsChange, readThroughInstanceSettings } from "./i
 
 const DEFAULT_SINGLETON_KEY = "default";
 // `missions` is parsed on its own so an invalid stored value drops only that key.
-const instanceGeneralSettingsStorageSchema = instanceGeneralSettingsSchema.omit({ missions: true, openRouterPricing: true, signup: true, credits: true }).strip();
+const instanceGeneralSettingsStorageSchema = instanceGeneralSettingsSchema.omit({ missions: true, openRouterPricing: true, signup: true, credits: true, billing: true }).strip();
 const instanceExperimentalSettingsStorageSchema = instanceExperimentalSettingsSchema.strip();
 const TRUTHY_RUNTIME_ENV_VALUES = new Set(["1", "true", "yes", "on"]);
 
@@ -252,6 +253,12 @@ function normalizeGeneralCredits(raw: unknown): Pick<InstanceGeneralSettings, "c
   return parsed.success && parsed.data ? { credits: parsed.data } : {};
 }
 
+function normalizeGeneralBilling(raw: unknown): Pick<InstanceGeneralSettings, "billing"> {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+  const parsed = billingSettingsOverrideSchema.safeParse((raw as Record<string, unknown>).billing);
+  return parsed.success && parsed.data ? { billing: parsed.data } : {};
+}
+
 function normalizeGeneralSettings(raw: unknown): InstanceGeneralSettings {
   const parsed = instanceGeneralSettingsStorageSchema.safeParse(raw ?? {});
   if (parsed.success) {
@@ -266,6 +273,7 @@ function normalizeGeneralSettings(raw: unknown): InstanceGeneralSettings {
       ...normalizeGeneralOpenRouterPricing(raw),
       ...normalizeGeneralSignup(raw),
       ...normalizeGeneralCredits(raw),
+      ...normalizeGeneralBilling(raw),
     };
   }
   return {

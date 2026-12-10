@@ -1435,6 +1435,8 @@ const AGENT_SETUP_TOKEN_OPERATIONS = new Set([
 ]);
 
 const PUBLIC_OPERATIONS = new Set([
+  // The payment provider calls this; its signature over the raw body is the only proof (routes/billing.ts).
+  "POST /api/payments/webhooks/{provider}",
   // The sign-in pages ask which buttons to show; the answer names no secrets.
   "GET /api/auth/sign-in-options",
   "GET /api/agent-avatars/{version}/{palette}/{file}",
@@ -1517,6 +1519,11 @@ const BOARD_ONLY_OPERATIONS = new Set([
   "POST /api/me/workspaces/{companyId}/members/{memberId}/remove",
   "POST /api/me/workspaces/{companyId}/leave",
   "POST /api/me/workspaces/{companyId}/delete",
+  // Buying credits needs a signed-in person (signedInUserId in routes/billing.ts).
+  "GET /api/companies/{companyId}/credits/packs",
+  "GET /api/companies/{companyId}/credits/orders",
+  "POST /api/companies/{companyId}/credits/orders",
+  "GET /api/companies/{companyId}/credits/orders/{orderId}",
   // Mission writes need a board member (boardScope with write in routes/missions.ts).
   "PUT /api/companies/{companyId}/mission-settings",
   "POST /api/companies/{companyId}/missions",
@@ -7822,6 +7829,79 @@ registry.registerPath({
 });
 
 const creditAmountMicro = z.string().regex(/^-?\d+$/).describe("Millionths of a credit, as a decimal string");
+
+const creditOrderView = z.object({
+  orderId: z.string(),
+  status: z.enum(["created", "paid", "failed", "refund_pending", "refunded", "partly_refunded"]),
+  packId: z.string(),
+  packName: z.string(),
+  credits: z.number(),
+  amountMinor: z.number(),
+  currency: z.enum(["INR"]),
+  createdAt: z.string(),
+  paidAt: z.string().nullable(),
+}).strict();
+const creditPack = z.object({ id: z.string(), name: z.string(), priceMinor: z.number(), credits: z.number() }).strict();
+
+registry.registerPath({
+  method: "get",
+  path: "/api/companies/{companyId}/credits/packs",
+  tags: ["credits"],
+  summary: "List the credit packs this person may buy here",
+  description: "available is false when no payment provider is configured, credits are off or no packs are set. canBuy is false for a team member who is not an owner or admin. 404 for a workspace that is not the caller's personal workspace or team.",
+  request: { params: z.object({ companyId: z.string() }) },
+  responses: {
+    200: r.ok(z.object({ available: z.boolean(), canBuy: z.boolean(), currency: z.enum(["INR"]), packs: z.array(creditPack) }).strict()),
+    401: r.unauthorized, 403: r.forbidden, 404: r.notFound,
+  },
+});
+
+registry.registerPath({
+  method: "post",
+  path: "/api/companies/{companyId}/credits/orders",
+  tags: ["credits"],
+  summary: "Start buying a credit pack",
+  description: "Creates an order with the payment provider and returns what its checkout needs. Adds no credits: only the provider's signed webhook does. 403 team_role_required for a team member who is not an owner or admin; 503 payments_unavailable without a provider; 502 provider_error when the provider refuses. Logged as company.credits.order_created.",
+  request: { params: z.object({ companyId: z.string() }), body: jsonBody(z.object({ packId: z.string() }).strict()) },
+  responses: {
+    201: r.ok(z.object({
+      orderId: z.string(), provider: z.string(), providerOrderId: z.string(), publicKey: z.string(),
+      amountMinor: z.number(), currency: z.enum(["INR"]), credits: z.number(), packName: z.string(),
+    }).strict()),
+    400: r.badRequest, 401: r.unauthorized, 403: r.forbidden, 404: r.notFound, 502: r.badRequest, 503: r.badRequest,
+  },
+});
+
+registry.registerPath({
+  method: "get",
+  path: "/api/companies/{companyId}/credits/orders",
+  tags: ["credits"],
+  summary: "The workspace's recent credit orders",
+  request: { params: z.object({ companyId: z.string() }) },
+  responses: { 200: r.ok(z.object({ orders: z.array(creditOrderView) }).strict()), 401: r.unauthorized, 403: r.forbidden, 404: r.notFound },
+});
+
+registry.registerPath({
+  method: "get",
+  path: "/api/companies/{companyId}/credits/orders/{orderId}",
+  tags: ["credits"],
+  summary: "One credit order, for the page waiting on its payment",
+  request: { params: z.object({ companyId: z.string(), orderId: z.string() }) },
+  responses: { 200: r.ok(creditOrderView), 401: r.unauthorized, 403: r.forbidden, 404: r.notFound },
+});
+
+registry.registerPath({
+  method: "post",
+  path: "/api/payments/webhooks/{provider}",
+  tags: ["credits"],
+  summary: "Payment provider webhook",
+  description: "Called by the payment provider. 401 unless the provider's signature over the raw body is valid. Each event is stored once by the provider's event id; a payment adds the order's credits once (purchase), a refund removes the refunded share (refund). Answers 200 with the outcome for every verified event.",
+  request: { params: z.object({ provider: z.string() }), body: jsonBody(z.record(z.string(), z.unknown())) },
+  responses: {
+    200: r.ok(z.object({ received: z.literal(true), outcome: z.enum(["credited", "refunded", "failed", "ignored", "no_order", "amount_mismatch", "duplicate"]) }).strict()),
+    400: r.badRequest, 401: r.unauthorized, 404: r.notFound,
+  },
+});
 
 registry.registerPath({
   method: "get",

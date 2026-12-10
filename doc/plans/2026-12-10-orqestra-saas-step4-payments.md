@@ -123,6 +123,20 @@ yourself; I never type keys.
    call, `refund.succeeded` into the ledger, admin view of flagged events, docs
    (`doc/CREDITS.md`, `doc/DEPLOYMENT-MODES.md`).
 
+**As built, slice 1 (2026-12-10):**
+- `server/src/services/payments/`: `provider.ts` (the interface),
+  `razorpay.ts` (orders, refunds, HMAC-SHA256 webhook check, event parsing) and
+  `index.ts`, which picks the provider from `PAPERCLIP_PAYMENTS_PROVIDER`. Tests
+  use the real adapter against a stubbed `fetch`, so no fake provider was needed.
+- Razorpay's `payment.captured` and `order.paid` both mean a payment succeeded;
+  the order's status and the `purchase:<orderId>` key make the second a no-op.
+  `refund.processed` is a refund. Any other event is stored as `ignored`.
+- Routes (`routes/billing.ts`): `GET credits/packs`, `POST` and `GET
+  credits/orders`, `GET credits/orders/:orderId`, and `POST
+  /payments/webhooks/:provider`. Webhook bodies are kept out of request logs.
+- The refund webhook is already handled here (slice 4 keeps the admin button).
+  Migration 0530 adds the two tables.
+
 ## Out of scope
 
 Cashfree and Stripe adapters (the interface is ready for them), GST invoices,

@@ -1,0 +1,63 @@
+import { Router, type Request } from "express";
+import type { Db } from "@paperclipai/db";
+import { createCreditOrderSchema } from "@paperclipai/shared";
+import { forbidden, unauthorized } from "../errors.js";
+import { validate } from "../middleware/validate.js";
+import { billingService } from "../services/billing.js";
+import { paymentProviderFromEnv, type PaymentProvider } from "../services/payments/index.js";
+import { assertCompanyAccess } from "./authz.js";
+
+/**
+ * Buying credits (doc/plans/2026-12-10-orqestra-saas-step4-payments.md). The
+ * provider comes from the environment unless a test passes one.
+ */
+export function billingRoutes(db: Db, opts: { provider?: PaymentProvider | null } = {}) {
+  const router = Router();
+  const billing = billingService(db, opts.provider === undefined ? paymentProviderFromEnv() : opts.provider);
+
+  function signedInUserId(req: Request): string {
+    if (req.actor.type === "none") throw unauthorized("Sign in first");
+    if (req.actor.type !== "board" || !req.actor.userId) throw forbidden("Only a signed-in person can buy credits");
+    return req.actor.userId;
+  }
+
+  router.get("/companies/:companyId/credits/packs", async (req, res) => {
+    const companyId = req.params.companyId as string;
+    assertCompanyAccess(req, companyId);
+    res.set("Cache-Control", "no-store");
+    res.json(await billing.packs(companyId, signedInUserId(req)));
+  });
+
+  router.get("/companies/:companyId/credits/orders", async (req, res) => {
+    const companyId = req.params.companyId as string;
+    assertCompanyAccess(req, companyId);
+    res.set("Cache-Control", "no-store");
+    res.json({ orders: await billing.orders(companyId, signedInUserId(req)) });
+  });
+
+  router.post("/companies/:companyId/credits/orders", validate(createCreditOrderSchema), async (req, res) => {
+    const companyId = req.params.companyId as string;
+    assertCompanyAccess(req, companyId);
+    res.status(201).json(await billing.createOrder(companyId, signedInUserId(req), (req.body as { packId: string }).packId));
+  });
+
+  router.get("/companies/:companyId/credits/orders/:orderId", async (req, res) => {
+    const companyId = req.params.companyId as string;
+    assertCompanyAccess(req, companyId);
+    res.set("Cache-Control", "no-store");
+    res.json(await billing.order(companyId, signedInUserId(req), req.params.orderId as string));
+  });
+
+  /**
+   * The provider's webhook: no sign-in; the provider's signature over the raw
+   * body is the only proof. Always answers 200 for a verified event, even one
+   * it ignores, so the provider stops retrying.
+   */
+  router.post("/payments/webhooks/:provider", async (req, res) => {
+    const rawBody = (req as unknown as { rawBody?: Buffer }).rawBody;
+    const outcome = await billing.handleWebhook(req.params.provider as string, rawBody, req.headers);
+    res.json({ received: true, outcome });
+  });
+
+  return router;
+}
