@@ -85,7 +85,7 @@ export function resolveCostPaidBy(input: { explicit?: CostPaidBy; runContext?: R
 }
 
 export async function createCostEventInTransaction(db: Db, companyId: string, data: Omit<typeof costEvents.$inferInsert, "companyId" | "receiptHash" | "costCents" | "paidBy"> & { costCents: MoneyInput }, publications: ActivityPublication[] = [], actor?: Pick<LogActivityInput, "actorType" | "actorId" | "agentId">,
-  options: { deferBudgetEvaluation?: boolean; paidBy?: CostPaidBy } = {}) {
+  options: { deferBudgetEvaluation?: boolean; paidBy?: CostPaidBy; reportedByAgent?: boolean } = {}) {
   const parsed = ((data.usageKind === "decision" || data.usageKind === "fast_response" || data.usageKind === "prompt_injection" || data.usageKind === "responsibility_summary") ? createServiceCostEventSchema : createCostEventSchema).safeParse({ ...data, occurredAt: data.occurredAt.toISOString() });
   if (!parsed.success) throw unprocessable("Invalid cost receipt", parsed.error.flatten());
   const values = {
@@ -141,7 +141,9 @@ export async function createCostEventInTransaction(db: Db, companyId: string, da
   }
   // Server-derived attribution stays outside the immutable receipt fingerprint;
   // replaying a receipt must not depend on later account metadata changes.
-  const paidBy = resolveCostPaidBy({ explicit: options.paidBy, runContext, billingType: values.billingType });
+  const resolvedPaidBy = resolveCostPaidBy({ explicit: options.paidBy, runContext, billingType: values.billingType });
+  // A platform run is metered by the proxy alone; usage an agent reports for it is never charged.
+  const paidBy = options.reportedByAgent && resolvedPaidBy === "platform" ? "unknown" : resolvedPaidBy;
   const [inserted] = await db.insert(costEvents).values({ ...values, subscriptionId, paidBy, costCents: sql`${values.costCents}::numeric`, reportedCostCents: values.costCents, id: data.id, companyId, receiptHash })
     .onConflictDoNothing().returning();
   if (!inserted) {
@@ -170,7 +172,7 @@ export function costService(db: Db, _budgetHooks: BudgetServiceHooks = {}) {
   return {
     createEvent: async (companyId: string, data: Omit<typeof costEvents.$inferInsert, "companyId" | "receiptHash" | "costCents"> & { costCents: MoneyInput }, actor?: Pick<LogActivityInput, "actorType" | "actorId" | "agentId">) => {
       if (data.idempotencyKey?.startsWith("heartbeat:")) throw unprocessable("The heartbeat idempotency namespace is reserved for run receipts");
-      const event = await withOperationAccountingTransaction(db, companyId, (tx, publications) => createCostEventInTransaction(tx, companyId, data, publications, actor));
+      const event = await withOperationAccountingTransaction(db, companyId, (tx, publications) => createCostEventInTransaction(tx, companyId, data, publications, actor, { reportedByAgent: true }));
       return event;
     },
 

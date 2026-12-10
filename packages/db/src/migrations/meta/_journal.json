@@ -3676,6 +3676,13 @@
       "when": 1796836623097,
       "tag": "0526_fancy_shinobi_shaw",
       "breakpoints": true
+    },
+    {
+      "idx": 527,
+      "version": "7",
+      "when": 1796839476848,
+      "tag": "0527_outstanding_red_shift",
+      "breakpoints": true
     }
   ]
 }

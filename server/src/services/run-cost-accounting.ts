@@ -9,6 +9,7 @@ import { conflict } from "../errors.js";
 import { logActivity } from "./activity-log.js";
 import { REMOTE_RUNNER_RECONNECT_GRACE_MS } from "./native-runtime/native-runner-recovery-contract.js";
 import { createCostEventInTransaction } from "./costs.js";
+import { readPlatformRunUsage } from "./platform-inference-meter.js";
 import { settleChargedImageReceiptsInTransaction } from "./native-runtime/generate-image-tool.js";
 import type { BudgetServiceHooks } from "./budgets.js";
 import { queueBudgetEvaluation } from "./budget-evaluation-work.js";
@@ -313,12 +314,17 @@ export async function accountRunCost(db: Db, runId: string, hooks: BudgetService
     // nor terminal status can certify that the missing work was free, so it
     // never settles as pre-provider work. It waits for the closure bound and
     // then settles its known usage as possibly incomplete spend.
-    const captureFailed = object(run.usageJson).accountingCaptureFailed === true;
+    // A run on Orqestra's own key is metered by the platform proxy alone: its
+    // calls are the complete receipt, whatever the agent process reported.
+    const platformUsage = object(run.contextSnapshot).paidBy === "platform"
+      ? await readPlatformRunUsage(tx, run.companyId, run.id) : null;
+    const captureFailed = !platformUsage && object(run.usageJson).accountingCaptureFailed === true;
     if (captureFailed && !await captureFailureSettles(tx, run.id)) return false;
-    const providerWorkNeverStarted = !captureFailed && run.runtimeMode === "native" && object(run.usageJson).accountingReceiptReady === false
+    const providerWorkNeverStarted = !platformUsage && !captureFailed && run.runtimeMode === "native" && object(run.usageJson).accountingReceiptReady === false
       && await readProviderReceiptClosure(tx, run.id) === "no_provider_work";
-    const preProviderFailure = !captureFailed && (object(object(run.resultJson).executionRecovery).providerWorkStarted === false
-      || object(run.usageJson).accountingProviderWorkStarted === false || providerWorkNeverStarted);
+    const preProviderFailure = platformUsage ? platformUsage.calls === 0
+      : !captureFailed && (object(object(run.resultJson).executionRecovery).providerWorkStarted === false
+        || object(run.usageJson).accountingProviderWorkStarted === false || providerWorkNeverStarted);
     // A failed native turn is not necessarily the end of this heartbeat: the
     // coordinator can resume the same run. Only its closed provider boundary
     // authorizes acknowledgement; finalization may still run after a result.
@@ -326,7 +332,7 @@ export async function accountRunCost(db: Db, runId: string, hooks: BudgetService
       const [coordinator] = await tx.select().from(nativeRunFinalizations).where(eq(nativeRunFinalizations.runId, run.id));
       if (coordinator && !coordinator.resultId && coordinator.phase !== "terminal_failure") return false;
     }
-    const receiptUnavailable = !preProviderFailure && (captureFailed || object(run.usageJson).accountingReceiptReady === false);
+    const receiptUnavailable = !platformUsage && !preProviderFailure && (captureFailed || object(run.usageJson).accountingReceiptReady === false);
     const receiptClosure = captureFailed ? "timed_out" as const
       : receiptUnavailable ? await readProviderReceiptClosure(tx, run.id) : null;
     if (receiptUnavailable && !receiptClosure) return false;
@@ -344,7 +350,7 @@ export async function accountRunCost(db: Db, runId: string, hooks: BudgetService
         projectId: text(object(object(run.usageJson).ledgerScope).projectId) });
       return true;
     }
-    const usage = object(run.usageJson);
+    const usage = platformUsage ? { ...object(run.usageJson), ...platformUsage.usage } : object(run.usageJson);
     const scope = object(usage.ledgerScope);
     // Deleted attribution targets become unallocated; a deletion must never
     // prevent recording provider spend. Foreign-company references still fail.

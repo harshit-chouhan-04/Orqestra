@@ -177,3 +177,15 @@ export interface CreditLedgerPage {
   entries: CreditLedgerEntryView[];
   nextCursor: string | null;
 }
+
+/**
+ * An agent runs on Orqestra's own model key, through the platform inference
+ * proxy, when its runtime configuration says `platformInference: true`.
+ */
+export function isAgentUsingPlatformInference(runtimeConfig: unknown): boolean {
+  return Boolean(runtimeConfig && typeof runtimeConfig === "object" && !Array.isArray(runtimeConfig)
+    && (runtimeConfig as Record<string, unknown>).platformInference === true);
+}
+
+/** Where runs on the platform key send their model calls (an internal server route). */
+export const PLATFORM_INFERENCE_PROXY_PATH = "/api/internal/platform-inference/v1";

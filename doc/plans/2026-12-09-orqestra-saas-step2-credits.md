@@ -268,7 +268,25 @@ OpenAPI spec (the coverage test from PR #6 enforces this).
    No charging yet.
 2. **Who paid:** `cost_events.paid_by`, set from the run's execution configuration and the
    service writers. Usage entries from `createCostEventInTransaction`, and corrections.
-3. **Platform proxy:**
+3. **Platform proxy**, in three commits:
+   - *3a (built):* a new proxy at `/api/internal/platform-inference/v1`, separate from the
+     Cloud-trial proxy because that one is bound to the trial's key store and $1 budget.
+     - Agents opt in with `runtimeConfig.platformInference: true`. A run gets
+       `paidBy: "platform"` in its context.
+     - Tokens are HMAC-signed with company, agent, run and a 24 h expiry, and accepted only
+       while the run is queued or running.
+     - The key comes from `PAPERCLIP_PLATFORM_OPENROUTER_API_KEY` (or `..._FILE`). The
+       upstream can be overridden with `PAPERCLIP_PLATFORM_OPENROUTER_BASE_URL`.
+     - Only `POST chat/completions` and `GET models` are forwarded. The proxy adds
+       `usage: { include: true }` and records each call in `platform_inference_calls`
+       (migration 0527) before the response ends.
+     - Settlement (`accountRunCost`) replaces the agent's usage with the sum of the calls. A
+       call that finishes after settlement is charged on its own.
+     - A cost an agent reports itself on a platform run is never charged.
+   - *3b:* proxy support in `opencode_local`.
+   - *3c:* personal workspaces default to the proxy; service usage on our key.
+
+   Original scope:
    - generalize the Cloud-trial proxy;
    - proxy receipts as the meter;
    - the allowed-model list;

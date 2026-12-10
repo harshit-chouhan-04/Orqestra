@@ -18,7 +18,9 @@ import { agentIdentityService, supportsManagedAgentIdentity } from "../agent-ide
 import { readAiConnectionConfigurationFailure, readAiCredentialAccessFailure } from "../ai-connection-configuration-failure.js";
 import { AI_AUTH_ENV_KEYS, isAiConnectionBusy, prepareManagedAiRuntime, stripAiAuthBindings } from "../ai-connection-runtime.js";
 import { getDefaultCloudTrialInferenceController } from "../cloud-trial-inference.js";
-import { isAgentUsingCloudTrialInference } from "@paperclipai/shared";
+import { getDefaultPlatformInferenceProxy } from "../platform-inference-proxy.js";
+import { HttpError } from "../../errors.js";
+import { isAgentUsingCloudTrialInference, isAgentUsingPlatformInference } from "@paperclipai/shared";
 import { managedAiSessionIdentityCompatible } from "../ai-connection-session.js";
 import type { companySkillService } from "../company-skills.js";
 import { connectionIntentService } from "../connection-intents.js";
@@ -284,6 +286,26 @@ export async function prepareHeartbeatExecutionConfiguration(db: Db, input: Hear
     for (const key of AI_AUTH_ENV_KEYS) secretKeys.add(key);
     context.aiConnection = { ...managedAiRuntime.attribution, accountName: managedAiRuntime.accountName, identity: managedAiRuntime.identity, sessionIdentity: managedAiRuntime.sessionIdentity };
     await db.update(heartbeatRuns).set({ contextSnapshot: sql`coalesce(${heartbeatRuns.contextSnapshot}, '{}'::jsonb) || ${JSON.stringify({ aiConnection: context.aiConnection, ...(context.aiRouterTaskKey ? { aiRouterTaskKey: context.aiRouterTaskKey } : {}), ...(context.aiRouterSelection ? { aiRouterSelection: context.aiRouterSelection } : {}) })}::jsonb` }).where(eq(heartbeatRuns.id, run.id));
+  } else if (isAgentUsingPlatformInference(agent.runtimeConfig)) {
+    // Orqestra's own key: the run gets a proxy token, never the key, and the
+    // proxy's record of its calls becomes the run's cost (credits plan, section 3).
+    const platformRuntime = await time("configuration_ai_runtime", () =>
+      getDefaultPlatformInferenceProxy().prepareRuntime(db, {
+        companyId: agent.companyId, agentId: agent.id, runId: run.id, model: resolvedConfig.model,
+      })).catch((error: unknown) => {
+      if (!(error instanceof HttpError)) throw error;
+      throw new ConfigurationIncompleteFailure(error.message, {
+        configurationIncomplete: { reason: "platform_inference_unavailable", companyId: agent.companyId, agentId: agent.id,
+          code: (error.details as { code?: unknown } | undefined)?.code ?? null, actionUrl: `/agents/${agent.id}/runtime`,
+          fingerprint: `platform:${agent.id}:${String((error.details as { code?: unknown } | undefined)?.code ?? "")}` },
+      });
+    });
+    resolvedConfig.env = { ...stripAiAuthBindings(parseObject(resolvedConfig.env)), ...platformRuntime.env };
+    resolvedConfig.model = platformRuntime.model;
+    for (const key of AI_AUTH_ENV_KEYS) secretKeys.add(key);
+    identityRedactor.addSecretValues(platformRuntime.secretValues);
+    context.paidBy = "platform";
+    await db.update(heartbeatRuns).set({ contextSnapshot: sql`coalesce(${heartbeatRuns.contextSnapshot}, '{}'::jsonb) || ${JSON.stringify({ paidBy: "platform" })}::jsonb` }).where(eq(heartbeatRuns.id, run.id));
   } else if (isAgentUsingCloudTrialInference(agent.runtimeConfig)) {
     const cloudTrialRuntime = await time("configuration_ai_runtime", () =>
       getDefaultCloudTrialInferenceController().prepareCloudTrialRuntime(db, {
