@@ -13,6 +13,7 @@ import { errorHandler } from "../middleware/index.js";
 import { creditRoutes } from "../routes/credits.js";
 import { meWorkspaceRoutes } from "../routes/me-workspace.js";
 import { isConsumerWorkspace } from "../services/consumer-workspace.js";
+import { accessService } from "../services/access.js";
 import { creditsService } from "../services/credits.js";
 import { instanceSettingsService } from "../services/instance-settings.js";
 import { personalWorkspaceService } from "../services/personal-workspace.js";
@@ -202,6 +203,80 @@ describeEmbeddedPostgres("team workspaces", () => {
       const balances = await creditsService(db);
       expect((await balances.summary(personalId)).balanceMicro).toBe("40000000");
       expect((await balances.summary(teamId)).balanceMicro).toBe("60000000");
+    });
+  });
+
+  describe("people in a team", () => {
+    async function teamWith(roles: Record<string, string>) {
+      const ownerId = `user-${randomUUID()}`;
+      const team = await request(appAs(signedIn(ownerId))).post("/api/me/workspaces/teams").send({ name: "Bakery team" });
+      const teamId = team.body.companyId as string;
+      const ids: Record<string, string> = { owner: ownerId };
+      for (const [label, role] of Object.entries(roles)) {
+        ids[label] = `user-${randomUUID()}`;
+        await accessService(db).ensureMembership(teamId, "user", ids[label]!, role, "active");
+      }
+      const as = (label: string) => appAs(signedIn(ids[label]!, [teamId]));
+      const memberIdOf = async (label: string) => {
+        const list = await request(as("owner")).get(`/api/me/workspaces/${teamId}/members`);
+        return (list.body.members as Array<{ userId: string; memberId: string }>).find((member) => member.userId === ids[label])!.memberId;
+      };
+      return { teamId, ids, as, memberIdOf };
+    }
+
+    it("shows the people to every member and to no one else", async () => {
+      const { teamId, as, ids } = await teamWith({ bob: "operator" });
+      const list = await request(as("bob")).get(`/api/me/workspaces/${teamId}/members`);
+      expect(list.status).toBe(200);
+      expect(list.body.yourRole).toBe("operator");
+      expect(list.body.members.map((member: { userId: string; role: string; isYou: boolean }) => [member.userId, member.role, member.isYou]))
+        .toEqual([[ids.owner, "owner", false], [ids.bob, "operator", true]]);
+      expect((await request(appAs(signedIn(`user-${randomUUID()}`))).get(`/api/me/workspaces/${teamId}/members`)).status).toBe(404);
+
+      // A personal workspace is not a team.
+      const personal = await personalWorkspaceService(db).ensure({ userId: ids.owner! });
+      expect((await request(as("owner")).get(`/api/me/workspaces/${personal.companyId}/members`)).status).toBe(404);
+    });
+
+    it("lets owners and admins change roles, and only an owner touch an owner", async () => {
+      const { teamId, as, memberIdOf } = await teamWith({ ann: "admin", bob: "operator" });
+      const bob = await memberIdOf("bob");
+      const owner = await memberIdOf("owner");
+
+      expect((await request(as("bob")).patch(`/api/me/workspaces/${teamId}/members/${bob}`).send({ role: "admin" })).status).toBe(403);
+      const promoted = await request(as("ann")).patch(`/api/me/workspaces/${teamId}/members/${bob}`).send({ role: "admin" });
+      expect(promoted.status).toBe(200);
+      expect(promoted.body.members.find((member: { memberId: string }) => member.memberId === bob).role).toBe("admin");
+      expect((await request(as("ann")).patch(`/api/me/workspaces/${teamId}/members/${bob}`).send({ role: "owner" })).status).toBe(403);
+      expect((await request(as("ann")).patch(`/api/me/workspaces/${teamId}/members/${owner}`).send({ role: "admin" })).status).toBe(403);
+
+      const lastOwner = await request(as("owner")).patch(`/api/me/workspaces/${teamId}/members/${owner}`).send({ role: "admin" });
+      expect(lastOwner.status).toBe(409);
+      expect(lastOwner.body).toMatchObject({ details: { code: "last_owner" } });
+
+      // After handing ownership on, the first owner may step down.
+      expect((await request(as("owner")).patch(`/api/me/workspaces/${teamId}/members/${bob}`).send({ role: "owner" })).status).toBe(200);
+      expect((await request(as("owner")).patch(`/api/me/workspaces/${teamId}/members/${owner}`).send({ role: "operator" })).status).toBe(200);
+      const actions = (await db.select().from(activityLog).where(eq(activityLog.companyId, teamId))).map((entry) => entry.action);
+      expect(actions.filter((action) => action === "company_member.updated")).toHaveLength(3);
+    });
+
+    it("removes people, and lets the last owner leave only after handing ownership on", async () => {
+      const { teamId, as, ids, memberIdOf } = await teamWith({ ann: "admin", bob: "operator" });
+      const bob = await memberIdOf("bob");
+      const owner = await memberIdOf("owner");
+
+      expect((await request(as("ann")).post(`/api/me/workspaces/${teamId}/members/${owner}/remove`)).status).toBe(403);
+      const removed = await request(as("ann")).post(`/api/me/workspaces/${teamId}/members/${bob}/remove`);
+      expect(removed.status).toBe(200);
+      expect(removed.body.members.map((member: { userId: string }) => member.userId)).not.toContain(ids.bob);
+      expect((await request(as("bob")).get("/api/me/workspaces")).body.workspaces).toEqual([]);
+
+      const blocked = await request(as("owner")).post(`/api/me/workspaces/${teamId}/leave`);
+      expect(blocked.status).toBe(409);
+      expect(blocked.body).toMatchObject({ details: { code: "transfer_ownership_first" } });
+      expect((await request(as("ann")).post(`/api/me/workspaces/${teamId}/leave`)).status).toBe(204);
+      expect((await request(as("ann")).get(`/api/me/workspaces/${teamId}/members`)).status).toBe(404);
     });
   });
 });

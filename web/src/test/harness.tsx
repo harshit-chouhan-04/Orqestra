@@ -32,7 +32,8 @@ export function fakeServer(handlers: Record<string, Handler | { status?: number;
     const entry = handlers[`${method} ${url.pathname}`];
     const answer = typeof entry === "function" ? entry(call) : entry;
     if (!answer) return new Response(JSON.stringify({ error: `unhandled ${method} ${url.pathname}` }), { status: 599 });
-    return new Response(answer.body === undefined ? "" : JSON.stringify(answer.body), {
+    // No body at all when none is given: a 204 may not carry one.
+    return new Response(answer.body === undefined ? null : JSON.stringify(answer.body), {
       status: answer.status ?? 200,
       headers: { "Content-Type": "application/json" },
     });

@@ -1513,6 +1513,10 @@ const BOARD_ONLY_OPERATIONS = new Set([
   // Moving credits needs a signed-in person (routes/credits.ts).
   "POST /api/companies/{companyId}/credits/transfers",
   "POST /api/me/workspaces/teams",
+  "GET /api/me/workspaces/{companyId}/members",
+  "PATCH /api/me/workspaces/{companyId}/members/{memberId}",
+  "POST /api/me/workspaces/{companyId}/members/{memberId}/remove",
+  "POST /api/me/workspaces/{companyId}/leave",
   // Mission writes need a board member (boardScope with write in routes/missions.ts).
   "PUT /api/companies/{companyId}/mission-settings",
   "POST /api/companies/{companyId}/missions",
@@ -8514,6 +8518,55 @@ registry.registerPath({
   description: "For a signed-in person only, while teams are on in Instance settings (else 403 with code teams_disabled). The caller becomes the owner. The team starts with no credits. Answers 409 with code team_limit when the caller already created the most teams allowed.",
   request: { body: jsonBody(z.object({ name: z.string().min(1).max(80) }).strict()) },
   responses: { 201: r.ok(workspaceSummarySchema), 400: r.badRequest, 401: r.unauthorized, 403: r.forbidden, 409: r.conflict },
+});
+
+const teamMembersSchema = z.object({
+  members: z.array(z.object({
+    memberId: z.string(),
+    userId: z.string(),
+    name: z.string().nullable(),
+    email: z.string().nullable(),
+    role: z.enum(["owner", "admin", "operator", "viewer"]),
+    isYou: z.boolean(),
+  }).strict()),
+  yourRole: z.enum(["owner", "admin", "operator", "viewer"]),
+}).strict();
+
+registry.registerPath({
+  method: "get",
+  path: "/api/me/workspaces/{companyId}/members",
+  tags: ["auth"],
+  summary: "List the people in a team",
+  description: "For an active member of the team. A company that is not a team, or one the caller is not in, answers 404.",
+  responses: { 200: r.ok(teamMembersSchema), 401: r.unauthorized, 403: r.forbidden, 404: r.notFound },
+});
+
+registry.registerPath({
+  method: "patch",
+  path: "/api/me/workspaces/{companyId}/members/{memberId}",
+  tags: ["auth"],
+  summary: "Change a person's role in a team",
+  description: "Owners and admins; only an owner can make or change an owner. The person's permissions reset to the role's defaults. Answers 409 with code last_owner when the team would have no owner. Logged as company_member.updated.",
+  request: { body: jsonBody(z.object({ role: z.enum(["owner", "admin", "operator", "viewer"]) }).strict()) },
+  responses: { 200: r.ok(teamMembersSchema), 400: r.badRequest, 401: r.unauthorized, 403: r.forbidden, 404: r.notFound, 409: r.conflict },
+});
+
+registry.registerPath({
+  method: "post",
+  path: "/api/me/workspaces/{companyId}/members/{memberId}/remove",
+  tags: ["auth"],
+  summary: "Remove a person from a team",
+  description: "Owners and admins; only an owner can remove an owner, and never the last one. The person keeps their own workspace. Logged as company_member.archived.",
+  responses: { 200: r.ok(teamMembersSchema), 401: r.unauthorized, 403: r.forbidden, 404: r.notFound, 409: r.conflict },
+});
+
+registry.registerPath({
+  method: "post",
+  path: "/api/me/workspaces/{companyId}/leave",
+  tags: ["auth"],
+  summary: "Leave a team",
+  description: "The caller leaves. The last owner gets 409 with code transfer_ownership_first. Logged as team.left.",
+  responses: { 204: r.noContent, 401: r.unauthorized, 403: r.forbidden, 404: r.notFound, 409: r.conflict },
 });
 
 registry.registerPath({

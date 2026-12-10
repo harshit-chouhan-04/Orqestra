@@ -147,6 +147,10 @@ own host names, in the config file or the environment (the environment wins):
 - In Instance settings, turn on **Personal workspace for every sign-up** so each
   new account gets its own workspace on its first visit, and turn on Missions
   and Orqestra in Experimental.
+- To let people work together, also turn on **Teams** (under the personal
+  workspace switch). A person can then create a team from the workspace menu in
+  the top bar, invite people with a link (`https://<web host>/join/<token>`), and
+  move credits into it. Teams are optional; people who work alone see no change.
 - For Google sign-in, register the callback for each host people sign in on,
   at least `https://<web host>/api/auth/callback/google`.
 
@@ -155,7 +159,7 @@ rule does not apply.
 
 #### Credits and Orqestra's key
 
-To let personal workspaces run on your OpenRouter account and pay in credits:
+To let personal workspaces and teams run on your OpenRouter account and pay in credits:
 
 - Give the server the key in `PAPERCLIP_PLATFORM_OPENROUTER_API_KEY`, or put it in a
   file and name the file in `PAPERCLIP_PLATFORM_OPENROUTER_API_KEY_FILE`. The key never
@@ -166,7 +170,7 @@ To let personal workspaces run on your OpenRouter account and pay in credits:
   key. Set the markup, the value of a credit and the starting grant to match your
   pricing; Core hard-codes none of them.
 
-Without the key or with credits off, personal workspaces need their own AI connection,
+Without the key or with credits off, personal workspaces and teams need their own AI connection,
 as before. See [CREDITS.md](CREDITS.md).
 
 ### Paperclip Cloud warm-pool identity

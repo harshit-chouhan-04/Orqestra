@@ -72,6 +72,28 @@ export interface MyWorkspacesResponse {
   maxTeamsPerUser: number;
 }
 
+/** Roles a person can hold in a team. `operator` is shown as "Member". */
+export const TEAM_ROLES = ["owner", "admin", "operator", "viewer"] as const;
+export type TeamRole = (typeof TEAM_ROLES)[number];
+
+export const setTeamRoleSchema = z.object({ role: z.enum(TEAM_ROLES) }).strict();
+
+/** `GET /api/me/workspaces/:companyId/members`: one active person in a team. */
+export interface TeamMember {
+  memberId: string;
+  userId: string;
+  name: string | null;
+  email: string | null;
+  role: TeamRole;
+  isYou: boolean;
+}
+
+export interface TeamMembersResponse {
+  members: TeamMember[];
+  /** The caller's role, which decides what the page offers. */
+  yourRole: TeamRole;
+}
+
 /** `GET /api/auth/sign-in-options`: which sign-in buttons an app shows. Holds no secrets. */
 export interface SignInOptions {
   emailPassword: boolean;

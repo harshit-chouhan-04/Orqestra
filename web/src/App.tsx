@@ -10,6 +10,7 @@ const OrqestraWork = lazy(() => import("./pages/OrqestraWork").then((module) => 
 const OrqestraRequest = lazy(() => import("./pages/OrqestraRequest").then((module) => ({ default: module.OrqestraRequest })));
 const OrqestraDiscover = lazy(() => import("./pages/OrqestraDiscover").then((module) => ({ default: module.OrqestraDiscover })));
 const OrqestraTeam = lazy(() => import("./pages/OrqestraTeam").then((module) => ({ default: module.OrqestraTeam })));
+const JoinTeam = lazy(() => import("./pages/JoinTeam").then((module) => ({ default: module.JoinTeam })));
 const OrqestraSettings = lazy(() => import("./pages/OrqestraSettings").then((module) => ({ default: module.OrqestraSettings })));
 
 function Signed({ children }: { children: ReactNode }) {
@@ -37,6 +38,7 @@ export function AppRoutes() {
       <Route path="/discover" element={<Signed><OrqestraDiscover /></Signed>} />
       <Route path="/team" element={<Signed><OrqestraTeam /></Signed>} />
       <Route path="/settings" element={<Signed><OrqestraSettings /></Signed>} />
+      <Route path="/join/:token" element={<Signed><JoinTeam /></Signed>} />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
   );

@@ -1,7 +1,15 @@
 import { and, asc, eq, inArray, isNotNull, or, sql } from "drizzle-orm";
-import { companies, companyMemberships, type Db } from "@paperclipai/db";
-import { resolveSignupSettings, type MyWorkspacesResponse, type WorkspaceSummary } from "@paperclipai/shared";
-import { conflict, forbidden } from "../errors.js";
+import { authUsers, companies, companyMemberships, type Db } from "@paperclipai/db";
+import {
+  resolveSignupSettings,
+  TEAM_ROLES,
+  type MyWorkspacesResponse,
+  type TeamMembersResponse,
+  type TeamRole,
+  type WorkspaceSummary,
+} from "@paperclipai/shared";
+import { conflict, forbidden, notFound } from "../errors.js";
+import { grantsForHumanRole } from "./company-member-roles.js";
 import { accessService } from "./access.js";
 import { logActivity } from "./activity-log.js";
 import { companyService } from "./companies.js";
@@ -93,5 +101,122 @@ export function teamWorkspaceService(db: Db) {
     });
   }
 
-  return { listForUser, create, teamsCreatedBy };
+  function teamRole(value: string | null): TeamRole {
+    if (value === "member") return "operator";
+    return (TEAM_ROLES as readonly string[]).includes(value ?? "") ? value as TeamRole : "operator";
+  }
+
+  /**
+   * The caller's active membership in a team. Anything else, including a
+   * company that is not a team, answers 404 so it reveals nothing.
+   */
+  async function membershipIn(companyId: string, userId: string) {
+    const [row] = await db
+      .select({ memberId: companyMemberships.id, role: companyMemberships.membershipRole, team: companies.teamCreatorUserId })
+      .from(companyMemberships)
+      .innerJoin(companies, eq(companies.id, companyMemberships.companyId))
+      .where(and(
+        eq(companyMemberships.companyId, companyId),
+        eq(companyMemberships.principalType, "user"),
+        eq(companyMemberships.principalId, userId),
+        eq(companyMemberships.status, "active"),
+      ));
+    if (!row?.team) throw notFound("Team not found");
+    return { memberId: row.memberId, role: teamRole(row.role) };
+  }
+
+  async function targetIn(companyId: string, memberId: string) {
+    const [row] = await db
+      .select({ memberId: companyMemberships.id, userId: companyMemberships.principalId, role: companyMemberships.membershipRole })
+      .from(companyMemberships)
+      .where(and(
+        eq(companyMemberships.companyId, companyId),
+        eq(companyMemberships.id, memberId),
+        eq(companyMemberships.principalType, "user"),
+        eq(companyMemberships.status, "active"),
+      ));
+    if (!row) throw notFound("Member not found");
+    return { ...row, role: teamRole(row.role) };
+  }
+
+  async function activeOwnerCount(companyId: string): Promise<number> {
+    const [row] = await db.select({ count: sql<number>`count(*)::int` }).from(companyMemberships).where(and(
+      eq(companyMemberships.companyId, companyId), eq(companyMemberships.principalType, "user"),
+      eq(companyMemberships.status, "active"), eq(companyMemberships.membershipRole, "owner")));
+    return row?.count ?? 0;
+  }
+
+  /** Owners and admins manage people; only an owner touches an owner. */
+  function assertCanManage(actorRole: TeamRole, targetRole: TeamRole, nextRole?: TeamRole) {
+    if (actorRole !== "owner" && actorRole !== "admin") throw forbidden("Only a team owner or admin can manage people", { code: "team_role_required" });
+    if (actorRole !== "owner" && (targetRole === "owner" || nextRole === "owner")) {
+      throw forbidden("Only a team owner can change an owner", { code: "team_owner_required" });
+    }
+  }
+
+  async function log(companyId: string, userId: string, action: string, entityId: string, details: Record<string, unknown>) {
+    await logActivity(db, { companyId, actorType: "user", actorId: userId, action, entityType: "company_membership", entityId, details });
+  }
+
+  /** Everyone active in the team. Any member may see who is in it. */
+  async function members(companyId: string, userId: string): Promise<TeamMembersResponse> {
+    const you = await membershipIn(companyId, userId);
+    const rows = await db
+      .select({
+        memberId: companyMemberships.id, userId: companyMemberships.principalId, role: companyMemberships.membershipRole,
+        name: authUsers.name, email: authUsers.email,
+      })
+      .from(companyMemberships)
+      .leftJoin(authUsers, eq(authUsers.id, companyMemberships.principalId))
+      .where(and(
+        eq(companyMemberships.companyId, companyId), eq(companyMemberships.principalType, "user"),
+        eq(companyMemberships.status, "active")))
+      .orderBy(asc(companyMemberships.createdAt));
+    return {
+      yourRole: you.role,
+      members: rows.map((row) => ({
+        memberId: row.memberId, userId: row.userId, name: row.name ?? null, email: row.email ?? null,
+        role: teamRole(row.role), isYou: row.userId === userId,
+      })),
+    };
+  }
+
+  /** Changes a person's role and resets their permissions to that role's defaults. */
+  async function setRole(companyId: string, userId: string, memberId: string, role: TeamRole) {
+    const you = await membershipIn(companyId, userId);
+    const target = await targetIn(companyId, memberId);
+    assertCanManage(you.role, target.role, role);
+    if (target.role === "owner" && role !== "owner" && (await activeOwnerCount(companyId)) <= 1) {
+      throw conflict("A team needs an owner. Make someone else an owner first.", { code: "last_owner" });
+    }
+    await access.updateMemberAndPermissions(companyId, memberId, { membershipRole: role, grants: grantsForHumanRole(role) }, userId);
+    await log(companyId, userId, "company_member.updated", memberId, { membershipRole: role, previousRole: target.role });
+    return members(companyId, userId);
+  }
+
+  /** Removes another person. They keep their own workspace. */
+  async function remove(companyId: string, userId: string, memberId: string) {
+    const you = await membershipIn(companyId, userId);
+    const target = await targetIn(companyId, memberId);
+    if (target.userId === userId) throw conflict("Use Leave team to leave it yourself.", { code: "use_leave" });
+    assertCanManage(you.role, target.role);
+    if (target.role === "owner" && (await activeOwnerCount(companyId)) <= 1) {
+      throw conflict("A team needs an owner.", { code: "last_owner" });
+    }
+    await access.archiveMember(companyId, memberId, { reassignment: null });
+    await log(companyId, userId, "company_member.archived", memberId, { principalId: target.userId });
+    return members(companyId, userId);
+  }
+
+  /** The caller leaves. The last owner must make someone else an owner first. */
+  async function leave(companyId: string, userId: string) {
+    const you = await membershipIn(companyId, userId);
+    if (you.role === "owner" && (await activeOwnerCount(companyId)) <= 1) {
+      throw conflict("Make someone else an owner before you leave.", { code: "transfer_ownership_first" });
+    }
+    await access.archiveMember(companyId, you.memberId, { reassignment: null });
+    await log(companyId, userId, "team.left", you.memberId, { principalId: userId });
+  }
+
+  return { listForUser, create, teamsCreatedBy, members, setRole, remove, leave };
 }

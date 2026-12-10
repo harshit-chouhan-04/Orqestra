@@ -131,6 +131,28 @@ to all members of that team, as issues are today.
 - A transaction lock on the source workspace serializes the balance check. A
   test shows that three moves of 60 from 100 at once move only 60.
 
+**As built, slice 3 (2026-12-10):** `RequireWorkspace` opens the workspace named
+by the link's `?w=` prefix, else the last choice on the device (local
+storage), else the personal workspace. The menu is hidden for someone who works
+alone and cannot create a team.
+
+**As built, slice 4 (2026-12-10):**
+- Joining uses the existing invite routes: `POST /companies/:id/invites` with
+  `allowedJoinTypes: "human"` and `humanRole`, `GET /invites/:token`, and
+  `POST /invites/:token/accept`. A person's join from an invite is approved by
+  the invite itself. The consumer link is `/join/:token`.
+- The company member routes need `users:manage_permissions`, which admins lack.
+  Teams therefore get their own routes under `/me/workspaces/:companyId`:
+  `members`, a role change (`PATCH members/:memberId`), `members/:memberId/remove`
+  and `leave`. They follow the table above and answer 404 for anything that is
+  not the caller's team. A role change resets the person's permissions to the
+  role's defaults. The last owner cannot step down, be removed or leave
+  (`last_owner`, `transfer_ownership_first`).
+- Settings in a team shows **Members** (owners and admins manage people and
+  create invite links), **Move credits** under Credits, and the model key only
+  to owners and admins.
+- Deleting a team is not built yet.
+
 1. **Teams on the server:** the setting, `POST /workspaces/teams`, `GET /workspaces`, the credits check and own key for teams, and tests.
 2. **Moving credits:** the ledger kinds, the transfer route, and tests, including a concurrent double-spend test.
 3. **Switcher and create:** the workspace switcher, Create a team, and selection in the URL.

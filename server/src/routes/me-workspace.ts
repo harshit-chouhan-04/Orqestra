@@ -1,7 +1,7 @@
 import { Router } from "express";
 import type { Db } from "@paperclipai/db";
 import type { Request } from "express";
-import { createTeamSchema, resolveSignupSettings } from "@paperclipai/shared";
+import { createTeamSchema, resolveSignupSettings, setTeamRoleSchema } from "@paperclipai/shared";
 import { forbidden, notFound, unauthorized } from "../errors.js";
 import { isCloudManagedInstance } from "../services/cloud-instance.js";
 import { instanceSettingsService } from "../services/instance-settings.js";
@@ -70,6 +70,32 @@ export function meWorkspaceRoutes(db: Db) {
       throw forbidden("Company creation is managed by Paperclip Cloud", { code: "cloud_managed" });
     }
     res.status(201).json(await teams.create({ userId }, req.body.name));
+  });
+
+  /** `GET /api/me/workspaces/:companyId/members`: the people in a team the caller belongs to. */
+  router.get("/me/workspaces/:companyId/members", async (req, res) => {
+    const userId = signedInUserId(req);
+    res.set("Cache-Control", "no-store");
+    res.json(await teams.members(req.params.companyId as string, userId));
+  });
+
+  /** Change a person's role (owners and admins; only an owner touches an owner). */
+  router.patch("/me/workspaces/:companyId/members/:memberId", validate(setTeamRoleSchema), async (req, res) => {
+    const userId = signedInUserId(req);
+    res.json(await teams.setRole(req.params.companyId as string, userId, req.params.memberId as string, req.body.role));
+  });
+
+  /** Remove another person from a team. */
+  router.post("/me/workspaces/:companyId/members/:memberId/remove", async (req, res) => {
+    const userId = signedInUserId(req);
+    res.json(await teams.remove(req.params.companyId as string, userId, req.params.memberId as string));
+  });
+
+  /** The caller leaves a team. The last owner must hand ownership on first. */
+  router.post("/me/workspaces/:companyId/leave", async (req, res) => {
+    const userId = signedInUserId(req);
+    await teams.leave(req.params.companyId as string, userId);
+    res.status(204).end();
   });
 
   return router;
