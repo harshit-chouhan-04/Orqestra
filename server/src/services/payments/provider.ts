@@ -22,6 +22,8 @@ export type PaymentEvent =
   | { kind: "payment.succeeded"; eventId: string; providerOrderId: string; providerPaymentId: string; amountMinor: number; currency: string }
   | { kind: "payment.failed"; eventId: string; providerOrderId: string; providerPaymentId: string }
   | { kind: "refund.succeeded"; eventId: string; providerPaymentId: string; providerRefundId: string; amountMinor: number }
+  /** A refund the provider could not make. No credits change. */
+  | { kind: "refund.failed"; eventId: string; providerPaymentId: string; providerRefundId: string }
   /** A monthly plan's charge went through. Credits follow once per providerPaymentId. */
   | { kind: "subscription.charged"; eventId: string; providerSubscriptionId: string; providerPaymentId: string; amountMinor: number; currency: string; currentPeriodEnd: Date | null }
   /** A monthly plan changed state without a charge. */

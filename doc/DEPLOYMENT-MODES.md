@@ -186,7 +186,8 @@ To sell credit packs (Razorpay is the first provider):
   keys until you go live.
 - In the Razorpay dashboard, add a webhook to
   `https://<web host>/api/payments/webhooks/razorpay` with the same webhook secret, for
-  the events `payment.captured`, `order.paid`, `payment.failed` and `refund.processed`,
+  the events `payment.captured`, `order.paid`, `payment.failed`, `refund.processed` and
+  `refund.failed`,
   and for monthly plans also `subscription.activated`, `subscription.charged`,
   `subscription.pending`, `subscription.halted`, `subscription.cancelled` and
   `subscription.completed`.

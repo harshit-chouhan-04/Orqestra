@@ -106,9 +106,18 @@ personal workspace buys for it; a team's owners and admins buy for the team.
   per order, keyed `purchase:<orderId>`. Each event is stored once in `payment_events`,
   so a replay changes nothing. A payment whose amount or currency differs from its
   order adds nothing and is kept for an admin.
-- A refund webhook removes the refunded share of the order's credits as a `refund`
-  entry keyed `refund:<providerRefundId>`. The balance may go below zero; work then
-  stops as it does at zero.
+- An instance admin refunds all or part of a paid order with **Refund** on the admin
+  home's Orders tab, with a note. The server asks the provider and marks the order
+  `refund_pending`; that alone changes no credits.
+- Every refund, from that button or from the provider's dashboard, arrives as a signed
+  webhook. It removes the refunded share of the order's credits, or of one monthly
+  payment of a plan (`credit_plan_charges`), as a `refund` entry keyed
+  `refund:<providerRefundId>`. The same refund arriving again changes nothing. The
+  balance may go below zero; work then stops as it does at zero. A refund the provider
+  couldn't make puts the order back as it was.
+- Events where the money and the credits may not agree (a wrong amount, a refund for an
+  unknown payment, a failed refund) are listed under **Needs a look** on the Orders tab.
+  Fix a balance there with **Adjust credits**.
 - The out-of-credits and running-low notices say **Buy credits** to someone who can
   buy, "Ask a team owner or admin" to other team members, and "Ask your administrator"
   when buying is unavailable.
@@ -139,6 +148,8 @@ personal workspace buys for it; a team's owners and admins buy for the team.
 | `POST /companies/:id/credits/subscriptions/:subscriptionId/cancel` | personal owner; team owners and admins | Stops renewal at the end of the month. |
 | `GET /instance/billing` | instance admins | Which payment provider is configured, if any. |
 | `GET /instance/credit-subscriptions` | instance admins | Recent monthly plans across workspaces. |
+| `POST /instance/credit-orders/:orderId/refund` | instance admins | `{ amountMinor?, note }`: asks the provider to refund; credits change on the webhook. |
+| `GET /instance/payment-events/flagged` | instance admins | Payment events that need a person. |
 | `GET /instance/credit-orders` | instance admins | Recent orders across workspaces. |
 
 Adding and removing the own key use the AI connection routes:

@@ -160,3 +160,29 @@ export interface InstanceCreditSubscriptionRow extends CreditSubscriptionView {
   companyName: string;
   buyerEmail: string | null;
 }
+
+/** `POST /instance/credit-orders/:orderId/refund`: an instance admin refunds all or part of a paid order. */
+export const creditRefundRequestSchema = z.object({
+  /** Smallest currency unit. Omit to refund what is left of the order. */
+  amountMinor: z.number().int().positive().max(100_000_000).optional(),
+  note: z.string().trim().min(1).max(500),
+}).strict();
+export type CreditRefundRequest = z.infer<typeof creditRefundRequestSchema>;
+
+/** Webhook outcomes an admin should look at: the money and the credits may not agree. */
+export const FLAGGED_PAYMENT_OUTCOMES = ["amount_mismatch", "unmatched_refund", "refund_failed"] as const;
+export type FlaggedPaymentOutcome = (typeof FLAGGED_PAYMENT_OUTCOMES)[number];
+
+/** `GET /instance/payment-events/flagged`: provider events that need a person. Instance admins only. */
+export interface InstancePaymentEventRow {
+  id: string;
+  provider: string;
+  providerEventId: string;
+  type: string;
+  outcome: FlaggedPaymentOutcome;
+  companyId: string | null;
+  companyName: string | null;
+  orderId: string | null;
+  subscriptionId: string | null;
+  receivedAt: string;
+}

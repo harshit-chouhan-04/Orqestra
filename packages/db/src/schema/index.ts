@@ -323,4 +323,5 @@ export { creditLedgerEntries } from "./credit_ledger_entries.js";
 export { paymentOrders } from "./payment_orders.js";
 export { paymentEvents } from "./payment_events.js";
 export { creditSubscriptions } from "./credit_subscriptions.js";
+export { creditPlanCharges } from "./credit_plan_charges.js";
 export { platformInferenceCalls } from "./platform_inference_calls.js";

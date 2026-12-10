@@ -170,6 +170,9 @@ export function razorpayProvider(config: RazorpayConfig): PaymentProvider {
       if (type === "refund.processed" && refund?.id && refund.payment_id && typeof refund.amount === "number") {
         return { kind: "refund.succeeded", eventId, providerPaymentId: refund.payment_id, providerRefundId: refund.id, amountMinor: refund.amount };
       }
+      if (type === "refund.failed" && refund?.id && refund.payment_id) {
+        return { kind: "refund.failed", eventId, providerPaymentId: refund.payment_id, providerRefundId: refund.id };
+      }
       return { kind: "ignored", eventId, type };
     },
   };

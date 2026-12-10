@@ -1,11 +1,11 @@
 import { Router, type Request } from "express";
 import type { Db } from "@paperclipai/db";
-import { createCreditOrderSchema, createCreditSubscriptionSchema } from "@paperclipai/shared";
+import { createCreditOrderSchema, createCreditSubscriptionSchema, creditRefundRequestSchema, type CreditRefundRequest } from "@paperclipai/shared";
 import { forbidden, unauthorized } from "../errors.js";
 import { validate } from "../middleware/validate.js";
 import { billingService } from "../services/billing.js";
 import { paymentProviderFromEnv, type PaymentProvider } from "../services/payments/index.js";
-import { assertCompanyAccess, assertInstanceAdmin } from "./authz.js";
+import { assertCompanyAccess, assertInstanceAdmin, getActorInfo } from "./authz.js";
 
 /**
  * Buying credits (doc/plans/2026-12-10-orqestra-saas-step4-payments.md). The
@@ -79,6 +79,19 @@ export function billingRoutes(db: Db, opts: { provider?: PaymentProvider | null 
     assertInstanceAdmin(req);
     res.set("Cache-Control", "no-store");
     res.json({ orders: await billing.instanceOrders() });
+  });
+
+  /** Instance admins: refund all or part of a paid order. Credits change only when the refund webhook arrives. */
+  router.post("/instance/credit-orders/:orderId/refund", validate(creditRefundRequestSchema), async (req, res) => {
+    assertInstanceAdmin(req);
+    res.json(await billing.requestRefund(req.params.orderId as string, getActorInfo(req), req.body as CreditRefundRequest));
+  });
+
+  /** Instance admins: provider events whose money and credits may not agree. */
+  router.get("/instance/payment-events/flagged", async (req, res) => {
+    assertInstanceAdmin(req);
+    res.set("Cache-Control", "no-store");
+    res.json({ events: await billing.flaggedEvents() });
   });
 
   /** Instance admins: recent monthly plans across every workspace. */

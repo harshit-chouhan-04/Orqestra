@@ -1722,6 +1722,8 @@ const INSTANCE_ADMIN_OPERATIONS = new Set([
   "GET /api/instance/billing",
   "GET /api/instance/credit-orders",
   "GET /api/instance/credit-subscriptions",
+  "POST /api/instance/credit-orders/{orderId}/refund",
+  "GET /api/instance/payment-events/flagged",
   // Adding or removing a workspace's credits (assertInstanceAdmin in routes/credits.ts).
   "POST /api/companies/{companyId}/credits/adjustments",
   // Every workspace, for the admin app's home (assertInstanceAdmin in routes/instance-workspaces.ts).
@@ -7946,6 +7948,36 @@ registry.registerPath({
   description: "The plan stops renewing; credits already added stay. Personal owner, or a team owner or admin. 409 plan_not_active for a plan that is not running. Logged as company.credits.plan_cancelled.",
   request: { params: z.object({ companyId: z.string(), subscriptionId: z.string() }) },
   responses: { 200: r.ok(creditSubscriptionView), 401: r.unauthorized, 403: r.forbidden, 404: r.notFound, 409: r.conflict, 502: r.badRequest, 503: r.badRequest },
+});
+
+registry.registerPath({
+  method: "post",
+  path: "/api/instance/credit-orders/{orderId}/refund",
+  tags: ["credits"],
+  summary: "Refund all or part of a paid credit order",
+  description: "Instance admins only. Asks the payment provider to refund amountMinor (default: what is left) and marks the order refund_pending. Changes no credits: the provider's signed refund webhook removes the refunded share. 409 refund_pending or not_paid; 400 refund_too_large; 502 provider_error. Logged as company.credits.refund_requested with the note.",
+  request: {
+    params: z.object({ orderId: z.string() }),
+    body: jsonBody(z.object({ amountMinor: z.number().int().positive().optional(), note: z.string() }).strict()),
+  },
+  responses: { 200: r.ok(creditOrderView), 400: r.badRequest, 401: r.unauthorized, 403: r.forbidden, 404: r.notFound, 409: r.conflict, 502: r.badRequest, 503: r.badRequest },
+});
+
+registry.registerPath({
+  method: "get",
+  path: "/api/instance/payment-events/flagged",
+  tags: ["credits"],
+  summary: "Payment events that need an admin",
+  description: "Instance admins only. The newest 100 provider events whose outcome is amount_mismatch, unmatched_refund or refund_failed.",
+  responses: {
+    200: r.ok(z.object({ events: z.array(z.object({
+      id: z.string(), provider: z.string(), providerEventId: z.string(), type: z.string(),
+      outcome: z.enum(["amount_mismatch", "unmatched_refund", "refund_failed"]),
+      companyId: z.string().nullable(), companyName: z.string().nullable(), orderId: z.string().nullable(),
+      subscriptionId: z.string().nullable(), receivedAt: z.string(),
+    }).strict()) }).strict()),
+    401: r.unauthorized, 403: r.forbidden,
+  },
 });
 
 registry.registerPath({

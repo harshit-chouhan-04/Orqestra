@@ -3,7 +3,7 @@ import express from "express";
 import request from "supertest";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { activityLog, createDb, creditLedgerEntries, paymentEvents, paymentOrders } from "@paperclipai/db";
+import { activityLog, createDb, creditLedgerEntries, creditPlanCharges, paymentEvents, paymentOrders } from "@paperclipai/db";
 import { billingSettingsOverrideSchema, resolveBillingSettings } from "@paperclipai/shared";
 import {
   getEmbeddedPostgresTestSupport,
@@ -76,6 +76,9 @@ describe("the Razorpay adapter", () => {
       kind: "subscription.charged", eventId: "e1", providerSubscriptionId: "sub_123", providerPaymentId: "pay_9",
       amountMinor: 99_900, currency: "INR", currentPeriodEnd: new Date(1_800_000_000_000),
     });
+    const failed = Buffer.from(JSON.stringify({ event: "refund.failed", payload: { refund: { entity: { id: "rfnd_1", payment_id: "pay_9" } } } }));
+    expect(provider.parseWebhook(failed, { "x-razorpay-event-id": "e3" }))
+      .toEqual({ kind: "refund.failed", eventId: "e3", providerPaymentId: "pay_9", providerRefundId: "rfnd_1" });
     const halted = Buffer.from(JSON.stringify({ event: "subscription.halted", payload: { subscription: { entity: { id: "sub_123" } } } }));
     expect(provider.parseWebhook(halted, { "x-razorpay-event-id": "e2" }))
       .toEqual({ kind: "subscription.updated", eventId: "e2", providerSubscriptionId: "sub_123", status: "halted", currentPeriodEnd: null });
@@ -266,6 +269,8 @@ describeEmbeddedPostgres("buying credits", () => {
       event: "refund.processed", payload: { refund: { entity: { id, payment_id: "pay_refund_me", amount } } },
     });
     expect((await webhook(refund("rfnd_a", 9_980))).body.outcome).toBe("refunded");
+    // The same refund under another event id changes neither the credits nor the refunded total.
+    expect((await webhook(refund("rfnd_a", 9_980))).body.outcome).toBe("ignored");
     expect((await creditsService(db).summary(companyId)).balanceMicro).toBe("400000000");
     const [partly] = await db.select().from(paymentOrders).where(eq(paymentOrders.id, orderId));
     expect(partly).toMatchObject({ status: "partly_refunded", refundedMinor: 9_980 });
@@ -375,5 +380,80 @@ describeEmbeddedPostgres("buying credits", () => {
 
     expect((await webhook(subscriptionEvent("subscription.charged", "sub_unknown", { id: "pay_x", amount: 99_900 }))).body.outcome)
       .toBe("no_subscription");
+  });
+
+  const refundEvent = (event: "refund.processed" | "refund.failed", id: string, paymentId: string, amount: number) => ({
+    event, payload: { refund: { entity: { id, payment_id: paymentId, amount } } },
+  });
+  const adminApp = () => appAs({ ...signedIn(`user-${randomUUID()}`), isInstanceAdmin: true } as Express.Request["actor"]);
+
+  it("lets an instance admin refund a paid order; credits change only when the refund lands", async () => {
+    const { companyId, app } = await personalOf(`user-${randomUUID()}`);
+    const checkout = await request(app).post(`/api/companies/${companyId}/credits/orders`).send({ packId: "starter" });
+    const { orderId, providerOrderId } = checkout.body as { orderId: string; providerOrderId: string };
+    const admin = adminApp();
+
+    const unpaid = await request(admin).post(`/api/instance/credit-orders/${orderId}/refund`).send({ note: "Too early" });
+    expect([unpaid.status, unpaid.body.details?.code]).toEqual([409, "not_paid"]);
+    await webhook(captured(providerOrderId, 49_900, "pay_admin_refund"));
+
+    expect((await request(app).post(`/api/instance/credit-orders/${orderId}/refund`).send({ note: "Me" })).status).toBe(403);
+    const tooMuch = await request(admin).post(`/api/instance/credit-orders/${orderId}/refund`).send({ amountMinor: 50_000, note: "x" });
+    expect([tooMuch.status, tooMuch.body.details?.code]).toEqual([400, "refund_too_large"]);
+    expect((await request(admin).post(`/api/instance/credit-orders/${orderId}/refund`).send({ amountMinor: 100 })).status).toBe(400);
+
+    const asked = await request(admin).post(`/api/instance/credit-orders/${orderId}/refund`).send({ amountMinor: 9_980, note: "Didn't need them" });
+    expect(asked.status).toBe(200);
+    expect(asked.body).toMatchObject({ orderId, status: "refund_pending" });
+    expect(refunds.at(-1)).toEqual({ providerPaymentId: "pay_admin_refund", amountMinor: 9_980 });
+    expect((await creditsService(db).summary(companyId)).balanceMicro).toBe("500000000");
+    const again = await request(admin).post(`/api/instance/credit-orders/${orderId}/refund`).send({ note: "Twice" });
+    expect([again.status, again.body.details?.code]).toEqual([409, "refund_pending"]);
+
+    expect((await webhook(refundEvent("refund.processed", "rfnd_admin_1", "pay_admin_refund", 9_980))).body.outcome).toBe("refunded");
+    expect((await creditsService(db).summary(companyId)).balanceMicro).toBe("400000000");
+    const [partly] = await db.select().from(paymentOrders).where(eq(paymentOrders.id, orderId));
+    expect(partly).toMatchObject({ status: "partly_refunded", refundedMinor: 9_980 });
+
+    // A refund the provider couldn't make puts the order back and is flagged for an admin.
+    await request(admin).post(`/api/instance/credit-orders/${orderId}/refund`).send({ note: "The rest" });
+    expect(refunds.at(-1)).toEqual({ providerPaymentId: "pay_admin_refund", amountMinor: 39_920 });
+    expect((await webhook(refundEvent("refund.failed", "rfnd_admin_2", "pay_admin_refund", 39_920))).body.outcome).toBe("refund_failed");
+    const [back] = await db.select().from(paymentOrders).where(eq(paymentOrders.id, orderId));
+    expect(back).toMatchObject({ status: "partly_refunded", refundedMinor: 9_980 });
+    expect((await creditsService(db).summary(companyId)).balanceMicro).toBe("400000000");
+
+    const flagged = await request(admin).get("/api/instance/payment-events/flagged");
+    expect(flagged.body.events.find((row: { orderId: string | null }) => row.orderId === orderId))
+      .toMatchObject({ outcome: "refund_failed", companyId, type: "refund.failed" });
+    expect((await request(app).get("/api/instance/payment-events/flagged")).status).toBe(403);
+    const logged = await db.select({ action: activityLog.action, details: activityLog.details }).from(activityLog)
+      .where(eq(activityLog.companyId, companyId));
+    expect(logged.find((row) => row.action === "company.credits.refund_requested")?.details).toMatchObject({ amountMinor: 9_980, note: "Didn't need them" });
+    expect(logged.map((row) => row.action)).toContain("company.credits.refund_failed");
+  });
+
+  it("records refunds of a plan's monthly payment, and flags a refund it can't match", async () => {
+    const { companyId, app } = await personalOf(`user-${randomUUID()}`);
+    const started = await request(app).post(`/api/companies/${companyId}/credits/subscriptions`).send({ planId: "monthly" });
+    const { providerSubscriptionId, subscriptionId } = started.body as { providerSubscriptionId: string; subscriptionId: string };
+    await webhook(subscriptionEvent("subscription.charged", providerSubscriptionId, { id: "pay_plan_r1", amount: 99_900 }));
+    expect((await creditsService(db).summary(companyId)).balanceMicro).toBe("1200000000");
+    const [charge] = await db.select().from(creditPlanCharges).where(eq(creditPlanCharges.providerPaymentId, "pay_plan_r1"));
+    expect(charge).toMatchObject({ companyId, subscriptionId, amountMinor: 99_900, credits: 1_200, refundedMinor: 0 });
+
+    expect((await webhook(refundEvent("refund.processed", "rfnd_plan_1", "pay_plan_r1", 49_950))).body.outcome).toBe("refunded");
+    expect((await creditsService(db).summary(companyId)).balanceMicro).toBe("600000000");
+    expect((await webhook(refundEvent("refund.processed", "rfnd_plan_2", "pay_plan_r1", 60_000))).body.outcome).toBe("amount_mismatch");
+    const [after] = await db.select().from(creditPlanCharges).where(eq(creditPlanCharges.id, charge!.id));
+    expect(after!.refundedMinor).toBe(49_950);
+    const entries = await db.select().from(creditLedgerEntries).where(eq(creditLedgerEntries.companyId, companyId));
+    expect(entries.find((entry) => entry.kind === "refund")).toMatchObject({ idempotencyKey: "refund:rfnd_plan_1", note: "Refund for Monthly plan" });
+
+    expect((await webhook(refundEvent("refund.processed", "rfnd_lost", "pay_nobody", 100))).body.outcome).toBe("unmatched_refund");
+    const flagged = await request(adminApp()).get("/api/instance/payment-events/flagged");
+    const outcomes = (flagged.body.events as Array<{ outcome: string; subscriptionId: string | null }>);
+    expect(outcomes.some((row) => row.outcome === "unmatched_refund")).toBe(true);
+    expect(outcomes.some((row) => row.outcome === "amount_mismatch" && row.subscriptionId === subscriptionId)).toBe(true);
   });
 });

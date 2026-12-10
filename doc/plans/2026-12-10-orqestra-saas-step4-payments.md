@@ -171,6 +171,22 @@ yourself; I never type keys.
 - Refunding a plan's charge is left for slice 4: today its refund webhook finds no
   order and changes nothing.
 
+**As built, slice 4 (2026-12-11):**
+- `POST /instance/credit-orders/:orderId/refund` (instance admins): full or part,
+  with a note, logged as `company.credits.refund_requested`. The order row stays
+  locked during the provider call, so an immediate webhook can't be overwritten
+  by `refund_pending`.
+- `refund.failed` puts a pending order back to `paid` or `partly_refunded` and is
+  logged as `company.credits.refund_failed`.
+- `credit_plan_charges` (migration 0532) records each monthly payment, so a refund
+  of one removes its share of that month's credits.
+- Fixed from slice 1: a refund repeated under another event id no longer adds to
+  the order's refunded total; the ledger entry is written first and decides.
+- `GET /instance/payment-events/flagged` and **Needs a look** on the Orders tab:
+  `amount_mismatch`, `unmatched_refund` and `refund_failed`.
+- Admin refunds of a plan's monthly payment are made in the Razorpay dashboard;
+  the webhook records them the same way.
+
 ## Out of scope
 
 Cashfree and Stripe adapters (the interface is ready for them), GST invoices,

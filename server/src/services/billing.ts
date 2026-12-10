@@ -1,13 +1,19 @@
 import { randomUUID } from "node:crypto";
 import { and, desc, eq, inArray } from "drizzle-orm";
-import { authUsers, companies, companyMemberships, creditSubscriptions, paymentEvents, paymentOrders, type Db } from "@paperclipai/db";
 import {
+  authUsers, companies, companyMemberships, creditPlanCharges, creditSubscriptions, paymentEvents, paymentOrders, type Db,
+} from "@paperclipai/db";
+import {
+  FLAGGED_PAYMENT_OUTCOMES,
   MICRO_PER_CREDIT,
   resolveBillingSettings,
   type BillingCurrency,
   type CreditOrderCheckout,
   type CreditOrderView,
   type CreditPacksResponse,
+  type CreditRefundRequest,
+  type FlaggedPaymentOutcome,
+  type InstancePaymentEventRow,
   type CreditSubscriptionCheckout,
   type CreditSubscriptionStatus,
   type CreditSubscriptionView,
@@ -68,7 +74,8 @@ function providerUnavailable(): HttpError {
 }
 
 export type WebhookOutcome =
-  | "credited" | "refunded" | "failed" | "ignored" | "no_order" | "no_subscription" | "updated" | "amount_mismatch" | "duplicate";
+  | "credited" | "refunded" | "failed" | "ignored" | "no_order" | "no_subscription" | "updated" | "amount_mismatch" | "duplicate"
+  | "unmatched_refund" | "refund_failed";
 
 export function billingService(db: Db, provider: PaymentProvider | null) {
   async function settings() {
@@ -320,6 +327,12 @@ export function billingService(db: Db, provider: PaymentProvider | null) {
           idempotencyKey: `plan_refill:${event.providerPaymentId}`, createdByUserId: plan.createdByUserId,
           note: `Monthly ${plan.planName} plan`,
         });
+        if (added) {
+          await tx.insert(creditPlanCharges).values({
+            companyId: plan.companyId, subscriptionId: plan.id, planName: plan.planName, provider: provider.name,
+            providerPaymentId: event.providerPaymentId, amountMinor: event.amountMinor, credits: plan.credits,
+          }).onConflictDoNothing();
+        }
         if (!ended) {
           await tx.update(creditSubscriptions).set({
             status: "active", currentPeriodEnd: event.currentPeriodEnd ?? plan.currentPeriodEnd, updatedAt: new Date(),
@@ -363,37 +376,117 @@ export function billingService(db: Db, provider: PaymentProvider | null) {
         }) };
       }
 
-      // refund.succeeded
+      if (event.kind === "refund.failed") {
+        const [row] = await tx.select().from(paymentOrders)
+          .where(and(eq(paymentOrders.provider, provider.name), eq(paymentOrders.providerPaymentId, event.providerPaymentId)))
+          .for("update");
+        if (row?.status === "refund_pending") {
+          await tx.update(paymentOrders).set({ status: row.refundedMinor > 0 ? "partly_refunded" : "paid", updatedAt: new Date() })
+            .where(eq(paymentOrders.id, row.id));
+        }
+        return { outcome: await finish("refund_failed", row ?? null), log: row
+          ? orderLog(row, "company.credits.refund_failed", { providerRefundId: event.providerRefundId })
+          : null };
+      }
+
+      // refund.succeeded: of a one-off order, or of one monthly payment of a plan.
       const [row] = await tx.select().from(paymentOrders)
         .where(and(eq(paymentOrders.provider, provider.name), eq(paymentOrders.providerPaymentId, event.providerPaymentId)))
         .for("update");
-      if (!row) return { outcome: await finish("no_order", null), log: null };
-      const refundable = row.amountMinor - row.refundedMinor;
-      if (row.paidAt === null || event.amountMinor <= 0 || event.amountMinor > refundable) {
-        return { outcome: await finish("amount_mismatch", row), log: orderLog(row, "company.credits.payment_mismatch", {
+      const [charge] = row ? [] : await tx.select().from(creditPlanCharges)
+        .where(and(eq(creditPlanCharges.provider, provider.name), eq(creditPlanCharges.providerPaymentId, event.providerPaymentId)))
+        .for("update");
+      if (!row && !charge) return { outcome: await finish("unmatched_refund", null), log: null };
+      const [plan] = charge ? await tx.select().from(creditSubscriptions).where(eq(creditSubscriptions.id, charge.subscriptionId)) : [];
+      const paid = row
+        ? { amountMinor: row.amountMinor, refundedMinor: row.refundedMinor, credits: row.credits, settled: row.paidAt !== null, label: row.packName }
+        : { amountMinor: charge!.amountMinor, refundedMinor: charge!.refundedMinor, credits: charge!.credits, settled: true, label: `${charge!.planName} plan` };
+      const logFor = (action: string, details: Record<string, unknown>) => (row ? orderLog(row, action, details) : planLog(plan!, action, details));
+      const refundable = paid.amountMinor - paid.refundedMinor;
+      if (!paid.settled || event.amountMinor <= 0 || event.amountMinor > refundable) {
+        return { outcome: await finish("amount_mismatch", row ?? null, plan ?? null), log: logFor("company.credits.payment_mismatch", {
           refundMinor: event.amountMinor, refundableMinor: refundable,
         }) };
       }
-      // The refunded share of the order's credits, rounded up so a full refund removes them all.
-      const totalMicro = BigInt(row.credits) * MICRO_PER_CREDIT;
-      const amount = BigInt(event.amountMinor);
-      const orderAmount = BigInt(row.amountMinor);
-      const refundMicro = (totalMicro * amount + orderAmount - 1n) / orderAmount;
-      const refundedMinor = row.refundedMinor + event.amountMinor;
-      await tx.update(paymentOrders).set({
-        refundedMinor, status: refundedMinor >= row.amountMinor ? "refunded" : "partly_refunded", updatedAt: new Date(),
-      }).where(eq(paymentOrders.id, row.id));
-      await writeCreditEntry(tx, {
-        companyId: row.companyId, kind: "refund", amountMicro: -refundMicro, idempotencyKey: `refund:${event.providerRefundId}`,
-        createdByUserId: null, note: `Refund for ${row.packName}`,
+      // The refunded share of the payment's credits, rounded up so a full refund removes them all.
+      const totalMicro = BigInt(paid.credits) * MICRO_PER_CREDIT;
+      const refundMicro = (totalMicro * BigInt(event.amountMinor) + BigInt(paid.amountMinor) - 1n) / BigInt(paid.amountMinor);
+      // The ledger key is the refund id, so the same refund under another event id changes nothing, totals included.
+      const added = await writeCreditEntry(tx, {
+        companyId: row?.companyId ?? charge!.companyId, kind: "refund", amountMicro: -refundMicro,
+        idempotencyKey: `refund:${event.providerRefundId}`, createdByUserId: null, note: `Refund for ${paid.label}`,
       });
-      return { outcome: await finish("refunded", row), log: orderLog(row, "company.credits.refunded", {
+      if (!added) return { outcome: await finish("ignored", row ?? null, plan ?? null), log: null };
+      const refundedMinor = paid.refundedMinor + event.amountMinor;
+      if (row) {
+        await tx.update(paymentOrders).set({
+          refundedMinor, status: refundedMinor >= row.amountMinor ? "refunded" : "partly_refunded", updatedAt: new Date(),
+        }).where(eq(paymentOrders.id, row.id));
+      } else {
+        await tx.update(creditPlanCharges).set({ refundedMinor }).where(eq(creditPlanCharges.id, charge!.id));
+      }
+      return { outcome: await finish("refunded", row ?? null, plan ?? null), log: logFor("company.credits.refunded", {
         refundMinor: event.amountMinor, creditsMicro: refundMicro.toString(), providerRefundId: event.providerRefundId,
+        ...(charge ? { providerPaymentId: charge.providerPaymentId } : {}),
       }) };
     });
 
     if (result.log) await logSystem(result.log);
     return result.outcome;
+  }
+
+  /**
+   * Instance admins: ask the provider to refund all or part of a paid order.
+   * This alone changes no credits; the order waits as `refund_pending` until the
+   * refund webhook. The row stays locked during the provider call, so a webhook
+   * that arrives at once waits and then sees the pending order.
+   */
+  async function requestRefund(
+    orderId: string,
+    actor: Pick<Parameters<typeof logActivity>[1], "actorType" | "actorId" | "agentId" | "runId">,
+    input: CreditRefundRequest,
+  ): Promise<CreditOrderView> {
+    if (!provider) throw providerUnavailable();
+    const { row, amountMinor } = await db.transaction(async (tx) => {
+      const [row] = await tx.select().from(paymentOrders).where(eq(paymentOrders.id, orderId)).for("update");
+      if (!row) throw notFound("Order not found");
+      if (row.status === "refund_pending") throw conflict("A refund for this order is already on its way", { code: "refund_pending" });
+      if ((row.status !== "paid" && row.status !== "partly_refunded") || !row.providerPaymentId) {
+        throw conflict("Only a paid order can be refunded", { code: "not_paid" });
+      }
+      const left = row.amountMinor - row.refundedMinor;
+      const amountMinor = input.amountMinor ?? left;
+      if (amountMinor > left) throw badRequest("That's more than is left to refund on this order", { code: "refund_too_large" });
+      if (row.provider !== provider.name) throw providerUnavailable();
+      try {
+        await provider.refund({ providerPaymentId: row.providerPaymentId, amountMinor, notes: { orderId: row.id } });
+      } catch (error) {
+        providerFailure(error);
+      }
+      await tx.update(paymentOrders).set({ status: "refund_pending", updatedAt: new Date() }).where(eq(paymentOrders.id, row.id));
+      return { row: { ...row, status: "refund_pending" }, amountMinor };
+    });
+    await logActivity(db, {
+      ...actor, companyId: row.companyId, action: "company.credits.refund_requested",
+      entityType: "payment_order", entityId: row.id, details: { amountMinor, currency: row.currency, note: input.note },
+    });
+    return view(row);
+  }
+
+  /** Instance admins: provider events whose money and credits may not agree, newest first. */
+  async function flaggedEvents(limit = 100): Promise<InstancePaymentEventRow[]> {
+    const rows = await db
+      .select({ event: paymentEvents, companyName: companies.name })
+      .from(paymentEvents)
+      .leftJoin(companies, eq(companies.id, paymentEvents.companyId))
+      .where(inArray(paymentEvents.outcome, [...FLAGGED_PAYMENT_OUTCOMES]))
+      .orderBy(desc(paymentEvents.receivedAt))
+      .limit(limit);
+    return rows.map(({ event, companyName }) => ({
+      id: event.id, provider: event.provider, providerEventId: event.providerEventId, type: event.type,
+      outcome: event.outcome as FlaggedPaymentOutcome, companyId: event.companyId, companyName: companyName ?? null,
+      orderId: event.orderId, subscriptionId: event.subscriptionId, receivedAt: event.receivedAt.toISOString(),
+    }));
   }
 
   /** Instance admins: the newest orders across every workspace. */
@@ -427,6 +520,6 @@ export function billingService(db: Db, provider: PaymentProvider | null) {
 
   return {
     packs, createOrder, order, orders, createSubscription, subscription, cancelSubscription, handleWebhook,
-    instanceOrders, instanceSubscriptions, providerName: () => provider?.name ?? null,
+    instanceOrders, instanceSubscriptions, requestRefund, flaggedEvents, providerName: () => provider?.name ?? null,
   };
 }
