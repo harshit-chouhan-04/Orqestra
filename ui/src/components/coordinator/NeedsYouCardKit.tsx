@@ -32,6 +32,7 @@ const CARD_TYPE_LABELS: Record<AttentionCardType, string> = {
 
 const APPROVAL_LABELS: Record<string, string> = {
   hire_agent: "Approve an agent hire",
+  hire_agents: "Approve a team of agents",
   approve_ceo_strategy: "Approve a strategy",
   budget_override_required: "Approve a budget override",
 };

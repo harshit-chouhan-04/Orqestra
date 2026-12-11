@@ -105,25 +105,30 @@ const support = await getEmbeddedPostgresTestSupport();
     } as never, { createdByUserId: "board-user" });
   }
 
-  // S15: a team approval must activate several pending agents. Today only
-  // `hire_agent` has decision effects, one agent per approval.
+  // S15: a team approval must activate several pending agents. In Phase 0 only
+  // `hire_agent` had decision effects; slice 4 gives `hire_agents` its own.
   describe("S15: one approval for several hires", () => {
-    it("stores a hire_agents approval, but deciding it today activates no agent", async () => {
+    it("activates every listed agent of the company when a hire_agents approval is approved (slice 4), and no other company's", async () => {
       const companyId = await seedCompany(true);
       const missionId = randomUUID();
       const writer = await pendingHire(companyId, missionId, "writer");
       const designer = await pendingHire(companyId, missionId, "designer");
+      const stranger = await pendingHire(await seedCompany(true), missionId, "stranger");
       const approval = await approvalService(db).create(companyId, {
         type: "hire_agents", requestedByAgentId: null, requestedByUserId: "board-user", status: "pending",
-        payload: { missionId, agents: [{ agentId: writer.id }, { agentId: designer.id }] },
+        payload: { missionId, agents: [{ agentId: writer.id }, { agentId: designer.id }, { agentId: stranger.id }] },
         decisionNote: null, decidedByUserId: null, decidedAt: null, updatedAt: new Date(),
       });
 
       await approvalService(db).approve(approval.id, "board-user");
       const [decided] = await db.select().from(approvals).where(eq(approvals.id, approval.id));
       expect(decided!.status).toBe("approved");
-      const rows = await db.select({ status: agents.status }).from(agents).where(inArray(agents.id, [writer.id, designer.id]));
-      expect(rows.map((row) => row.status)).toEqual(["pending_approval", "pending_approval"]);
+      for (const agent of [writer, designer]) {
+        await expect(assertAssignableAgent(db, companyId, agent.id, { kind: "work" })).resolves.toBeUndefined();
+      }
+      // A listed agent of another company is left as it is.
+      const [other] = await db.select({ status: agents.status }).from(agents).where(eq(agents.id, stranger.id));
+      expect(other!.status).toBe("pending_approval");
     });
 
     it("activates each agent through the per-agent hire decision, which takes its own transaction", async () => {

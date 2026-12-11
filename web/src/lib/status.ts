@@ -224,7 +224,8 @@ export function attentionReason(mission: RequestState): string | null {
     return "Answer a few questions so planning can continue.";
   }
   const waitingHires = digest.team.awaitingApproval;
-  if (waitingHires) return `OK ${waitingHires === 1 ? "one new team member" : `${waitingHires} new team members`} so work can start.`;
+  // M4: one approval covers the whole new team.
+  if (waitingHires) return `Approve ${waitingHires === 1 ? "one new team member" : `your new team of ${waitingHires}`} so work can start.`;
   if (digest.budgetPaused) return "Work reached your spending limit. Raise it to continue.";
   if (mission.phase === "approved") return digest.revisionPending ? "Apply the approved changes when you're ready." : "Start work when you're ready.";
   if (digest.stopCode) return STOP_COPY[digest.stopCode] ?? "Work stopped and needs you.";

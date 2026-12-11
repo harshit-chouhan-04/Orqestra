@@ -7,6 +7,7 @@ import { AuthPage } from "../pages/AuthPages";
 import { OrqestraHome } from "../pages/OrqestraHome";
 import { OrqestraWork } from "../pages/OrqestraWork";
 import { RequestComposer } from "../components/RequestComposer";
+import { TeamList } from "../components/WorkProgress";
 import { byLabel, byText, click, fakeServer, locationOf, render, settle, type, type Rendered } from "./harness";
 
 const SESSION = { session: { id: "s1", userId: "u1" }, user: { id: "u1", name: "Ada Lovelace", email: "ada@example.com" } };
@@ -214,7 +215,7 @@ describe("My Work", () => {
     await settle();
     expect(byText(view.container, "Needs your attention 1", "button")).not.toBeNull();
     expect(byText(view.container, "In progress 1", "button")).not.toBeNull();
-    expect(view.container.textContent).toContain("OK one new team member so work can start.");
+    expect(view.container.textContent).toContain("Approve one new team member so work can start.");
     expect(view.container.textContent).toContain("$0.37");
     // Three list reads, one per state, and nothing per card.
     expect(server.calls.filter((call) => call.path.startsWith("/api/companies/c1/missions")).map((call) => call.path).sort()).toEqual([
@@ -335,5 +336,41 @@ describe("Drafts on the server (M4)", () => {
     await settle();
     expect(server.calls.some((call) => call.method === "DELETE" && call.path === "/api/companies/c1/mission-drafts/d1")).toBe(true);
     expect(view.container.textContent).not.toContain("Plan a launch email");
+  });
+});
+
+describe("Approving a new team (M4)", () => {
+  const role = (roleKey: string, title: string, status: string, mode: string, hireApprovalId: string | null) =>
+    ({ roleKey, title, kind: "worker", mode, status, agentId: `a-${roleKey}`, agentName: `${title} (new)`, hireApprovalId, failureCode: null });
+  const mission = {
+    id: "m1", companyId: "c1",
+    team: [
+      role("lead", "Lead", "ready", "reuse", null),
+      role("writer", "Writer", "awaiting_approval", "hire", "ap1"),
+      role("designer", "Designer", "awaiting_approval", "hire", "ap1"),
+    ],
+  } as unknown as Parameters<typeof TeamList>[0]["mission"];
+
+  it("asks once for the whole team, naming each new member, and approves it with one call", async () => {
+    const server = fakeServer({ "POST /api/approvals/ap1/approve": { body: { id: "ap1", status: "approved" } } });
+    view = render(<TeamList mission={mission} />);
+    await settle();
+    expect(view.container.querySelectorAll("button").length).toBe(2);
+    expect(view.container.textContent).toContain("Approve your new team");
+    expect(view.container.textContent).toContain("Writer (new)");
+    expect(view.container.textContent).toContain("Designer (new)");
+    await click(byText(view.container, "Approve the team", "button"));
+    await settle();
+    expect(server.calls.map((call) => `${call.method} ${call.path}`)).toEqual(["POST /api/approvals/ap1/approve"]);
+    expect(view.container.textContent).toContain("Approved. Your team will be ready shortly.");
+  });
+
+  it("declines the whole team with one call", async () => {
+    const server = fakeServer({ "POST /api/approvals/ap1/reject": { body: { id: "ap1", status: "rejected" } } });
+    view = render(<TeamList mission={mission} />);
+    await settle();
+    await click(byText(view.container, "Decline", "button"));
+    await settle();
+    expect(server.calls.map((call) => `${call.method} ${call.path}`)).toEqual(["POST /api/approvals/ap1/reject"]);
   });
 });

@@ -413,7 +413,12 @@ export interface MissionPorts {
   agentStaffing(companyId: string, agentId: string): Promise<AgentStaffingFacts | null>;
   /** An agent this mission already hired for the role (metadata tag), for crash recovery. */
   findMissionAgent(companyId: string, missionId: string, roleKey: string): Promise<{ id: string; status: string; approvalId: string | null } | null>;
+  /** Hires one role's agent; when the company requires approval it is left pending, with no approval yet. */
   hireMissionAgent(input: MissionHireInput): Promise<MissionHireResult>;
+  /** M4: the open `hire_agents` approval of this mission, with the agents it lists. */
+  openTeamHireApproval(companyId: string, missionId: string): Promise<{ id: string; agentIds: string[] } | null>;
+  /** M4: one `hire_agents` approval for these pending agents of the mission. */
+  requestTeamHire(input: { companyId: string; missionId: string; agentIds: string[]; requestedByUserId: string | null }): Promise<string>;
   approvalStatus(companyId: string, approvalId: string): Promise<string | null>;
   cancelApproval(companyId: string, approvalId: string, reason: string, userId: string | null): Promise<void>;
   /** The mission project is paused by its budget hard stop. */

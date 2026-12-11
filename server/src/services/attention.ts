@@ -21,7 +21,7 @@ import {
   issues,
   projects,
 } from "@paperclipai/db";
-import { ATTENTION_CLAIMABLE_SOURCE_KINDS, ATTENTION_PERSONAL_VIEWS } from "@paperclipai/shared";
+import { ATTENTION_CLAIMABLE_SOURCE_KINDS, ATTENTION_PERSONAL_VIEWS, isHireApprovalType } from "@paperclipai/shared";
 import { normalizedContentHash } from "@paperclipai/shared/portability-hash";
 import type {
   AttentionAudience,
@@ -408,7 +408,7 @@ export function attentionCloseModes(
   if (sourceKind === "productivity_review") return [];
   const withdrawable = sourceKind === "issue_thread_interaction"
     || sourceKind === "decision"
-    || (sourceKind === "approval" && subject.metadata?.type !== "hire_agent");
+    || (sourceKind === "approval" && !isHireApprovalType(subject.metadata?.type));
   return withdrawable ? ["withdraw", "archive", "snooze"] : ["archive", "snooze"];
 }
 
@@ -2907,7 +2907,7 @@ export function attentionService(db: Db, serviceOptions: AttentionServiceOptions
       }
       const state = await sourceCloseState(db, companyId, input.sourceKind, input.sourceId, input.actor);
       if (!state) throw notFound("Card not found");
-      if (input.sourceKind === "approval" && state.approvalType === "hire_agent") {
+      if (input.sourceKind === "approval" && isHireApprovalType(state.approvalType)) {
         throw unprocessable("Reject this hire request instead of withdrawing it.", {
           code: "attention_close_mode_unsupported",
           closeModes: attentionCloseModes("approval", { metadata: { type: "hire_agent" } }),

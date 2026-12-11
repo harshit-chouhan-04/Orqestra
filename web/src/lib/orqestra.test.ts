@@ -150,7 +150,7 @@ describe("status vocabulary", () => {
   it("raises a working request to Needs you when a hire waits for an OK or the budget paused it", () => {
     const waiting = row("1", "staffing", "t", { launched: true, team: { total: 2, ready: 1, awaitingApproval: 1 } });
     expect(requestStatus(waiting)).toBe("needs_you");
-    expect(attentionReason(waiting)).toMatch(/one new team member/);
+    expect(attentionReason(waiting)).toMatch(/Approve one new team member/);
     expect(requestStatus(row("2", "executing", "t", { launched: true, budgetPaused: true }))).toBe("needs_you");
     expect(requestStatus(row("3", "executing", "t", { launched: true }))).toBe("working");
     expect(requestStatus(row("4", "awaiting_strategist", "t", { requirementCodes: ["strategist_pending_approval"] }))).toBe("needs_you");

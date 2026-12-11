@@ -21,6 +21,7 @@ import {
   MISSION_STRATEGIST_BUILT_IN_KEY,
   type MissionSettings,
   type MissionSettingsOverride,
+  TEAM_HIRE_APPROVAL_TYPE,
 } from "@paperclipai/shared";
 import { resolveClaudeModel } from "@paperclipai/adapter-claude-local";
 import { goalService } from "../../../services/goals.js";
@@ -579,10 +580,47 @@ function bindPorts(db: Db, publications: ActivityPublication[] | undefined): Mis
         sql`${agents.metadata} ->> 'missionRoleKey' = ${roleKey}`,
       )).limit(1);
       if (!agent) return null;
-      const approval = agent.status === "pending_approval" ? await approvalService(db).findOpenHireApprovalForAgent(companyId, agent.id) : null;
-      return { id: agent.id, status: agent.status, approvalId: (approval as { id?: string } | null)?.id ?? null };
+      // M4: the team approval that lists the agent, if one is open; asking for the team adopts it otherwise.
+      const [team] = agent.status === "pending_approval" ? await db.select({ id: approvals.id }).from(approvals).where(and(
+        eq(approvals.companyId, companyId), eq(approvals.type, TEAM_HIRE_APPROVAL_TYPE),
+        inArray(approvals.status, ["pending", "revision_requested"]),
+        sql`${approvals.payload} @> ${JSON.stringify({ missionId, agents: [{ agentId: agent.id }] })}::jsonb`,
+      )).limit(1) : [];
+      return { id: agent.id, status: agent.status, approvalId: team?.id ?? null };
     },
     hireMissionAgent: (input) => hireMissionAgent(db, input),
+    async openTeamHireApproval(companyId, missionId) {
+      const [row] = await db.select({ id: approvals.id, payload: approvals.payload }).from(approvals).where(and(
+        eq(approvals.companyId, companyId), eq(approvals.type, TEAM_HIRE_APPROVAL_TYPE),
+        inArray(approvals.status, ["pending", "revision_requested"]),
+        sql`${approvals.payload} ->> 'missionId' = ${missionId}`,
+      )).orderBy(desc(approvals.createdAt)).limit(1);
+      const listed = Array.isArray(row?.payload?.agents) ? row.payload.agents as Array<{ agentId?: unknown }> : [];
+      return row ? { id: row.id, agentIds: listed.flatMap((entry) => typeof entry?.agentId === "string" ? [entry.agentId] : []) } : null;
+    },
+    async requestTeamHire(input) {
+      // Each entry carries what a `hire_agent` payload carries, read from the pending agent.
+      const pending = await db.select().from(agents).where(and(eq(agents.companyId, input.companyId), inArray(agents.id, input.agentIds),
+        eq(agents.status, "pending_approval")));
+      const byId = new Map(pending.map((agent) => [agent.id, agent]));
+      const entries = input.agentIds.flatMap((agentId) => {
+        const agent = byId.get(agentId);
+        return agent ? [{
+          agentId, name: agent.name, role: agent.role, title: agent.title, capabilities: agent.capabilities,
+          adapterType: agent.adapterType, adapterConfig: agent.adapterConfig, runtimeConfig: agent.runtimeConfig,
+          budgetMonthlyCents: agent.budgetMonthlyCents, metadata: agent.metadata,
+        }] : [];
+      });
+      const approval = await approvalService(db).create(input.companyId, {
+        type: TEAM_HIRE_APPROVAL_TYPE,
+        requestedByAgentId: null,
+        requestedByUserId: input.requestedByUserId,
+        status: "pending",
+        payload: { missionId: input.missionId, agents: entries },
+        decisionNote: null, decidedByUserId: null, decidedAt: null, updatedAt: new Date(),
+      }) as { id: string };
+      return approval.id;
+    },
     async approvalStatus(companyId, approvalId) {
       const [row] = await db.select({ status: approvals.status }).from(approvals)
         .where(and(eq(approvals.companyId, companyId), eq(approvals.id, approvalId)));
@@ -647,9 +685,9 @@ function bindPorts(db: Db, publications: ActivityPublication[] | undefined): Mis
 }
 
 /**
- * Hires the agent for one mission role through the normal lifecycle and, when
- * the company requires it, a `hire_agent` approval the board decides in the
- * Approvals inbox. The configuration comes from settings and the source
+ * Hires the agent for one mission role through the normal lifecycle. When the
+ * company requires approval the agent stays pending; staffing then asks for
+ * the whole team with one `hire_agents` approval (M4). The configuration comes from settings and the source
  * agent, never from the model: the adapter and model the plan resolved, the
  * source agent's company secret references and non-secret flags, the
  * Strategist's run limits and a monthly hard stop. The spending class is
@@ -713,21 +751,8 @@ async function hireMissionAgent(db: Db, input: MissionHireInput): Promise<Missio
     await agentService(db).update(created.id, { adapterConfig: bundle.adapterConfig } as never, {
       allowPendingApprovalConfigUpdate: true, recordRevision: { source: "missions" },
     } as never);
-    if (!pending) return { ok: true, agentId: created.id, approvalId: null, pending: false };
-    const approval = await approvalService(db).create(input.companyId, {
-      type: "hire_agent",
-      requestedByAgentId: null,
-      requestedByUserId: input.requestedByUserId,
-      status: "pending",
-      payload: {
-        name: created.name, role: created.role, title: created.title, capabilities: input.capabilities,
-        adapterType: created.adapterType, adapterConfig: bundle.adapterConfig, runtimeConfig: created.runtimeConfig,
-        budgetMonthlyCents: created.budgetMonthlyCents, metadata: created.metadata, agentId: created.id,
-        missionId: input.missionId, missionRoleKey: input.roleKey,
-      },
-      decisionNote: null, decidedByUserId: null, decidedAt: null, updatedAt: new Date(),
-    }) as { id: string };
-    return { ok: true, agentId: created.id, approvalId: approval.id, pending: true };
+    // M4: a pending hire waits for the one team approval staffing asks for once every role is hired.
+    return { ok: true, agentId: created.id, approvalId: null, pending };
   } catch (error) {
     return { ok: false, code: "role_hire_failed", detail: error instanceof Error ? error.message : "The hire failed" };
   }

@@ -8,6 +8,7 @@ import {
   requestApprovalRevisionSchema,
   resolveApprovalSchema,
   resubmitApprovalSchema,
+  isHireApprovalType,
 } from "@paperclipai/shared";
 import { notFound, unprocessable } from "../errors.js";
 import { resolvableApprovalStatuses } from "../lib/approval-records.js";
@@ -175,8 +176,8 @@ export async function cancelApprovalAndNotify(input: {
   const svc = approvalService(db);
   const existing = await svc.getById(input.approvalId);
   if (!existing) throw notFound("Approval not found");
-  if (existing.type === "hire_agent") {
-    // Cancelling a hire would leave the pending agent with no decision.
+  if (isHireApprovalType(existing.type)) {
+    // Cancelling a hire would leave the pending agents with no decision.
     throw unprocessable("Reject this hire request instead of withdrawing it.", { code: "approval_cancel_unsupported" });
   }
   const alreadyClosed = (approval: typeof existing) => attentionAlreadyClosedError({

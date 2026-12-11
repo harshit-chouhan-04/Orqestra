@@ -50,8 +50,14 @@ A mission adds no parallel task, approval, or execution system:
   on the mission's project, with a per-run reservation. In attach mode the cap is
   checked before each step but not enforced mid-run (a soft cap).
 - **Hiring.** A launched mission hires each `hire` role through the normal
-  lifecycle (`requestHire`) and, when the organization requires it, one
-  `hire_agent` approval per agent in the Approvals inbox.
+  lifecycle (`requestHire`). When the organization requires approval, the
+  agents stay pending and the staffing pass asks once for all of them with one
+  `hire_agents` approval (M4), which every hired role waits on. Approving it
+  activates every listed agent of the company with its monthly limit; rejecting
+  it declines them all, and the mission stops with `role_hire_rejected`. Like
+  `hire_agent`, it cannot be withdrawn from the inbox, only decided. Other hire
+  flows keep `hire_agent`. `hire_agents` is made only by the server, so it is
+  not in `APPROVAL_TYPES` and the create-approval route refuses it.
 - **Tasks and dependencies.** Each plan node becomes an ordinary visible task
   (`mission_node`) under the root task, assigned to its role's agent, with the
   node's dependencies as `blocks` relations. Agents check tasks out as usual; the
@@ -291,7 +297,7 @@ Still not in M2 or M3:
   mission creates its own tasks.
 - Exporting missions. Company export skips mission root, step and node tasks with a warning.
 - Launching a mission attached to an existing project.
-- A batch hire approval, skills for hired agents, and publishing deliverables
+- Skills for hired agents, and publishing deliverables
   outside Paperclip.
 - Checking billing after a run, model choice through AI connection bindings, and a
   mission-planning skill in the skills catalog.

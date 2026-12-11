@@ -2,8 +2,8 @@
 
 Status: decisions approved by the board on 2026-12-11, all five as
 recommended. Phase 0 spikes done on 2026-12-11 (see "Phase 0 results"); they
-amend decisions 1, 5 and 7. Slices 2 (list digest and paging) and 3 (server
-drafts) are built; see "Implementation notes".
+amend decisions 1, 5 and 7. Slices 2 (list digest and paging), 3 (server
+drafts) and 4 (one team approval) are built; see "Implementation notes".
 Builds on M1, M2 and M3 (`doc/plans/2026-12-08-orqestra-missions-m3.md`, open
 as harshit-chouhan-04/Orqestra#12). M4 starts after M3 is merged.
 
@@ -252,6 +252,30 @@ Run on 2026-12-11 on branch `orqestra/missions-m4-plan`:
   - My Work moves drafts this browser kept to the server once and removes the
     ones that saved; one that fails stays for the next visit.
   - The migration (`0539`) only creates the table, so it is online compatible.
+- **Slice 4, one approval for several hires.** Deviations from decisions 1–4:
+  - The agents are not created in the same transaction as the approval. Each
+    hire still goes through `requestHire` and the instructions bundle, which
+    take their own transactions. Each pending agent is tagged with the mission
+    and role, as in M2. Once every hired role of the plan has its pending
+    agent, the pass creates one `hire_agents` approval and records it on each
+    role. A crash in between leaves roles waiting with no approval id; the next
+    pass adopts an open team approval that lists exactly those agents, or asks
+    once. No approval is asked while a role is still being hired or after one
+    failed.
+  - The decision is `decideTeam` in `agent-lifecycle/adapters/approvals.ts`. It
+    runs under one company lock and one transaction, and calls the same record
+    functions as `hire_agent` (`activatePendingApproval`, `setAgentBudget`,
+    `rejectPendingHire`) for each agent. It skips an agent of another company or
+    one no longer pending. The existing `hire_agent` decision is unchanged.
+  - Each payload entry carries what a `hire_agent` payload carries, read from
+    the pending agent.
+  - `hire_agents` is a server-only type (`TEAM_HIRE_APPROVAL_TYPE`), not in
+    `APPROVAL_TYPES`, so the create-approval route refuses it.
+    `isHireApprovalType` keeps both hire types from being withdrawn.
+  - The Orqestra request page shows one "Approve your new team" card, with the
+    members named, above the team list. The admin inbox card lists the agents
+    and says "Approve team"; the approval page lists them and links to the
+    mission.
 
 ## Slices
 

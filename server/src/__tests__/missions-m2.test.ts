@@ -96,7 +96,7 @@ const node = (key: string, ownerRoleKey: string, extra: Record<string, unknown> 
     expect((await missionsModule.get(companyId, mission.id)).phase).toBe("approved");
   });
 
-  it("launches, hires each role once through its approval, creates the tasks in dependency order, and completes with a report", async () => {
+  it("launches, hires each role once through one team approval, creates the tasks in dependency order, and completes with a report", async () => {
     const { companyId, leadId, missionsModule, mission } = await approvedMission({ requireHireApproval: true });
     const launched = await missionsModule.launch(launchInput(companyId, mission));
     expect(launched).toMatchObject({ phase: "staffing", execution: { budgetCents: 2_000 } });
@@ -112,7 +112,7 @@ const node = (key: string, ownerRoleKey: string, extra: Record<string, unknown> 
     expect(staffing.phase).toBe("staffing");
     expect(staffing.team.map((entry) => [entry.roleKey, entry.status])).toEqual([["lead", "ready"], ["dev", "awaiting_approval"], ["qa", "awaiting_approval"]]);
 
-    // One pending agent and one hire approval per hired role, tagged with the mission and role, even after two passes.
+    // One pending agent per hired role, tagged with the mission and role, and (M4) one team approval, even after two passes.
     const hired = await db.select().from(agents).where(and(eq(agents.companyId, companyId), sql`${agents.metadata} ->> 'missionId' = ${mission.id}`));
     expect(hired.map((agent) => [agent.metadata?.missionRoleKey, agent.status]).sort()).toEqual([["dev", "pending_approval"], ["qa", "pending_approval"]]);
     // The hire keeps the harness and model the estimate priced, with the Strategist's run limits.
@@ -122,9 +122,10 @@ const node = (key: string, ownerRoleKey: string, extra: Record<string, unknown> 
       expect(agent.runtimeConfig).toMatchObject({ heartbeat: { maxDailyCostCents: 1_000, maxConcurrentRuns: 2 } });
     }
     expect(hired.every((agent) => (agent.adapterConfig as Record<string, unknown>).instructionsBundleMode === "managed")).toBe(true);
-    const hireApprovals = await db.select().from(approvals).where(and(eq(approvals.companyId, companyId), eq(approvals.type, "hire_agent")));
-    expect(hireApprovals).toHaveLength(2);
-    expect(hireApprovals.every((approval) => (approval.payload as Record<string, unknown>).budgetMonthlyCents === 5_000)).toBe(true);
+    const hireApprovals = await db.select().from(approvals).where(and(eq(approvals.companyId, companyId), eq(approvals.type, "hire_agents")));
+    expect(hireApprovals).toHaveLength(1);
+    const listed = (hireApprovals[0]!.payload as { agents: Array<Record<string, unknown>> }).agents;
+    expect(listed.map((entry) => entry.budgetMonthlyCents)).toEqual([5_000, 5_000]);
     expect(await db.select().from(missionNodes).where(sql`${missionNodes.missionId} = ${mission.id} and ${missionNodes.issueId} is not null`)).toEqual([]);
 
     for (const approval of hireApprovals) await approvalService(db).approve(approval.id, "local-board");
@@ -316,7 +317,8 @@ const node = (key: string, ownerRoleKey: string, extra: Record<string, unknown> 
     await missionsModule.reconcile(mission.id);
     const current = await missionsModule.get(companyId, mission.id);
     await missionsModule.cancel({ companyId, missionId: mission.id, expectedPhaseVersion: current.phaseVersion, userId: "local-board" });
-    const rows = await db.select({ status: approvals.status }).from(approvals).where(and(eq(approvals.companyId, companyId), eq(approvals.type, "hire_agent")));
-    expect(rows.map((row) => row.status)).toEqual(["cancelled", "cancelled"]);
+    // M4: one team approval for both hired roles.
+    const rows = await db.select({ status: approvals.status }).from(approvals).where(and(eq(approvals.companyId, companyId), eq(approvals.type, "hire_agents")));
+    expect(rows.map((row) => row.status)).toEqual(["cancelled"]);
   });
 });

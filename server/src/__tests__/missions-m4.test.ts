@@ -4,10 +4,11 @@ import os from "node:os";
 import path from "node:path";
 import { and, eq, sql } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { activityLog, agents, companies, costEvents, createDb, type Db } from "@paperclipai/db";
+import { activityLog, agents, approvals, budgetPolicies, companies, costEvents, createDb, missionRoles, type Db } from "@paperclipai/db";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { instanceSettingsService } from "../services/instance-settings.js";
 import { createMissions } from "../modules/missions/index.js";
+import { approvalService } from "../services/approvals.js";
 import { missionFixtures } from "./helpers/missions-fixtures.js";
 import { MISSION_DRAFT_LIMIT } from "@paperclipai/shared";
 
@@ -219,6 +220,79 @@ const support = await getEmbeddedPostgresTestSupport();
         prompt: "Plan a launch email", idempotencyKey: `mission-${randomUUID()}`, project: { mode: "create" }, draftId: theirs.id,
       } });
       expect((await missionsModule.drafts.list(companyId, "grace")).map((entry) => entry.id)).toEqual([theirs.id]);
+    });
+  });
+
+  describe("one approval for the whole team (M4 slice 4)", () => {
+    async function staffed() {
+      const ready = await fixtures.approvedMission({ requireHireApproval: true });
+      await ready.missionsModule.launch(fixtures.launchInput(ready.companyId, ready.mission));
+      await ready.missionsModule.reconcile(ready.mission.id);
+      await ready.missionsModule.reconcile(ready.mission.id);
+      const hired = await db.select().from(agents).where(and(eq(agents.companyId, ready.companyId), sql`${agents.metadata} ->> 'missionId' = ${ready.mission.id}`));
+      const companyApprovals = await db.select().from(approvals).where(eq(approvals.companyId, ready.companyId));
+      const roles = await db.select().from(missionRoles).where(eq(missionRoles.missionId, ready.mission.id));
+      return { ...ready, hired, companyApprovals, roles };
+    }
+
+    it("asks once for every role a staffing pass hires, and approving it activates them all", async () => {
+      const { companyId, missionsModule, mission, hired, companyApprovals, roles } = await staffed();
+      expect(hired.map((agent) => agent.status)).toEqual(["pending_approval", "pending_approval"]);
+      expect(companyApprovals.map((approval) => approval.type)).toEqual(["hire_agents"]);
+      const team = companyApprovals[0]!;
+      const payload = team.payload as { missionId: string; agents: Array<Record<string, unknown>> };
+      expect(payload.missionId).toBe(mission.id);
+      expect(payload.agents.map((entry) => entry.agentId).sort()).toEqual(hired.map((agent) => agent.id).sort());
+      expect(payload.agents.every((entry) => entry.budgetMonthlyCents === 5_000 && typeof entry.name === "string" && entry.adapterType === "claude_local")).toBe(true);
+      // Every hired role waits on the same approval.
+      expect(roles.filter((role) => role.mode !== "reuse").map((role) => [role.status, role.hireApprovalId]))
+        .toEqual([["awaiting_approval", team.id], ["awaiting_approval", team.id]]);
+      const view = await missionsModule.get(companyId, mission.id);
+      expect(view.digest.team).toMatchObject({ awaitingApproval: 2 });
+
+      await approvalService(db).approve(team.id, "local-board");
+      const after = await db.select().from(agents).where(sql`${agents.id} in ${hired.map((agent) => agent.id)}`);
+      expect(after.every((agent) => agent.status !== "pending_approval")).toBe(true);
+      const policies = await db.select().from(budgetPolicies).where(and(eq(budgetPolicies.companyId, companyId), eq(budgetPolicies.scopeType, "agent")));
+      expect(policies.filter((policy) => hired.some((agent) => agent.id === policy.scopeId)).map((policy) => policy.amount)).toEqual([5_000, 5_000]);
+      for (const agent of hired) await fixtures.makeReady(agent.id);
+      await missionsModule.reconcile(mission.id);
+      expect((await missionsModule.get(companyId, mission.id)).phase).toBe("executing");
+    });
+
+    it("declines the whole team at once, stops the mission, and asks once again on retry", async () => {
+      const { companyId, missionsModule, mission, hired, companyApprovals } = await staffed();
+      await approvalService(db).reject(companyApprovals[0]!.id, "local-board", "Not this team");
+      const rejected = await db.select({ lifecycleState: agents.lifecycleState }).from(agents).where(sql`${agents.id} in ${hired.map((agent) => agent.id)}`);
+      expect(rejected.map((agent) => agent.lifecycleState)).toEqual(["rejected", "rejected"]);
+      await missionsModule.reconcile(mission.id);
+      const blocked = await missionsModule.get(companyId, mission.id);
+      expect(blocked).toMatchObject({ phase: "blocked", stop: { code: "role_hire_rejected" } });
+
+      const retried = await missionsModule.retry({ companyId, missionId: mission.id, expectedPhaseVersion: blocked.phaseVersion, userId: "local-board" });
+      await missionsModule.reconcile(mission.id);
+      expect(retried.phase).toBe("staffing");
+      const open = await db.select().from(approvals).where(and(eq(approvals.companyId, companyId), eq(approvals.status, "pending")));
+      expect(open.map((approval) => approval.type)).toEqual(["hire_agents"]);
+      expect((open[0]!.payload as { agents: unknown[] }).agents).toHaveLength(2);
+    });
+
+    it("adopts a team approval a crash left before the roles recorded it, instead of asking twice", async () => {
+      const { companyId, missionsModule, mission, companyApprovals, roles } = await staffed();
+      await db.update(missionRoles).set({ hireApprovalId: null }).where(eq(missionRoles.missionId, mission.id));
+      await missionsModule.reconcile(mission.id);
+      expect(await db.select({ id: approvals.id }).from(approvals).where(eq(approvals.companyId, companyId))).toEqual([{ id: companyApprovals[0]!.id }]);
+      const again = await db.select().from(missionRoles).where(eq(missionRoles.missionId, mission.id));
+      expect(again.filter((role) => role.mode !== "reuse").map((role) => role.hireApprovalId)).toEqual([companyApprovals[0]!.id, companyApprovals[0]!.id]);
+      expect(roles).toHaveLength(again.length);
+    });
+
+    it("withdraws the team approval when the mission is cancelled, and refuses a decision after that", async () => {
+      const { companyId, missionsModule, mission, companyApprovals } = await staffed();
+      const view = await missionsModule.get(companyId, mission.id);
+      await missionsModule.cancel({ companyId, missionId: mission.id, expectedPhaseVersion: view.phaseVersion, userId: "local-board" });
+      const [team] = await db.select().from(approvals).where(eq(approvals.id, companyApprovals[0]!.id));
+      expect(team!.status).toBe("cancelled");
     });
   });
 });

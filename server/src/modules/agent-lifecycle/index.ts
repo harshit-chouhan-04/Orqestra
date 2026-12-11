@@ -131,6 +131,12 @@ export function createAgentLifecycle(db: Db, effects: LifecycleEffects) {
     },
     approveHire: (target: HireDecisionTarget, userId = "board", note?: string | null) => decideHire(target, "approved", userId, note),
     rejectHire: (target: HireDecisionTarget, userId = "board", note?: string | null) => decideHire(target, "rejected", userId, note),
+    /** M4: approves or declines every agent of a `hire_agents` approval at once. */
+    async decideTeamHire(approvalId: string, decision: "approved" | "rejected", userId = "board", note?: string | null) {
+      const result = await approvalRecords(db, effects).decideTeam(approvalId, decision, userId, note);
+      for (const agentId of result.hireApprovedAgentIds) scheduleAgentLifecycle(db, agentId);
+      return result;
+    },
     async updateConfiguration(id: string, data: AgentConfigurationPatch, options?: UpdateAgentOptions) {
       const existing = await records.getById(id);
       if (!existing) return null;

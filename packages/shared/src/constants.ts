@@ -884,6 +884,18 @@ export const APPROVAL_TYPES = [
 ] as const;
 export type ApprovalType = (typeof APPROVAL_TYPES)[number];
 
+/**
+ * M4: one approval for several pending hires, made only by the server (Missions
+ * staffing), never through the create-approval route, so it is not in
+ * APPROVAL_TYPES. Deciding it approves or declines every agent it lists.
+ */
+export const TEAM_HIRE_APPROVAL_TYPE = "hire_agents";
+/** Approval types that decide a pending hire: withdrawing one would leave the agent with no decision. */
+export const HIRE_APPROVAL_TYPES: readonly string[] = ["hire_agent", TEAM_HIRE_APPROVAL_TYPE];
+export function isHireApprovalType(type: unknown): boolean {
+  return typeof type === "string" && HIRE_APPROVAL_TYPES.includes(type);
+}
+
 export const APPROVAL_STATUSES = [
   "pending",
   "revision_requested",

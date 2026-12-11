@@ -86,6 +86,38 @@ export async function advanceStaffing(ports: MissionPorts, mission: MissionRecor
     if (row.mode === "reuse") await checkReusedRole(ports, mission, row, settings, now);
     else await advanceHiredRole(ports, mission, row, role, plan, settings, now);
   }
+  await askForTeam(ports, mission, new Set(byKey.keys()), now);
+}
+
+/**
+ * M4 decisions 2 and 3: once every hired role of the pass has its pending
+ * agent, the board is asked once for all of them with one `hire_agents`
+ * approval, which every role then waits on. An open team approval the mission
+ * already has for exactly these agents (a crash before the roles recorded it)
+ * is adopted instead of asking twice. Nothing is asked while a role is still
+ * being hired or after one failed: the mission stops on the failure.
+ */
+async function askForTeam(ports: MissionPorts, mission: MissionRecord, planRoleKeys: ReadonlySet<string>, now: Date): Promise<void> {
+  const roles = (await ports.missionRoles(mission.id)).filter((role) => role.mode !== "reuse" && planRoleKeys.has(role.roleKey));
+  const waiting = roles.filter((role) => role.status === "awaiting_approval" && !role.hireApprovalId && role.agentId);
+  if (!waiting.length) return;
+  if (roles.some((role) => role.status === "pending" || role.status === "hiring" || role.status === "failed")) return;
+  const agentIds = waiting.map((role) => role.agentId!);
+  const open = await ports.openTeamHireApproval(mission.companyId, mission.id);
+  const sameTeam = open && open.agentIds.length === agentIds.length && agentIds.every((id) => open.agentIds.includes(id));
+  const approvalId = sameTeam
+    ? open.id
+    : await ports.requestTeamHire({ companyId: mission.companyId, missionId: mission.id, agentIds, requestedByUserId: mission.launchedByUserId });
+  for (const role of waiting) await ports.updateMissionRole(role.id, "awaiting_approval", { hireApprovalId: approvalId }, now);
+  if (sameTeam) return;
+  await ports.logActivity({
+    companyId: mission.companyId,
+    actor: { type: "system", id: "missions" },
+    action: "mission.team_hire_requested",
+    entity: { type: "mission", id: mission.id },
+    issueId: mission.rootIssueId,
+    details: { approvalId, roleKeys: waiting.map((role) => role.roleKey), agentIds },
+  });
 }
 
 async function checkReusedRole(ports: MissionPorts, mission: MissionRecord, row: MissionRoleRecord, settings: MissionSettings, now: Date) {

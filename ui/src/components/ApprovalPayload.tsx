@@ -1,4 +1,5 @@
-import { UserPlus, Lightbulb, ShieldAlert, ShieldCheck } from "lucide-react";
+import { UserPlus, Users, Lightbulb, ShieldAlert, ShieldCheck } from "lucide-react";
+import { Link } from "@/lib/router";
 import { MarkdownBody } from "./MarkdownBody";
 import { formatCents } from "../lib/utils";
 import { ANALYTICS_MASK_CLASS } from "@/lib/analytics/privacy";
@@ -6,6 +7,7 @@ import { cn } from "@/lib/utils";
 
 export const typeLabel: Record<string, string> = {
   hire_agent: "Hire Agent",
+  hire_agents: "Hire Team",
   approve_ceo_strategy: "CEO Strategy",
   budget_override_required: "Budget Override",
   request_board_approval: "Board Approval",
@@ -32,6 +34,10 @@ export function approvalSubject(payload?: Record<string, unknown> | null): strin
 /** Build a contextual label for an approval, e.g. "Hire Agent: Designer" */
 export function approvalLabel(type: string, payload?: Record<string, unknown> | null): string {
   const base = typeLabel[type] ?? type;
+  if (type === "hire_agents") {
+    const count = teamAgents(payload).length;
+    return `${base}: ${count} ${count === 1 ? "agent" : "agents"}`;
+  }
   const subject = approvalSubject(payload);
   if (subject) {
     return `${base}: ${subject}`;
@@ -41,6 +47,7 @@ export function approvalLabel(type: string, payload?: Record<string, unknown> | 
 
 export const typeIcon: Record<string, typeof UserPlus> = {
   hire_agent: UserPlus,
+  hire_agents: Users,
   approve_ceo_strategy: Lightbulb,
   budget_override_required: ShieldAlert,
   request_board_approval: ShieldCheck,
@@ -108,6 +115,41 @@ export function HireAgentPayload({ payload }: { payload: Record<string, unknown>
         </div>
       )}
       <SkillList values={payload.desiredSkills} />
+    </div>
+  );
+}
+
+/** M4: the agents a `hire_agents` approval lists. */
+export function teamAgents(payload?: Record<string, unknown> | null): Array<Record<string, unknown>> {
+  const list = payload?.agents;
+  return Array.isArray(list) ? list.filter((entry): entry is Record<string, unknown> => !!entry && typeof entry === "object") : [];
+}
+
+/** M4: one approval for a mission's new team. Approving creates every agent; rejecting declines them all. */
+export function HireTeamPayload({ payload }: { payload: Record<string, unknown> }) {
+  const members = teamAgents(payload);
+  const missionId = typeof payload.missionId === "string" ? payload.missionId : null;
+  return (
+    <div className="mt-3 space-y-3 text-sm">
+      <p className="text-muted-foreground">
+        Approving hires all {members.length} {members.length === 1 ? "agent" : "agents"}, each with its monthly limit. Rejecting declines them all.
+        {missionId ? <> For <Link to={`/missions/${missionId}`} className="underline underline-offset-4">the mission</Link>.</> : null}
+      </p>
+      <ul className="divide-y divide-border rounded-md border border-border">
+        {members.map((member, index) => (
+          <li key={typeof member.agentId === "string" ? member.agentId : index} className="space-y-1 px-3 py-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-medium">{String(member.name ?? "New agent")}</span>
+              {!!member.adapterType && <span className="font-mono text-xs bg-muted px-1.5 py-0.5 rounded">{String(member.adapterType)}</span>}
+              {typeof member.budgetMonthlyCents === "number" && member.budgetMonthlyCents > 0
+                ? <span className="text-muted-foreground text-xs">{formatCents(member.budgetMonthlyCents)} / month</span>
+                : null}
+            </div>
+            {!!member.title && <p className="text-muted-foreground text-xs">{String(member.title)}</p>}
+            {!!member.capabilities && <p className={cn("text-muted-foreground text-xs", ANALYTICS_MASK_CLASS)}>{String(member.capabilities)}</p>}
+          </li>
+        ))}
+      </ul>
     </div>
   );
 }
@@ -250,6 +292,7 @@ export function ApprovalPayloadRenderer({
   hidePrimaryTitle?: boolean;
 }) {
   if (type === "hire_agent") return <HireAgentPayload payload={payload} />;
+  if (type === "hire_agents") return <HireTeamPayload payload={payload} />;
   if (type === "budget_override_required") return <BudgetOverridePayload payload={payload} />;
   if (type === "request_board_approval") {
     return <BoardApprovalPayload payload={payload} hideTitle={hidePrimaryTitle} />;

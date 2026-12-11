@@ -1,4 +1,4 @@
-import { agentAppearanceSchema } from "@paperclipai/shared";
+import { agentAppearanceSchema, TEAM_HIRE_APPROVAL_TYPE } from "@paperclipai/shared";
 import { approvals, type Db } from "@paperclipai/db";
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { unprocessable } from "../../../errors.js";
@@ -15,6 +15,20 @@ type HireDecisionResult = {
   activated: boolean;
   hireApprovedAgentId: string | null;
 };
+
+type TeamDecisionResult = {
+  approval: typeof approvals.$inferSelect;
+  applied: boolean;
+  /** The agents this decision activated; an agent no longer pending is left as it is. */
+  hireApprovedAgentIds: string[];
+};
+
+/** The agents a `hire_agents` approval lists, each with the same fields a `hire_agent` payload has. */
+export function teamHireEntries(payload: Record<string, unknown> | null | undefined): Array<Record<string, unknown> & { agentId: string }> {
+  const list = Array.isArray(payload?.agents) ? payload.agents : [];
+  return list.filter((entry): entry is Record<string, unknown> & { agentId: string } =>
+    !!entry && typeof entry === "object" && typeof (entry as { agentId?: unknown }).agentId === "string");
+}
 
 export function hireApprovalService(db: Db, effects: LifecycleEffects) {
   const { getExistingApproval, resolveApproval } = approvalResolutionRecords(db);
@@ -92,5 +106,38 @@ export function hireApprovalService(db: Db, effects: LifecycleEffects) {
         hireApprovedAgentId: status === "approved" && applied ? agentId : null };
     });
   }
-  return { decide };
+  /**
+   * M4: decides a `hire_agents` approval. Under one company lock and one
+   * transaction it resolves the approval and, for every listed agent of this
+   * company that is still pending, does what a `hire_agent` decision does:
+   * activate it with its monthly budget, or reject it. All or nothing: the
+   * board approves or declines the whole team.
+   */
+  async function decideTeam(approvalId: string, status: "approved" | "rejected", userId: string, note?: string | null): Promise<TeamDecisionResult> {
+    const initial = await getExistingApproval(approvalId);
+    if (initial.type !== TEAM_HIRE_APPROVAL_TYPE) throw unprocessable("Expected a team hire approval");
+    const companyId = initial.companyId;
+    return effects.transaction(db, companyId, async (tx, publications) => {
+      const records = agentRecords(tx, effects);
+      const { approval, applied } = await resolveApproval(approvalId, status, userId, note, tx);
+      const hireApprovedAgentIds: string[] = [];
+      if (!applied) return { approval, applied, hireApprovedAgentIds };
+      for (const entry of teamHireEntries(approval.payload)) {
+        const agent = await records.getById(entry.agentId);
+        if (!agent || agent.companyId !== companyId) continue;
+        if (status === "rejected") {
+          await records.rejectPendingHire(entry.agentId);
+          continue;
+        }
+        const activated = await records.activatePendingApproval(entry.agentId, entry, approval.requestedByUserId);
+        if (!activated?.activated) continue;
+        if (typeof entry.budgetMonthlyCents === "number" && entry.budgetMonthlyCents > 0) {
+          await effects.setAgentBudget(tx, publications, companyId, entry.agentId, entry.budgetMonthlyCents, userId);
+        }
+        hireApprovedAgentIds.push(entry.agentId);
+      }
+      return { approval, applied, hireApprovedAgentIds };
+    });
+  }
+  return { decide, decideTeam };
 }
