@@ -2,7 +2,7 @@ import { CreditBalance } from "./CreditBalance";
 import { WorkspaceSwitcher } from "./WorkspaceSwitcher";
 import { useEffect, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Compass, FolderOpen, Home, LogOut, Settings, Sparkles, Users } from "lucide-react";
+import { Compass, FolderOpen, Home, LogOut, MessageSquare, Settings, Sparkles, Users } from "lucide-react";
 import { NavLink, useNavigate } from "react-router-dom";
 import { Button } from "@paperclipai/ui-kit/button";
 import { authApi } from "../api/auth";
@@ -15,6 +15,7 @@ import { PageSkeleton } from "./PageSkeleton";
 
 export const ORQESTRA_NAV = [
   { to: "/", label: "Home", icon: Home, end: true },
+  { to: "/chat", label: "Chat", icon: MessageSquare, end: false },
   { to: "/work", label: "My Work", icon: FolderOpen, end: false },
   { to: "/discover", label: "Discover", icon: Compass, end: false },
   { to: "/team", label: "Team", icon: Users, end: false },
@@ -92,7 +93,7 @@ function TopBar() {
   );
 }
 
-/** The shell of every Orqestra page: the top bar, the five-item navigation, the warm surface and one page width. */
+/** The shell of every Orqestra page: the top bar, the six-item navigation, the warm surface and one page width. */
 export function OrqestraFrame({ title, children }: { title: string; children: ReactNode }) {
   const { enabled, loading } = useOrqestraEnabled();
   useEffect(() => {

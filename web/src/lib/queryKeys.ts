@@ -15,6 +15,11 @@ export const queryKeys = {
     ledger: (companyId: string) => ["credits", companyId, "ledger"] as const,
     modelKey: (companyId: string) => ["credits", companyId, "model-key"] as const,
   },
+  chat: {
+    status: (companyId: string) => ["chat", companyId, "status"] as const,
+    list: (companyId: string) => ["chat", companyId, "list"] as const,
+    detail: (companyId: string, id: string) => ["chat", companyId, "detail", id] as const,
+  },
   instance: {
     experimentalSettings: ["instance", "experimental-settings"] as const,
   },

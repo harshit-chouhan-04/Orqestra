@@ -11,6 +11,7 @@ const OrqestraRequest = lazy(() => import("./pages/OrqestraRequest").then((modul
 const OrqestraDiscover = lazy(() => import("./pages/OrqestraDiscover").then((module) => ({ default: module.OrqestraDiscover })));
 const OrqestraTeam = lazy(() => import("./pages/OrqestraTeam").then((module) => ({ default: module.OrqestraTeam })));
 const JoinTeam = lazy(() => import("./pages/JoinTeam").then((module) => ({ default: module.JoinTeam })));
+const OrqestraChat = lazy(() => import("./pages/OrqestraChat").then((module) => ({ default: module.OrqestraChat })));
 const OrqestraSettings = lazy(() => import("./pages/OrqestraSettings").then((module) => ({ default: module.OrqestraSettings })));
 
 function Signed({ children }: { children: ReactNode }) {
@@ -33,6 +34,8 @@ export function AppRoutes() {
       <Route path="/sign-in" element={<AuthPage mode="sign-in" />} />
       <Route path="/sign-up" element={<AuthPage mode="sign-up" />} />
       <Route path="/" element={<Signed><OrqestraHome /></Signed>} />
+      <Route path="/chat" element={<Signed><OrqestraChat /></Signed>} />
+      <Route path="/chat/:conversationId" element={<Signed><OrqestraChat /></Signed>} />
       <Route path="/work" element={<Signed><OrqestraWork /></Signed>} />
       <Route path="/work/:missionId" element={<Signed><OrqestraRequest /></Signed>} />
       <Route path="/discover" element={<Signed><OrqestraDiscover /></Signed>} />
