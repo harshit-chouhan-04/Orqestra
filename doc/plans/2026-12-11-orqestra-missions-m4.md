@@ -1,0 +1,202 @@
+# Orqestra Missions M4: fewer clicks, better inputs
+
+Status: decisions approved by the board on 2026-12-11, all five as
+recommended. Nothing is built.
+Builds on M1, M2 and M3 (`doc/plans/2026-12-08-orqestra-missions-m3.md`, open
+as harshit-chouhan-04/Orqestra#12). M4 starts after M3 is merged.
+
+M3 lets a mission change course. M4 removes the friction around a mission:
+
+1. **One approval for several hires.** A launch that hires four roles asks the
+   board once, not four times.
+2. **Launch into an existing project.** A mission can do its work in a project
+   that already exists, with its own budget inside that project.
+3. **Attachments on a request.** A person can add files to a request, and the
+   Strategist reads them while it plans.
+4. **A status summary in the list.** My Work shows every request's status,
+   progress and spend from one list call.
+5. **Drafts on the server.** A draft started on a phone is there on the laptop.
+
+M4 stays behind `enableMissions`, and the Orqestra pages behind
+`enableOrqestraHome`. Each decision names the existing mechanism it uses.
+
+## Before Phase 0
+
+Run one mission end to end with a real model on the M3 code: plan, launch,
+staff, execute, a change request, and a follow-up round. No mission has passed
+planning outside tests, and the M3 Strategist instructions have not run against
+a model. Record the result in "Implementation notes" of the M3 plan.
+
+## What exists today
+
+| Item | Today | Gap |
+| --- | --- | --- |
+| Hires | `advanceHiredRole` (`application/staffing.ts`) hires one role at a time. When `requireBoardApprovalForNewAgents` is on, `hireMissionAgent` (`adapters/platform.ts`) creates one `hire_agent` approval per role. `settleApproval` reads each role's `hireApprovalId`. | No approval covers several agents. `hireApprovalService.decide` reads one `payload.agentId`. |
+| Existing project | Create accepts `project: {mode: "attach"}` and sets `projectMode = "attached"` with no budget policy. Launch refuses with `mission_launch_attached_project`. Neither UI offers attach. | Launch would overwrite the owner's project budget (`upsertPolicy` replaces the amount). Planning spend counts the whole project's earlier spend. |
+| Attachments | Issues take files (`POST /issues/:id/attachments`, 10 MB, type allowlist). Agents read them with their run token. | Missions have no attachments. Create starts planning at once, so files uploaded after create can miss the first step. |
+| List | `GET /missions` returns `MissionSummary` (no status, progress or spend), the newest 100, no paging. | Every `RequestCard` fetches the full `MissionView` (about 15–25 queries each). My Work makes one such call per card. |
+| Drafts | `web/src/lib/drafts.ts` keeps drafts in `localStorage`, per device. | No server drafts. No table to reuse. |
+
+## Locked decisions
+
+### One approval for several hires
+
+1. **A new approval type, `hire_agents`, owned by agent lifecycle.** Its payload
+   lists the agents: `{missionId, agents: [{agentId, name, role, title,
+   capabilities, adapterType, budgetMonthlyCents}]}`. Deciding it approves or
+   declines every agent in one transaction, with the same effects as
+   `hire_agent` for each one (activate, set the agent budget). The decision
+   code lives in `server/src/modules/agent-lifecycle`, next to `hire_agent`.
+2. **Missions ask once per staffing pass.** When staffing finds roles to hire
+   (at launch, and when a revision is applied), it creates every agent as
+   `pending_approval` and one `hire_agents` approval, in one transaction. Each
+   role row stores the same `hireApprovalId`. `settleApproval` does not change:
+   it already reads each row's approval. Missions use `hire_agents` even for one
+   role, so a mission has one approval path. Other hire flows keep `hire_agent`.
+3. **All or nothing.** The board approves or declines the whole team. To drop one
+   role, the board declines and asks for changes (M3). Per-agent choices inside
+   one approval are not in M4.
+4. **Both UIs show the team.** The admin Approvals page renders the agent list
+   and links to the mission. The Orqestra request page shows one "Approve the
+   team" decision with the members listed, in place of one button per role.
+
+### Launch into an existing project
+
+5. **Launch adds to the project budget, never replaces it.** For an attached
+   project, launch raises the project's lifetime hard stop by the mission's
+   execution budget: new amount = (current amount, or whole-cent spend when the
+   project has no policy) + execution budget. Today launch overwrites the
+   amount, which is why M2 blocked attach. The change is logged as a budget
+   change on the project and names the mission.
+6. **Only someone who may change the project budget can launch into it.** Launch
+   checks the same permission as a project budget edit. Without it, the blocker
+   `mission_launch_attached_project` stays, with a clearer reason.
+7. **A mission measures its own spend in an attached project.** Spend is the sum
+   of cost events whose `issueId` is the mission's root issue or one of its
+   descendants (`cost_events.issue_id` exists). This replaces whole-project
+   spend for attached missions, for planning and execution. Created and
+   continued projects keep project spend (they hold only the mission's work).
+8. **The mission stops itself at its budget.** The project hard stop is shared
+   with other work, so it cannot hold the mission to its own budget. The
+   reconciler stops an attached mission with `mission_budget_reached` when its
+   own spend reaches its execution budget, and starts no new tasks. Running
+   runs finish, so the overrun is at most one run per active task. The project
+   hard stop still caps everything.
+9. **Both UIs offer attach.** The Missions page and the Orqestra composer get a
+   project choice: a new project (default) or an existing one. The Strategist
+   context already carries the project.
+
+### Attachments on a request
+
+10. **Files go on the root issue.** They are issue attachments (`issueLevel`) on
+    the mission's root issue, uploaded with the existing endpoint, limits and
+    type allowlist. No new storage.
+11. **Planning waits for the files.** Create accepts `attachmentsPending: true`.
+    While it is set, the reconciler does not start the brief step. The client
+    uploads the files, then sends the command `inputs_ready`. When an upload
+    fails, the person can retry, remove the file or send without it. The hold
+    ends on its own after 30 minutes. Without the flag, create behaves as today.
+12. **The Strategist sees the files.** `MissionContext` gets
+    `attachments: [{id, name, contentType, byteSize, contentPath}]`. The
+    Strategist instructions say how to read them with the run token. Change
+    requests and follow-up rounds can add files the same way.
+
+### A status summary in the list
+
+13. **The list returns a digest per mission.** `MissionSummary` gains a
+    `digest` with the inputs a status needs: the open interaction kind, the
+    waiting-hire count, whether the budget is paused, the stop code, whether a
+    revision is pending, node counts by status, and spent cents. The server computes it for the whole page with a fixed number
+    of grouped queries, not one view per mission.
+14. **Wording stays in the web app.** `web/src/lib/status.ts` takes the digest
+    for cards and the full view for the request page. Both go through the same
+    functions, so a card and its page cannot disagree.
+15. **The list pages.** `GET /missions?cursor=&limit=` (default 50, max 100),
+    newest first, with an optional `state` filter (needs you, in progress,
+    completed, stopped). My Work stops fetching each card's view.
+
+### Drafts on the server
+
+16. **A company-scoped table `request_drafts`.** Columns: id, companyId, userId,
+    prompt, `parentMissionId` (for a follow-up draft), createdAt, updatedAt. A
+    draft is private to its author. At most 50 per person per company.
+17. **Routes:** `GET/POST /companies/:id/request-drafts`,
+    `PUT/DELETE /companies/:id/request-drafts/:draftId`. Each checks company
+    access and authorship. Create and delete go to the activity log (see board
+    decision 5 for saves).
+18. **The composer autosaves after a pause.** It saves 1.5 s after the last
+    keystroke and on blur. Sending a request deletes its draft in the same
+    transaction as the create. On first load, drafts in `localStorage` are
+    uploaded once and then cleared.
+19. **Company deletion removes drafts.** `request_drafts` joins the mission
+    tables in `adapters/company-deletion.ts`.
+
+## New storage
+
+- `request_drafts` (decision 16), with an index on (companyId, userId,
+  updatedAt).
+- `missions.attachments_pending` (boolean) and
+  `missions.attachments_pending_until` (timestamp) (decision 11).
+- No change to `approvals`: `type` is free text, and `hire_agents` joins
+  `APPROVAL_TYPES` in `packages/shared`.
+
+## Phase 0 spikes
+
+Each spike is a test in `server/src/__tests__/missions-m4-spikes.test.ts` with
+embedded Postgres. A failed spike changes the decision before any code.
+
+| Spike | Question | Decision at risk |
+| --- | --- | --- |
+| S15 one approval, several agents | Can one approval activate several `pending_approval` agents and set each budget in one transaction? Does a decline leave every agent inactive? | 1–3 |
+| S16 spend by issue tree | Do the cost events of Strategist and task runs carry the run's `issueId`? Does the sum over the root issue's tree equal project spend for a created project? | 7, 8 |
+| S17 adding to a project budget | Does raising an existing lifetime policy by an amount keep a paused project paused until the new amount is above spend, and log the change? | 5 |
+| S18 the Strategist reads root files | Can the Strategist's run token list and download attachments on the mission's root issue? | 10, 12 |
+| S19 the planning hold | With `attachmentsPending`, does the reconciler leave the brief step unstarted, and does `inputs_ready` (or the timeout) start it? | 11 |
+| S20 list digest cost | For 100 missions, is the number of queries fixed, and how long does the list take? | 13 |
+
+## Slices
+
+Each slice is a commit with its tests, red first.
+
+1. **Phase 0 spikes**, and amendments to this plan.
+2. **List digest and paging** (decisions 13–15): server, shared types, web
+   cards. It comes first because it has the least risk and removes the most
+   load.
+3. **Server drafts** (decisions 16–19): table, routes, composer, the one-time
+   import.
+4. **One approval for several hires** (decisions 1–4): approval type, staffing,
+   both UIs.
+5. **Attached projects** (decisions 5–9): budget addition, spend by issue tree,
+   the mission budget stop, permission check, both UIs.
+6. **Attachments** (decisions 10–12): the hold, the command, the context, the
+   composer file control, the Strategist instructions.
+7. **Docs and e2e:** `doc/MISSIONS.md`, and one e2e test for a request with a
+   file and one team approval.
+
+## Not in M4
+
+- Approving some members of a team and declining others in one decision.
+- Moving a running mission to another project.
+- Editing or replacing an attachment after planning has started (add one with a
+  change request).
+- Drafts shared between people.
+- Mission export, publishing outside Paperclip, model choice and a billing check
+  after a run (M5).
+
+## Board decisions (approved)
+
+1. **Hires:** one `hire_agents` approval for the whole team (decisions 1–3,
+   recommended), or keep one approval per role and add an "Approve all" button
+   that sends them one by one.
+2. **Attached budget:** launch adds the mission's budget to the project's hard
+   stop and the mission stops itself at its own budget (decisions 5–8,
+   recommended), or attach is allowed only for projects with no budget policy.
+3. **Who may launch into a project:** anyone who may change that project's
+   budget (decision 6, recommended), or company owners and admins only.
+4. **Attachments:** planning waits for uploads with a 30-minute hold
+   (decision 11, recommended), or files can be added only after the brief step,
+   with a change request.
+5. **Draft saves in the activity log:** log create and delete only, because
+   autosave would add an entry every few seconds (decision 17, recommended), or
+   log every save. Logging only some mutations departs from
+   `rules/api-route-expectations.mdc`, so the board decides.
