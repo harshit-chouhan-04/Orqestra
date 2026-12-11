@@ -12,6 +12,7 @@ const OrqestraDiscover = lazy(() => import("./pages/OrqestraDiscover").then((mod
 const OrqestraTeam = lazy(() => import("./pages/OrqestraTeam").then((module) => ({ default: module.OrqestraTeam })));
 const JoinTeam = lazy(() => import("./pages/JoinTeam").then((module) => ({ default: module.JoinTeam })));
 const OrqestraChat = lazy(() => import("./pages/OrqestraChat").then((module) => ({ default: module.OrqestraChat })));
+const OrqestraApps = lazy(() => import("./pages/OrqestraApps").then((module) => ({ default: module.OrqestraApps })));
 const OrqestraAutomations = lazy(() => import("./pages/OrqestraAutomations").then((module) => ({ default: module.OrqestraAutomations })));
 const OrqestraSettings = lazy(() => import("./pages/OrqestraSettings").then((module) => ({ default: module.OrqestraSettings })));
 
@@ -44,6 +45,7 @@ export function AppRoutes() {
       <Route path="/discover" element={<Signed><OrqestraDiscover /></Signed>} />
       <Route path="/team" element={<Signed><OrqestraTeam /></Signed>} />
       <Route path="/settings" element={<Signed><OrqestraSettings /></Signed>} />
+      <Route path="/settings/apps" element={<Signed><OrqestraApps /></Signed>} />
       <Route path="/join/:token" element={<Signed><JoinTeam /></Signed>} />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>

@@ -42,6 +42,9 @@ export function consumerAppsService(db: Db, toolAccess: ToolAccess, deps: Consum
     ]);
     const cloudHosted = deps.cloudHosted();
     return APP_STORE_DEFINITIONS
+      // Only apps an agent calls as tools: chat channels, model providers and
+      // sandboxes are not apps a person connects here.
+      .filter((app) => app.methods.some((method) => method.transport === "mcp_remote" && (method.purpose ?? "tool") === "tool"))
       .filter((app) => (settings.enableMemoryConnectors || !isMemoryConnectorId(app.slug)) && isConnectorFeatureEnabled(app, settings))
       .map((app) => appWithPaperclipCloudConnectorAvailability(app, profiles, cloudHosted));
   }

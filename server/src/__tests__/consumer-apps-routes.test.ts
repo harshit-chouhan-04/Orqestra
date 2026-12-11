@@ -115,6 +115,8 @@ function fakeApps() {
     expect(bySlug.get("zapier")).toMatchObject({ method: { kind: "none", linkRequired: true } });
     // Slack needs an OAuth app the operator has not configured.
     expect(bySlug.get("slack")).toMatchObject({ method: null });
+    // Chat channels, model providers and sandboxes aren't apps to connect here.
+    for (const slug of ["telegram", "openai", "daytona"]) expect(bySlug.has(slug)).toBe(false);
 
     const asOperator = await request(app(companyId, "operator")).get(`/api/companies/${companyId}/apps`);
     expect(asOperator.body.canManage).toBe(false);
