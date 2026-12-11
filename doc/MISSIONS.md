@@ -192,6 +192,19 @@ no other follow-up still open (`409 mission_parent_not_completed`,
   follow-up. The API returns `parentMissionId`, `round`, and `rounds`: every
   round of the request, oldest first.
 
+## Board pages for M3
+
+- **Missions page.** A launched mission that is executing, blocked or paused
+  has "Ask for changes". While a revision waits for approval or to be applied,
+  "What the revision changes" lists changed, new and removed steps, new roles
+  and the extra estimate; Launch reads "Apply revision". Progress shows a step's
+  rework round, and a request with follow-ups lists its rounds.
+- **Orqestra.** "Ask for changes" on a running or stopped request sends a change
+  request; on a completed request it starts a follow-up round
+  (`parentMissionId`). The request page shows its rounds, "Being fixed after a
+  check (round 1 of 2)", and "What changes" with the extra cost before the
+  person applies the changes. Credits are per request, across all rounds.
+
 ## Orqestra pages (consumer UI)
 
 Behind `enableOrqestraHome` (which also needs `enableMissions`), `/orqestra`

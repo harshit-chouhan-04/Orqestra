@@ -27,7 +27,7 @@ export function StepList({ mission }: { mission: MissionView }) {
         {started
           ? <><span className="font-semibold">{counts.done} of {counts.total}</span> steps done{counts.active ? `, ${counts.active} in progress` : ""}.</>
           : "Steps begin once your whole team is ready."}
-        {mission.creditsUsedMicro !== null ? <span className="text-orq-ink-muted"> {creditsUsedText(mission.creditsUsedMicro)}.</span> : null}
+        {mission.creditsUsedMicro !== null ? <span className="text-orq-ink-muted"> {creditsUsedText(mission.creditsUsedMicro, mission.rounds.length)}.</span> : null}
       </p>
       <ol className="divide-y divide-orq-border rounded-xl border border-orq-border bg-orq-raised">
         {mission.nodes.map((node) => (
@@ -38,12 +38,22 @@ export function StepList({ mission }: { mission: MissionView }) {
               <p className="text-sm text-orq-ink-muted">
                 {stepStatusLabel(node.issueId ? node.status : null)} · {names.get(node.roleKey) ?? "A specialist"}
               </p>
+              {node.reworkRound > 0 && node.status !== "done" ? (
+                <p className="text-sm text-orq-warn">{reworkText(node.kind, node.reworkRound, mission.rework.max)}</p>
+              ) : null}
             </div>
           </li>
         ))}
       </ol>
     </div>
   );
+}
+
+/** M3: a failed check sent this step back, or this check runs again. */
+export function reworkText(kind: string, round: number, max: number): string {
+  return kind === "verification"
+    ? `Checking again after a fix (round ${round} of ${max})`
+    : `Being fixed after a check (round ${round} of ${max})`;
 }
 
 function errorText(error: unknown): string {

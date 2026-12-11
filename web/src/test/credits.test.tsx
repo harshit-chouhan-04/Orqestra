@@ -42,6 +42,7 @@ describe("credit amounts in the consumer app", () => {
   it("says how many credits a request used, rounded up so a charge never looks smaller", () => {
     expect(creditsUsedText("0")).toBe("Used 0 credits");
     expect(creditsUsedText("1")).toBe("Used 1 credit");
+    expect(creditsUsedText("1000000", 2)).toBe("Used 1 credit across all rounds");
     expect(creditsUsedText("36000001")).toBe("Used 37 credits");
     expect(creditsUsedText("1240000000")).toBe("Used 1,240 credits");
   });

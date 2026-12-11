@@ -12,13 +12,17 @@ import type {
   MissionStopCode,
   MissionSummary,
   MissionView,
+  MissionRevisionView,
   MissionWorkType,
 } from "@paperclipai/shared";
 import type { MissionGraphStats } from "../domain/plan-validator.js";
 import type { MissionPorts, MissionRecord } from "./ports.js";
 import { briefOf, executionSpentCents, missionSettingsOf, planningSpentCents } from "./reconcile.js";
 import { launchBlockers } from "./launch.js";
-import { approvedPlan } from "./staffing.js";
+import { appliedRevisionId, approvedPlan, type ApprovedPlan } from "./staffing.js";
+import type { RunningEstimate } from "./proposals.js";
+import { diffPlans } from "../domain/revision.js";
+import { canRequestChanges } from "../domain/state-machine.js";
 
 export function missionSummary(mission: MissionRecord): MissionSummary {
   return {
@@ -61,6 +65,13 @@ export async function missionView(ports: MissionPorts, mission: MissionRecord): 
   const launchPlan = mission.phase === "approved" ? await approvedPlan(ports, mission, "proposed") : plan;
   const settings = missionSettingsOf(mission);
   const launched = await executionView(ports, mission, stored?.planRoles ?? [], plan?.workforce.roles.map((role) => ({ roleKey: role.roleKey, title: role.title })) ?? []);
+  // A check's rework round also marks the work it sent back, which is what a person sees being redone.
+  const reworkOfChecked = new Map<string, number>();
+  for (const check of plan?.graph.nodes ?? []) {
+    const round = launched.nodes.find((node) => node.nodeKey === check.key)?.reworkRound ?? 0;
+    for (const key of check.verifiesNodeKeys ?? []) reworkOfChecked.set(key, Math.max(round, reworkOfChecked.get(key) ?? 0));
+  }
+  launched.nodes = launched.nodes.map((node) => ({ ...node, reworkRound: Math.max(node.reworkRound, reworkOfChecked.get(node.nodeKey) ?? 0) }));
   return {
     ...missionSummary(mission),
     prompt: mission.prompt,
@@ -116,6 +127,49 @@ export async function missionView(ports: MissionPorts, mission: MissionRecord): 
     changeRequest: mission.changeRequest,
     replans: { count: mission.replanCount, max: settings.maxReplans },
     revisionPending: mission.phase === "approved" && mission.launchedAt !== null,
+    canRequestChanges: canRequestChanges(mission.phase as MissionPhase, mission.launchedAt !== null),
+    rework: { max: settings.maxReworkRounds },
+    revision: await revisionView(ports, mission, plan, mission.phase === "approved" ? launchPlan : null),
+  };
+}
+
+/**
+ * M3 decision 8: what a revision changes, while it waits for approval or to be
+ * applied. Null otherwise: during replanning the newest plan may be a rejected one.
+ */
+async function revisionView(
+  ports: MissionPorts,
+  mission: MissionRecord,
+  running: ApprovedPlan | null,
+  proposed: ApprovedPlan | null,
+): Promise<MissionRevisionView | null> {
+  if (!mission.launchedAt || (mission.phase !== "awaiting_approval" && mission.phase !== "approved")) return null;
+  if (mission.planRevisionId === appliedRevisionId(mission)) return null;
+  const current = running ?? await approvedPlan(ports, mission);
+  const next = proposed ?? await approvedPlan(ports, mission, "proposed");
+  if (!current || !next) return null;
+  const diff = diffPlans(current, next);
+  const nodeTitle = new Map([...current.graph.nodes, ...next.graph.nodes].map((node) => [node.key, node.title]));
+  const roleTitle = new Map([...current.workforce.roles, ...next.workforce.roles].map((role) => [role.roleKey, role.title]));
+  const nodes = (keys: string[]) => keys.map((nodeKey) => ({ nodeKey, title: nodeTitle.get(nodeKey) ?? nodeKey }));
+  const roles = (keys: string[]) => keys.map((roleKey) => ({ roleKey, title: roleTitle.get(roleKey) ?? roleKey }));
+  const stored = mission.estimate as (MissionEstimate & { running?: RunningEstimate | null }) | null;
+  const before = stored?.running;
+  const extraCents = stored?.completeness === "complete" && stored.pricedPortion && before?.completeness === "complete" && before.pricedPortion
+    ? {
+      lowCents: stored.pricedPortion.lowCents - before.pricedPortion.lowCents,
+      expectedCents: stored.pricedPortion.expectedCents - before.pricedPortion.expectedCents,
+      highCents: stored.pricedPortion.highCents - before.pricedPortion.highCents,
+    }
+    : null;
+  return {
+    keptCount: diff.kept.length,
+    changed: nodes(diff.changed),
+    added: nodes(diff.added),
+    removed: nodes(diff.removed),
+    newRoles: roles(diff.newRoles),
+    droppedRoles: roles(diff.droppedRoles),
+    extraCents,
   };
 }
 
@@ -162,6 +216,7 @@ async function executionView(
       identifier: node.identifier,
       status: node.issueId ? node.status : null,
       assigneeAgentId: node.assigneeAgentId,
+      reworkRound: node.reworkRound,
     })),
     execution: {
       budgetCents: mission.executionBudgetCents ?? 0,

@@ -1,4 +1,5 @@
 import type {
+  MissionEstimate,
   MissionContext,
   MissionPlanRoleView,
   MissionResolvedModel,
@@ -13,7 +14,10 @@ import { isFrozen, type RevisionRules } from "../domain/revision.js";
 import { canonicalJson, renderBriefDocument, renderPlanDocument } from "../domain/render.js";
 import { MissionError, type CapabilitySnapshot, type MissionPorts, type MissionRecord, type MissionUnitOfWork } from "./ports.js";
 import { briefOf, executionSpentCents, missionSettingsOf } from "./reconcile.js";
-import { approvedPlan } from "./staffing.js";
+import { appliedRevisionId, approvedPlan } from "./staffing.js";
+
+/** The running plan's estimate, stored on a revision's estimate (M3). */
+export type RunningEstimate = Pick<MissionEstimate, "completeness" | "pricedPortion">;
 
 export interface StepActor {
   companyId: string;
@@ -272,8 +276,22 @@ export async function submitPlanProposal(
       patch: (revisionId) => ({
         planRevisionId: revisionId,
         planSha256: tx.sha256(canonicalJson({ workforce: result.workforce, graph: result.graph })),
-        estimate: { ...estimate, planRoles: roleViews, planStats: result.stats },
+        estimate: { ...estimate, planRoles: roleViews, planStats: result.stats,
+          ...(step === "replan" ? { running: runningEstimate(mission) } : {}) },
       }),
     };
   });
+}
+
+/**
+ * M3 decision 8: the running plan's estimate, kept on a revision's estimate so
+ * the board sees the extra cost. While no revision of this change request was
+ * proposed yet, the stored estimate is the running plan's; after a rejected
+ * revision, the earlier revision carried it.
+ */
+function runningEstimate(mission: MissionRecord): RunningEstimate | null {
+  const stored = mission.estimate as (MissionEstimate & { running?: RunningEstimate | null }) | null;
+  if (!stored) return null;
+  if (appliedRevisionId(mission) === mission.planRevisionId) return { completeness: stored.completeness, pricedPortion: stored.pricedPortion };
+  return stored.running ?? null;
 }

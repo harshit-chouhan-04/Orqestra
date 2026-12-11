@@ -2,8 +2,8 @@
 
 Status: decisions approved by the board on 2026-12-08. Phase 0 spikes done on
 2026-12-11 on branch `orqestra/missions-m3` (see "Phase 0 results"). Slices 2
-(rework), 3 (change requests and revisions) and 4 (follow-up rounds) are built;
-see "Implementation notes".
+(rework), 3 (change requests and revisions), 4 (follow-up rounds), 5
+(Strategist protocol) and 6 (UI) are built; see "Implementation notes".
 Builds on M1 (`doc/plans/2026-12-07-orqestra-missions-m1.md`) and M2
 (`doc/plans/2026-12-08-orqestra-missions-m2.md`), both merged to `master`.
 
@@ -277,13 +277,21 @@ Found or decided while building M3. Each is covered by
 - **Slice 4: rounds list.** `rounds` is the round's own ancestry, then its
   latest follow-ups. A cancelled follow-up drops out of the list once a newer
   follow-up of the same parent exists, unless it is the round being viewed.
-- **Open: credits per round.** `creditsUsedMicro` counts credits for the whole
-  project, so a follow-up round shows the earlier rounds' credits too. Slice 6
-  should decide whether the request page wants per-round or per-request credits.
-- **Open: no way back to the old plan.** A mission whose revision keeps being
-  rejected stops as `plan_rejection_limit`. Retry revises again. There is no
-  action that drops the change request and returns to `executing` on the old
-  plan; only Cancel ends it. Slice 6 should decide whether the board needs one.
+- **Decided in slice 6: credits per request.** `creditsUsedMicro` counts
+  credits for the whole project, so every round shows the request's total. The
+  request page labels it "across all rounds" once there is more than one round.
+- **Decided in slice 6: no way back to the old plan in M3.** A mission whose
+  revision keeps being rejected stops as `plan_rejection_limit`; Retry revises
+  again and Cancel ends it. Dropping the change request and returning to the
+  old plan is listed under "Not in M3".
+- **Slice 6: the extra cost.** A replan proposal stores the running plan's
+  estimate on its own estimate (`running`), so the view can show the revised
+  plan's estimate minus the running plan's (`revision.extraCents`) without a new
+  column. It is null unless both estimates are complete. Launch suggests the
+  current budget plus the extra high bound (`suggestedRevisionBudgetCents`).
+- **Slice 6: rework in the view.** A check's rework round is stored on the
+  check node. The view also gives it to the steps the check verifies, because
+  that is the work a person sees being redone.
 
 ## Slices
 
@@ -320,6 +328,7 @@ Each slice is a commit with its tests. Tests go in
 - Rework of work whose downstream tasks have started (stops for a person).
 - Stopping running work during a re-plan.
 - Changing a hired agent's model or adapter.
+- Dropping a change request to go back to the old plan (decided in slice 6).
 - A batch hire approval, mission export, publishing outside Paperclip,
   attachments, model choice through AI connection bindings, and a billing
   check after a run. See the proposed M4 and M5 below.

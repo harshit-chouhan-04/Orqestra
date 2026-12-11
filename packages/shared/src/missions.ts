@@ -568,6 +568,24 @@ export interface MissionNodeView {
   identifier: string | null;
   status: string | null;
   assigneeAgentId: string | null;
+  /** M3: times a failed check sent this step back; 0 when it was never redone. */
+  reworkRound: number;
+}
+
+/** M3 decision 8: what an approved or proposed revision changes in the running plan. */
+export interface MissionRevisionView {
+  /** Steps that stay as they are. */
+  keptCount: number;
+  changed: Array<{ nodeKey: string; title: string }>;
+  added: Array<{ nodeKey: string; title: string }>;
+  removed: Array<{ nodeKey: string; title: string }>;
+  newRoles: Array<{ roleKey: string; title: string }>;
+  droppedRoles: Array<{ roleKey: string; title: string }>;
+  /**
+   * The revised plan's estimate minus the running plan's, per bound. Null when
+   * either estimate is not complete. A bound can be negative.
+   */
+  extraCents: MissionCentsRange | null;
 }
 
 export interface MissionExecutionView {
@@ -629,6 +647,12 @@ export interface MissionView extends MissionSummary {
   replans: { count: number; max: number };
   /** M3: an approved revision waits to be applied with Launch. */
   revisionPending: boolean;
+  /** M3: the change request action is available. */
+  canRequestChanges: boolean;
+  /** M3: the rework limit per step. */
+  rework: { max: number };
+  /** M3: the difference a revision makes, while it waits for approval or to be applied. */
+  revision: MissionRevisionView | null;
 }
 
 export interface MissionContext {
@@ -680,4 +704,15 @@ export interface MissionRevisionContext {
   /** Roles already staffed: a revision keeps their kind and staffing. */
   staffedRoleKeys: string[];
   execution: { budgetCents: number; spentCents: string };
+}
+
+/**
+ * M3: the execution budget Launch suggests when it applies a revision: the
+ * current budget plus the revision's extra estimate (high bound), when known.
+ * The budget is a total for the mission, spend so far included.
+ */
+export function suggestedRevisionBudgetCents(mission: Pick<MissionView, "execution" | "revision">): number {
+  const current = mission.execution?.budgetCents ?? 0;
+  const extra = mission.revision?.extraCents?.highCents ?? 0;
+  return current + Math.max(0, extra);
 }

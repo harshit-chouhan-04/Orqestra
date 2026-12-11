@@ -1,7 +1,7 @@
 import { useId, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Play } from "lucide-react";
-import type { MissionView } from "@paperclipai/shared";
+import { suggestedRevisionBudgetCents, type MissionView } from "@paperclipai/shared";
 import { missionsApi } from "../api/missions";
 import { ApiError } from "../api/client";
 import { queryKeys } from "../lib/queryKeys";
@@ -40,6 +40,14 @@ export function needsCostAcknowledgement(mission: Pick<MissionView, "estimate">)
   return mission.estimate?.completeness !== "complete";
 }
 
+/** M3: the revision's extra cost in words. */
+export function extraText(mission: Pick<MissionView, "revision">): string {
+  const extra = mission.revision?.extraCents;
+  if (!extra) return "The extra cost isn't known in advance.";
+  if (extra.highCents <= 0) return "The changes are not expected to cost more.";
+  return `The changes are estimated to add ${money(Math.max(0, extra.lowCents))} to ${money(extra.highCents)}.`;
+}
+
 function errorText(error: unknown): string {
   return error instanceof ApiError || error instanceof Error ? error.message : "Something went wrong. Try again.";
 }
@@ -53,14 +61,16 @@ export function StartWorkDialog({ mission }: { mission: MissionView }) {
   const queryClient = useQueryClient();
   const fieldId = useId();
   const [open, setOpen] = useState(false);
-  const suggested = suggestedLimitCents(mission);
+  const revision = mission.revisionPending;
+  const suggested = revision ? suggestedRevisionBudgetCents(mission) : suggestedLimitCents(mission);
   const [dollars, setDollars] = useState(() => (suggested > 0 ? (suggested / 100).toFixed(2) : ""));
   const [acknowledged, setAcknowledged] = useState(false);
   const cents = parseDollars(dollars);
   const error = limitError(cents, mission.executionBudgetCapCents);
   const needsAck = needsCostAcknowledgement(mission);
   const uncounted = uncountedSpecialists(mission);
-  const newMembers = mission.plan?.newHireCount ?? 0;
+  // A revision adds only the roles it introduces; the rest are already on the team.
+  const newMembers = revision ? mission.revision?.newRoles.length ?? 0 : mission.plan?.newHireCount ?? 0;
   const estimate = estimateText(mission.estimate);
   const titleFor = (roleKey: string) => mission.plan?.roles.find((role) => role.roleKey === roleKey)?.title;
 
@@ -97,7 +107,7 @@ export function StartWorkDialog({ mission }: { mission: MissionView }) {
     <AlertDialog open={open} onOpenChange={(next) => { if (!launch.isPending) setOpen(next); }}>
       <Button variant="orq" size="lg" className="min-h-11" onClick={() => setOpen(true)}>
         <Play aria-hidden="true" />
-        Start work
+        {revision ? "Apply the changes" : "Start work"}
       </Button>
       <AlertDialogContent>
         <form
@@ -108,11 +118,13 @@ export function StartWorkDialog({ mission }: { mission: MissionView }) {
           }}
         >
           <AlertDialogHeader>
-            <AlertDialogTitle>Start work on this request?</AlertDialogTitle>
+            <AlertDialogTitle>{revision ? "Apply the changes to this request?" : "Start work on this request?"}</AlertDialogTitle>
             <AlertDialogDescription>
-              {estimate.range
-                ? <>The plan is estimated at <span className="font-mono">{estimate.range}</span>{estimate.partial ? " for the parts with a known price" : ""}.</>
-                : "There is no price estimate for this plan."}
+              {revision
+                ? <>Your team switches to the updated plan. {extraText(mission)} The limit below is for the whole request, including what it has spent so far.</>
+                : estimate.range
+                  ? <>The plan is estimated at <span className="font-mono">{estimate.range}</span>{estimate.partial ? " for the parts with a known price" : ""}.</>
+                  : "There is no price estimate for this plan."}
             </AlertDialogDescription>
           </AlertDialogHeader>
 
@@ -161,7 +173,7 @@ export function StartWorkDialog({ mission }: { mission: MissionView }) {
           <AlertDialogFooter>
             <AlertDialogCancel disabled={launch.isPending}>Not yet</AlertDialogCancel>
             <Button type="submit" variant="orq" disabled={!canStart}>
-              {launch.isPending ? "Starting…" : "Start work"}
+              {launch.isPending ? (revision ? "Applying…" : "Starting…") : (revision ? "Apply changes" : "Start work")}
             </Button>
           </AlertDialogFooter>
         </form>

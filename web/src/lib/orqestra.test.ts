@@ -26,7 +26,8 @@ import { requestResults } from "./results";
 import { deleteDraft, readDrafts, saveDraft } from "./drafts";
 import { DISCOVER_CATEGORIES } from "./discover";
 import { requestPromptError } from "../components/RequestComposer";
-import { limitError, needsCostAcknowledgement, uncountedSpecialists } from "../components/StartWorkDialog";
+import { extraText, limitError, needsCostAcknowledgement, uncountedSpecialists } from "../components/StartWorkDialog";
+import { reworkText } from "../components/WorkProgress";
 import { groupRequests } from "../pages/OrqestraWork";
 import { spendingOverride } from "../pages/OrqestraSettings";
 import { memberDisplay, memberMissionId } from "../pages/OrqestraTeam";
@@ -351,5 +352,21 @@ describe("pages", () => {
     for (const category of DISCOVER_CATEGORIES) {
       if (category.key !== "custom") expect(category.prompts.length).toBeGreaterThan(0);
     }
+  });
+});
+
+describe("changes to a running request (M3)", () => {
+  it("says what a revision adds to the cost, or that it is unknown", () => {
+    expect(extraText({ revision: null })).toBe("The extra cost isn't known in advance.");
+    const revision = (lowCents: number, expectedCents: number, highCents: number) => ({ revision: {
+      keptCount: 1, changed: [], added: [], removed: [], newRoles: [], droppedRoles: [], extraCents: { lowCents, expectedCents, highCents } } });
+    expect(extraText(revision(150, 300, 600))).toBe("The changes are estimated to add $1.50 to $6.00.");
+    expect(extraText(revision(-200, 50, 300))).toBe("The changes are estimated to add $0.00 to $3.00.");
+    expect(extraText(revision(-500, -300, -100))).toBe("The changes are not expected to cost more.");
+  });
+
+  it("names the rework round on the work being fixed and on the check", () => {
+    expect(reworkText("production", 1, 2)).toBe("Being fixed after a check (round 1 of 2)");
+    expect(reworkText("verification", 2, 2)).toBe("Checking again after a fix (round 2 of 2)");
   });
 });

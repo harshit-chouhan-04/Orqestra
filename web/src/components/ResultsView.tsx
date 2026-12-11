@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { AlertTriangle, CheckCircle2, Copy, Download, ExternalLink, FileText, MessageSquarePlus, ShieldCheck } from "lucide-react";
+import { AlertTriangle, ArrowRight, CheckCircle2, Copy, Download, ExternalLink, FileText, MessageSquarePlus, ShieldCheck } from "lucide-react";
 import type { CompanyArtifact, MissionBrief, MissionView } from "@paperclipai/shared";
 import { artifactsApi } from "../api/artifacts";
 import { queryKeys } from "../lib/queryKeys";
@@ -99,6 +99,8 @@ export function ResultsView({ mission, brief, plan, report }: { mission: Mission
   const notDone = results.deliverables.filter((entry) => entry.state !== "done");
   const caveats = spendCaveats(mission);
   const completed = mission.phase === "completed";
+  // A later round of this request, if one was started.
+  const nextRound = mission.rounds.find((round) => round.round === mission.round + 1) ?? null;
 
   return (
     <div className="space-y-10">
@@ -114,19 +116,32 @@ export function ResultsView({ mission, brief, plan, report }: { mission: Mission
               <FileText aria-hidden="true" />{reportOpen ? "Hide the full report" : "Read the full report"}
             </Button>
           ) : null}
-          <Button
-            variant="outline"
-            className="min-h-11"
-            onClick={() => navigate("/", { state: { prompt: "", followUpOf: { id: mission.id, title: mission.title } } })}
-          >
-            <MessageSquarePlus aria-hidden="true" />
-            Ask for changes
-          </Button>
+          {nextRound ? (
+            <Button variant="outline" className="min-h-11" onClick={() => navigate(`/work/${nextRound.id}`)}>
+              <ArrowRight aria-hidden="true" />
+              Go to round {nextRound.round}
+            </Button>
+          ) : (
+            <Button
+              variant="outline"
+              className="min-h-11"
+              onClick={() => navigate("/", { state: { prompt: "", ...(completed ? { followUpOf: { id: mission.id, title: mission.title } } : {}) } })}
+            >
+              <MessageSquarePlus aria-hidden="true" />
+              {completed ? "Ask for changes" : "Send a new request"}
+            </Button>
+          )}
         </div>
         {report && reportOpen ? (
           <div className="orq-reading max-h-[32rem] overflow-y-auto whitespace-pre-wrap rounded-xl border border-orq-border bg-orq-raised p-4 text-base text-orq-ink">{report}</div>
         ) : null}
-        <p className="text-sm text-orq-ink-muted">Asking for changes starts a new request that builds on this one. It gets its own plan and estimate.</p>
+        {!nextRound ? (
+          <p className="text-sm text-orq-ink-muted">
+            {completed
+              ? "Asking for changes starts a new round of this request. Your team builds on these results, with its own plan and estimate."
+              : "A new request starts from scratch, with its own plan and estimate."}
+          </p>
+        ) : null}
       </section>
 
       <Section title="Files">
@@ -184,7 +199,7 @@ export function ResultsView({ mission, brief, plan, report }: { mission: Mission
           <span className="text-orq-ink-muted"> in total, planning included</span>
         </p>
         {mission.creditsUsedMicro !== null ? (
-          <p className="text-sm text-orq-ink">{creditsUsedText(mission.creditsUsedMicro)} from your workspace's balance.</p>
+          <p className="text-sm text-orq-ink">{creditsUsedText(mission.creditsUsedMicro, mission.rounds.length)} from your workspace's balance.</p>
         ) : null}
         <ul className="space-y-1 text-sm text-orq-ink-muted">
           <li>Costs covered by a subscription are not included.</li>

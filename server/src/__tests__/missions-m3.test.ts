@@ -110,6 +110,10 @@ const support = await getEmbeddedPostgresTestSupport();
     expect(await issueRow(ids.build!)).toMatchObject({ status: "todo", completedAt: null });
     expect(await issueRow(ids.check!)).toMatchObject({ status: "blocked" });
     expect(await reworkRound(mission.id, "check")).toBe(1);
+    // The view marks the check and the work it sent back with the round, and gives the limit.
+    const reworking = await missionsModule.get(companyId, mission.id);
+    expect(reworking.rework).toEqual({ max: 2 });
+    expect(reworking.nodes.map((entry) => [entry.nodeKey, entry.reworkRound])).toEqual(expect.arrayContaining([["build", 1], ["check", 1], ["plan", 0]]));
 
     const buildComments = await commentsOn(ids.build!);
     expect(buildComments.at(-1)).toMatchObject({ authorType: "system" });
@@ -227,6 +231,7 @@ const support = await getEmbeddedPostgresTestSupport();
       await expect(missionsModule.requestChanges({ companyId, missionId: mission.id, expectedPhaseVersion: executing.phaseVersion - 1, text: "x", userId: "local-board" }))
         .rejects.toMatchObject({ code: "mission_version_conflict" });
 
+      expect(executing).toMatchObject({ canRequestChanges: true, revision: null });
       const asked = await missionsModule.requestChanges({ companyId, missionId: mission.id, expectedPhaseVersion: executing.phaseVersion,
         text: "Add a docs page and drop the extra step", userId: "local-board" });
       expect(asked).toMatchObject({ phase: "replanning", changeRequest: "Add a docs page and drop the extra step", replans: { count: 1, max: 3 } });
@@ -252,12 +257,31 @@ const support = await getEmbeddedPostgresTestSupport();
       expect(await submit()).toMatchObject({ status: "accepted" });
 
       const approved = await approveRevision(setup);
-      expect(approved).toMatchObject({ phase: "approved", revisionPending: true, launchBlockers: [] });
+      expect(approved).toMatchObject({ phase: "approved", revisionPending: true, launchBlockers: [], canRequestChanges: false });
+      // The board sees what the revision changes.
+      expect(approved.revision).toMatchObject({
+        keptCount: 2,
+        changed: [{ nodeKey: "build", title: expect.any(String) }],
+        added: [{ nodeKey: "docs", title: expect.any(String) }],
+        removed: [{ nodeKey: "extra", title: expect.any(String) }],
+        newRoles: [{ roleKey: "writer", title: expect.any(String) }],
+        droppedRoles: [],
+        // The fixture's estimates are partial: the extra cost is unknown.
+        extraCents: null,
+      });
+      // With complete estimates, the extra cost is the revised plan's minus the running plan's.
+      const [row] = await db.select({ estimate: missions.estimate }).from(missions).where(eq(missions.id, mission.id));
+      const storedEstimate = row!.estimate as Record<string, unknown> & { running: unknown };
+      expect(storedEstimate.running).toMatchObject({ completeness: "partial" });
+      await db.update(missions).set({ estimate: { ...storedEstimate, completeness: "complete", pricedPortion: { lowCents: 300, expectedCents: 500, highCents: 900 },
+        running: { completeness: "complete", pricedPortion: { lowCents: 100, expectedCents: 200, highCents: 400 } } } }).where(eq(missions.id, mission.id));
+      expect((await viewOf(setup)).revision!.extraCents).toEqual({ lowCents: 200, expectedCents: 300, highCents: 500 });
+      await db.update(missions).set({ estimate: storedEstimate }).where(eq(missions.id, mission.id));
       // Approving spends nothing and changes no task.
       expect((await issueRow(ids.extra!)).status).not.toBe("cancelled");
 
       const applied = await missionsModule.launch(fixtures.launchInput(companyId, approved, { executionBudgetCents: 3_000 }));
-      expect(applied).toMatchObject({ phase: "staffing", revisionPending: false, changeRequest: null });
+      expect(applied).toMatchObject({ phase: "staffing", revisionPending: false, changeRequest: null, revision: null });
       expect((await issueRow(ids.extra!)).status).toBe("cancelled");
       expect((await issueRow(ids.build!)).description).toContain("Build the page with a waitlist");
       const rows = await db.select().from(missionNodes).where(eq(missionNodes.missionId, mission.id));

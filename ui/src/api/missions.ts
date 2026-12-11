@@ -18,6 +18,9 @@ export const missionsApi = {
       expectedPhaseVersion,
       ...(planningBudgetCents !== undefined ? { planningBudgetCents } : {}),
     }),
+  /** M3: ask a launched mission for changes; the Strategist revises its plan. */
+  requestChanges: (companyId: string, missionId: string, expectedPhaseVersion: number, text: string) =>
+    api.post<MissionView>(`${base(companyId)}/${missionId}/changes`, { expectedPhaseVersion, text }),
   settings: (companyId: string) => api.get<MissionSettingsView>(`/companies/${companyId}/mission-settings`),
   updateSettings: (companyId: string, body: UpdateMissionSettings) =>
     api.put<MissionSettingsView>(`/companies/${companyId}/mission-settings`, body),
