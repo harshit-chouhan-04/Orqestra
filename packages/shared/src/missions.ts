@@ -412,6 +412,8 @@ export const createMissionSchema = z.object({
   ]).optional(),
   /** M3: a follow-up round of a completed mission, in the same project. */
   parentMissionId: z.string().uuid().optional(),
+  /** M4: the sender's draft this request was written in; it is deleted with the create. */
+  draftId: z.string().uuid().optional(),
   planningBudgetCents: cents(1_000_000).optional(),
   executionBudgetCapCents: cents(100_000_000).optional(),
   constraints: z.array(shortText(1000)).max(20).optional(),
@@ -420,6 +422,26 @@ export const createMissionSchema = z.object({
   path: ["project"],
 });
 export type CreateMission = z.infer<typeof createMissionSchema>;
+
+/** M4: how many unsent drafts one person keeps in one company. */
+export const MISSION_DRAFT_LIMIT = 50;
+
+/** M4: an unsent request, private to the person who wrote it. */
+export interface MissionDraft {
+  id: string;
+  prompt: string;
+  /** Set when the draft is a follow-up round of this mission. */
+  parentMissionId: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** M4: autosave of one draft. The id comes from the client, so a retried save changes nothing. */
+export const saveMissionDraftSchema = z.object({
+  prompt: z.string().trim().min(1).max(MISSION_PROMPT_MAX_LENGTH),
+  parentMissionId: z.string().uuid().nullable().optional(),
+}).strict();
+export type SaveMissionDraft = z.infer<typeof saveMissionDraftSchema>;
 
 export const missionBriefProposalSchema = z.object({
   stepSequence: z.number().int().min(1),

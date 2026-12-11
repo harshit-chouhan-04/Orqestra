@@ -144,6 +144,8 @@ export async function createMission(
       nextCheckAt: input.now,
     });
     const patched = policyId ? await tx.compareAndSet(mission.id, mission.phaseVersion, { projectBudgetPolicyId: policyId }, input.now) : mission;
+    // M4: the sender's draft became this request. Someone else's draft, or none, is left alone.
+    const draftDeleted = body.draftId && input.userId ? await tx.deleteDraft(companyId, input.userId, body.draftId) : false;
     await tx.logActivity({
       companyId,
       actor: { type: "user", id: input.userId ?? "board" },
@@ -151,7 +153,8 @@ export async function createMission(
       entity: { type: "mission", id: missionId },
       issueId: rootIssue.id,
       details: { projectId, projectMode: mission.projectMode, planningBudgetCents: budget.cents, strategistAgentId: strategist.agentId,
-        ...(followUp ? { parentMissionId: followUp.parentMissionId, round: followUp.round } : {}) },
+        ...(followUp ? { parentMissionId: followUp.parentMissionId, round: followUp.round } : {}),
+        ...(draftDeleted ? { draftId: body.draftId } : {}) },
     });
     await tx.notify(companyId, missionId);
     return { mission: patched ?? mission, replayed: false };

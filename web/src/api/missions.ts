@@ -1,4 +1,4 @@
-import type { CreateMission, MissionListPage, MissionListQuery, MissionSettingsView, MissionView, UpdateMissionSettings } from "@paperclipai/shared";
+import type { CreateMission, MissionDraft, MissionListPage, MissionListQuery, MissionSettingsView, MissionView, SaveMissionDraft, UpdateMissionSettings } from "@paperclipai/shared";
 import { api } from "./client";
 
 const base = (companyId: string) => `/companies/${companyId}/missions`;
@@ -30,6 +30,12 @@ export const missionsApi = {
   /** M3: ask a launched mission for changes; the Strategist revises its plan. */
   requestChanges: (companyId: string, missionId: string, expectedPhaseVersion: number, text: string) =>
     api.post<MissionView>(`${base(companyId)}/${missionId}/changes`, { expectedPhaseVersion, text }),
+  /** M4: the signed-in person's unsent requests, newest first. */
+  drafts: (companyId: string) => api.get<MissionDraft[]>(`/companies/${companyId}/mission-drafts`),
+  /** M4: creates or updates a draft by the id the page made. */
+  saveDraft: (companyId: string, draftId: string, body: SaveMissionDraft) =>
+    api.put<MissionDraft>(`/companies/${companyId}/mission-drafts/${draftId}`, body),
+  deleteDraft: (companyId: string, draftId: string) => api.delete<void>(`/companies/${companyId}/mission-drafts/${draftId}`),
   settings: (companyId: string) => api.get<MissionSettingsView>(`/companies/${companyId}/mission-settings`),
   updateSettings: (companyId: string, body: UpdateMissionSettings) =>
     api.put<MissionSettingsView>(`/companies/${companyId}/mission-settings`, body),

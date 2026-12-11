@@ -163,6 +163,12 @@ function bindPorts(db: Db, publications: ActivityPublication[] | undefined): Mis
     lockMission: (id) => store.lock(id),
     listMissionPage: (companyId, query) => store.listPage(companyId, query) as never,
     countMissionStates: (companyId, q) => store.countStates(companyId, q),
+    listDrafts: (companyId, userId) => store.listDrafts(companyId, userId),
+    getDraft: (companyId, draftId) => store.getDraft(companyId, draftId),
+    countDrafts: (companyId, userId) => store.countDrafts(companyId, userId),
+    insertDraft: ({ now, ...values }) => store.insertDraft({ ...values, createdAt: now, updatedAt: now }),
+    updateDraft: (companyId, userId, draftId, patch) => store.updateDraft(companyId, userId, draftId, patch),
+    deleteDraft: (companyId, userId, draftId) => store.deleteDraft(companyId, userId, draftId),
     async missionDigestFacts(companyId, page) {
       const facts = new Map<string, MissionDigestFacts>();
       if (!page.length) return facts;

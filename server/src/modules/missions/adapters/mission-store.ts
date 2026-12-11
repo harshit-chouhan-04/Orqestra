@@ -1,6 +1,6 @@
 import { and, asc, desc, eq, inArray, isNotNull, lte, notInArray, sql } from "drizzle-orm";
 import { MISSION_STEPS } from "@paperclipai/shared";
-import { companyMissionSettings, missionNodes, missionProposals, missionRoles, missions, type Db } from "@paperclipai/db";
+import { companyMissionSettings, missionDrafts, missionNodes, missionProposals, missionRoles, missions, type Db } from "@paperclipai/db";
 import { MISSION_TERMINAL_PHASES, type MissionListState } from "@paperclipai/shared";
 
 export type MissionRow = typeof missions.$inferSelect;
@@ -9,7 +9,8 @@ export type MissionPatch = Partial<Omit<MissionInsert, "id" | "companyId" | "cre
 export type MissionProposalRow = typeof missionProposals.$inferSelect;
 export type MissionRoleRow = typeof missionRoles.$inferSelect;
 export type MissionNodeRow = typeof missionNodes.$inferSelect;
-type Client = Pick<Db, "select" | "insert" | "update" | "execute">;
+export type MissionDraftRow = typeof missionDrafts.$inferSelect;
+type Client = Pick<Db, "select" | "insert" | "update" | "delete" | "execute">;
 
 const terminal = [...MISSION_TERMINAL_PHASES];
 const stopped = ["cancelled", "failed"];
@@ -81,6 +82,45 @@ export function missionStore(db: Client) {
       const counts: Record<MissionListState, number> = { active: 0, completed: 0, stopped: 0 };
       for (const row of rows) counts[listStateOf(row.phase)] += Number(row.count);
       return counts;
+    },
+
+    /** M4: a person's drafts, newest first. */
+    async listDrafts(companyId: string, userId: string): Promise<MissionDraftRow[]> {
+      return db.select().from(missionDrafts)
+        .where(and(eq(missionDrafts.companyId, companyId), eq(missionDrafts.userId, userId)))
+        .orderBy(desc(missionDrafts.updatedAt), desc(missionDrafts.id));
+    },
+
+    async getDraft(companyId: string, draftId: string): Promise<MissionDraftRow | null> {
+      const [row] = await db.select().from(missionDrafts)
+        .where(and(eq(missionDrafts.companyId, companyId), eq(missionDrafts.id, draftId)));
+      return row ?? null;
+    },
+
+    async countDrafts(companyId: string, userId: string): Promise<number> {
+      const [row] = await db.select({ count: sql<number>`count(*)::integer` }).from(missionDrafts)
+        .where(and(eq(missionDrafts.companyId, companyId), eq(missionDrafts.userId, userId)));
+      return Number(row?.count ?? 0);
+    },
+
+    /** Inserts a new draft; null when the id is already taken, in any company. */
+    async insertDraft(values: typeof missionDrafts.$inferInsert): Promise<MissionDraftRow | null> {
+      const [row] = await db.insert(missionDrafts).values(values).onConflictDoNothing({ target: missionDrafts.id }).returning();
+      return row ?? null;
+    },
+
+    async updateDraft(companyId: string, userId: string, draftId: string, patch: { prompt: string; parentMissionId: string | null; updatedAt: Date }): Promise<MissionDraftRow | null> {
+      const [row] = await db.update(missionDrafts).set(patch)
+        .where(and(eq(missionDrafts.companyId, companyId), eq(missionDrafts.userId, userId), eq(missionDrafts.id, draftId)))
+        .returning();
+      return row ?? null;
+    },
+
+    async deleteDraft(companyId: string, userId: string, draftId: string): Promise<boolean> {
+      const rows = await db.delete(missionDrafts)
+        .where(and(eq(missionDrafts.companyId, companyId), eq(missionDrafts.userId, userId), eq(missionDrafts.id, draftId)))
+        .returning({ id: missionDrafts.id });
+      return rows.length > 0;
     },
 
     async followUps(companyId: string, parentMissionId: string): Promise<MissionRow[]> {

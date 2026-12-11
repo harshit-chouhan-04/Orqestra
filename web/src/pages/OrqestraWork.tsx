@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
-import { useInfiniteQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { FileText, Search, Trash2 } from "lucide-react";
 import type { MissionListState, MissionSummary } from "@paperclipai/shared";
 import { missionsApi } from "../api/missions";
 import { useWorkspace } from "../context/WorkspaceContext";
 import { queryKeys } from "../lib/queryKeys";
 import { timeAgo } from "../lib/timeAgo";
-import { deleteDraft, readDrafts, type RequestDraft } from "../lib/drafts";
+import { keepBrowserDrafts, readBrowserDrafts, type BrowserDraft } from "../lib/drafts";
 import { requestStatus, sortRequests, type RequestStatus } from "../lib/status";
 import { Link } from "react-router-dom";
 import { Input } from "@paperclipai/ui-kit/input";
@@ -67,26 +67,74 @@ function useSettled(value: string) {
   return settled;
 }
 
+/**
+ * Drafts this browser kept before they moved to the server (M4): saved to the
+ * server once, then removed here. A draft that fails to save stays for next time.
+ */
+function useBrowserDraftImport(companyId: string) {
+  const queryClient = useQueryClient();
+  useEffect(() => {
+    const local = readBrowserDrafts(companyId);
+    if (!local.length) return;
+    let cancelled = false;
+    void (async () => {
+      const kept: BrowserDraft[] = [];
+      for (const draft of local) {
+        try {
+          await missionsApi.saveDraft(companyId, draft.id, { prompt: draft.prompt.trim() });
+        } catch {
+          kept.push(draft);
+        }
+      }
+      keepBrowserDrafts(companyId, kept);
+      if (!cancelled) void queryClient.invalidateQueries({ queryKey: queryKeys.missions.drafts(companyId) });
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [companyId, queryClient]);
+}
+
 function DraftList({ companyId }: { companyId: string }) {
-  const [drafts, setDrafts] = useState<RequestDraft[]>(() => readDrafts(companyId));
-  if (!drafts.length) return <p className="py-8 text-base text-orq-ink-muted">No drafts. Requests you start typing but don't send are kept here, on this device.</p>;
+  const queryClient = useQueryClient();
+  const draftsQuery = useQuery({ queryKey: queryKeys.missions.drafts(companyId), queryFn: () => missionsApi.drafts(companyId) });
+  const view = useQueryView(draftsQuery);
+  const remove = useMutation({
+    mutationFn: (draftId: string) => missionsApi.deleteDraft(companyId, draftId),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: queryKeys.missions.drafts(companyId) }),
+  });
+
+  if (view.kind === "error") return <QueryErrorState error={view.error} action="load your drafts" onRetry={view.retry} retrying={view.isFetching} />;
+  if (!draftsQuery.data) return <Skeleton className="h-20 rounded-xl" />;
+  const drafts = draftsQuery.data.filter((draft) => !(remove.isPending && remove.variables === draft.id));
+  if (!drafts.length) return <p className="py-8 text-base text-orq-ink-muted">No drafts. Requests you start typing but don't send are kept here.</p>;
   return (
     <div className="space-y-3">
-      <p className="text-sm text-orq-ink-muted">Saved on this device only.</p>
+      {remove.isError ? (
+        <p role="alert" className="rounded-lg bg-orq-danger-soft px-3 py-2 text-sm text-orq-danger">That draft wasn't deleted. Try again.</p>
+      ) : null}
       <ul className="space-y-3">
         {drafts.map((draft) => (
           <li key={draft.id} className="flex items-start gap-3 rounded-xl border border-orq-border bg-orq-raised p-4">
             <FileText className="mt-0.5 size-5 shrink-0 text-orq-ink-muted" aria-hidden="true" />
-            <Link to="/" state={{ prompt: draft.prompt, draftId: draft.id }} className="orq-focus min-w-0 flex-1 rounded-md">
+            <Link
+              to="/"
+              state={{
+                prompt: draft.prompt,
+                draftId: draft.id,
+                ...(draft.parentMissionId ? { followUpOf: { id: draft.parentMissionId, title: "your earlier request" } } : {}),
+              }}
+              className="orq-focus min-w-0 flex-1 rounded-md"
+            >
               <p className="line-clamp-2 text-base text-orq-ink">{draft.prompt}</p>
-              <p className="text-sm text-orq-ink-muted">Edited {timeAgo(draft.updatedAt)}</p>
+              <p className="text-sm text-orq-ink-muted">{draft.parentMissionId ? "Follow-up · " : ""}Edited {timeAgo(draft.updatedAt)}</p>
             </Link>
             <Button
               size="icon"
               variant="ghost"
               className="size-11 shrink-0"
-              aria-label="Delete draft"
-              onClick={() => setDrafts(deleteDraft(companyId, draft.id))}
+              aria-label={`Delete draft: ${draft.prompt.slice(0, 60)}`}
+              onClick={() => remove.mutate(draft.id)}
             >
               <Trash2 aria-hidden="true" />
             </Button>
@@ -114,6 +162,7 @@ function WorkLists({ companyId }: { companyId: string }) {
   const active = useRequestPages(companyId, "active", q);
   const completed = useRequestPages(companyId, "completed", q);
   const stopped = useRequestPages(companyId, "stopped", q);
+  useBrowserDraftImport(companyId);
   // Needs you and In progress split the active requests in the browser, so every active page is read.
   useEffect(() => {
     if (active.hasNextPage && !active.isFetchingNextPage) void active.fetchNextPage();

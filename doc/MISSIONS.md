@@ -231,7 +231,13 @@ project (files with Open and Download). Nothing here is new backend behavior:
 - "Ask for changes" sends a change request while work runs or is stopped, and
   starts a follow-up round of the request once it is done (see "Board pages for
   M3"). Finished steps are never changed in place.
-- Drafts live in the browser (`localStorage`), and the UI says so.
+- Drafts live on the server (M4), private to the person who wrote them:
+  `GET /companies/:id/mission-drafts`, and `PUT` or `DELETE
+  /companies/:id/mission-drafts/:draftId` with an id the page makes. The
+  composer saves 600 ms after the last keystroke; an emptied box deletes the
+  draft, and sending the request with `draftId` deletes it with the create.
+  At most 50 per person per company. Drafts kept in a browser before M4 move
+  to the server the first time My Work opens.
 - The list API (`GET /companies/:id/missions`) returns a page of requests,
   newest first, each with a `digest`: the open interaction, waiting hires,
   budget pause, stop and requirement codes, step and team counts, and spend

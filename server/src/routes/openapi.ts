@@ -24,7 +24,7 @@ import { slackTestMessageSchema, slackTestMessageResultSchema, slackManagerAutho
 import { experimentalApiMetadata } from "./experimental-api-metadata.js";
 import { LINK_PREVIEW_BATCH_LIMIT, ATTENTION_SOURCE_KINDS } from "@paperclipai/shared";
 import { creditAdjustmentSchema, createDesignerConversationSchema, renameDesignerConversationSchema, sendDesignerMessageSchema } from "@paperclipai/shared";
-import { cancelMissionSchema, createMissionSchema, launchMissionSchema, missionBriefProposalSchema, missionChangeRequestSchema, missionListQuerySchema, missionPhaseCommandSchema, missionPlanProposalSchema, resumeMissionSchema, updateMissionSettingsSchema } from "@paperclipai/shared";
+import { cancelMissionSchema, createMissionSchema, launchMissionSchema, missionBriefProposalSchema, missionChangeRequestSchema, missionListQuerySchema, missionPhaseCommandSchema, missionPlanProposalSchema, resumeMissionSchema, saveMissionDraftSchema, updateMissionSettingsSchema } from "@paperclipai/shared";
 import { agentCaseHandoffSchema, caseWorkflowDocumentTextSchema, doneCaseHandoffSchema, createWorkflowSchema, updateWorkflowSchema, listWorkflowsSchema, readWorkflowQuerySchema } from "@paperclipai/shared";
 import {
   experimentalApiDocs,
@@ -8453,6 +8453,39 @@ registry.registerPath({
   description: `A page of missions, newest first, each with a status digest. Pass the returned nextCursor as cursor for the next page. state filters by active, completed or stopped; q matches the title. counts gives the missions in each state with the same q. ${MISSIONS_OFF}`,
   request: { params: missionCompanyParams, query: missionListQuerySchema },
   responses: { 200: r.ok(), 400: r.badRequest, 401: r.unauthorized, 403: r.forbidden, 404: r.notFound, 422: r.unprocessable },
+});
+
+const missionDraftParams = z.object({ companyId: z.string(), draftId: z.string().uuid() });
+const DRAFTS_PRIVATE = "Drafts are private to the signed-in person who wrote them; agents and other people get 403 or 404.";
+
+registry.registerPath({
+  method: "get",
+  path: "/api/companies/{companyId}/mission-drafts",
+  tags: ["missions"],
+  summary: "List my mission drafts",
+  description: `The signed-in person's unsent requests, newest first. ${DRAFTS_PRIVATE} ${MISSIONS_OFF}`,
+  request: { params: missionCompanyParams },
+  responses: { 200: r.ok(), 401: r.unauthorized, 403: r.forbidden, 404: r.notFound },
+});
+
+registry.registerPath({
+  method: "put",
+  path: "/api/companies/{companyId}/mission-drafts/{draftId}",
+  tags: ["missions"],
+  summary: "Save a mission draft",
+  description: `Creates or updates a draft by its client-made id, so autosave can retry. 409 when the person already keeps the most drafts allowed (MISSION_DRAFT_LIMIT). Sending a mission with draftId deletes the draft. ${DRAFTS_PRIVATE} ${MISSIONS_OFF}`,
+  request: { params: missionDraftParams, body: jsonBody(saveMissionDraftSchema) },
+  responses: { 200: r.ok(), 400: r.badRequest, 401: r.unauthorized, 403: r.forbidden, 404: r.notFound, 409: r.conflict },
+});
+
+registry.registerPath({
+  method: "delete",
+  path: "/api/companies/{companyId}/mission-drafts/{draftId}",
+  tags: ["missions"],
+  summary: "Delete a mission draft",
+  description: `${DRAFTS_PRIVATE} ${MISSIONS_OFF}`,
+  request: { params: missionDraftParams },
+  responses: { 204: { description: "Draft deleted" }, 400: r.badRequest, 401: r.unauthorized, 403: r.forbidden, 404: r.notFound },
 });
 
 registry.registerPath({

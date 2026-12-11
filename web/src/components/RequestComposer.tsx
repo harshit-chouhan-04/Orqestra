@@ -7,7 +7,6 @@ import { ApiError } from "../api/client";
 import { queryKeys } from "../lib/queryKeys";
 import { createUuid } from "../lib/uuid";
 import { cn } from "../lib/utils";
-import { deleteDraft, saveDraft } from "../lib/drafts";
 import { parseDollars } from "../lib/spend";
 import { useNavigate } from "react-router-dom";
 import { Button } from "@paperclipai/ui-kit/button";
@@ -67,38 +66,70 @@ export function RequestComposer({
   const [idempotencyKey] = useState(() => `orqestra-${createUuid()}`);
   const followUpOf = seed?.followUpOf ?? null;
 
+  // Whether the server holds a draft with this id, and the save in flight, which a send waits for.
+  const draftSaved = useRef(Boolean(seed?.draftId));
+  const pendingSave = useRef<Promise<unknown>>(Promise.resolve());
+  const sending = useRef(false);
+  const [draftError, setDraftError] = useState<string | null>(null);
+
   useEffect(() => {
     if (!seed) return;
     setPrompt(seed.prompt);
     if (seed.draftId) {
       setDraftId(seed.draftId);
+      draftSaved.current = true;
       setEdited(true);
     }
     textareaRef.current?.focus();
   }, [seed]);
 
-  // Keep the unsent request on this device so a closed tab does not lose it.
+  // Keep the unsent request on the server (M4), so a closed tab or another device does not lose it.
   useEffect(() => {
     if (!edited) return;
     const handle = window.setTimeout(() => {
-      saveDraft(companyId, { id: draftId, prompt, updatedAt: new Date().toISOString() });
+      if (sending.current) return;
+      const text = prompt.trim();
+      if (!text && !draftSaved.current) return;
+      const save = text
+        ? missionsApi.saveDraft(companyId, draftId, { prompt: text, parentMissionId: followUpOf?.id ?? null }).then(() => {
+          draftSaved.current = true;
+        })
+        : missionsApi.deleteDraft(companyId, draftId).then(() => {
+          draftSaved.current = false;
+        });
+      pendingSave.current = save.then(
+        () => {
+          setDraftError(null);
+          void queryClient.invalidateQueries({ queryKey: queryKeys.missions.drafts(companyId) });
+        },
+        (failure: unknown) => setDraftError(errorText(failure)),
+      );
     }, 600);
     return () => window.clearTimeout(handle);
-  }, [companyId, draftId, prompt, edited]);
+  }, [companyId, draftId, prompt, edited, followUpOf?.id, queryClient]);
 
   const limitCents = limit.trim() ? parseDollars(limit) : null;
   const limitInvalid = limit.trim() !== "" && (limitCents === null || limitCents <= 0);
 
   const create = useMutation({
-    mutationFn: () => missionsApi.create(companyId, {
-      prompt: prompt.trim(),
-      idempotencyKey,
-      // A follow-up is a new round in the earlier request's project (M3); otherwise the request gets its own.
-      ...(followUpOf ? { parentMissionId: followUpOf.id } : { project: { mode: "create" as const } }),
-      ...(limitCents ? { executionBudgetCapCents: limitCents } : {}),
-    }),
+    mutationFn: async () => {
+      sending.current = true;
+      // A save still in flight lands first, so the send deletes the draft after it, not before.
+      await pendingSave.current;
+      return missionsApi.create(companyId, {
+        prompt: prompt.trim(),
+        idempotencyKey,
+        draftId,
+        // A follow-up is a new round in the earlier request's project (M3); otherwise the request gets its own.
+        ...(followUpOf ? { parentMissionId: followUpOf.id } : { project: { mode: "create" as const } }),
+        ...(limitCents ? { executionBudgetCapCents: limitCents } : {}),
+      });
+    },
+    onError: () => {
+      sending.current = false;
+    },
     onSuccess: (mission) => {
-      deleteDraft(companyId, draftId);
+      // The server deleted the draft with the request.
       queryClient.invalidateQueries({ queryKey: queryKeys.missions.list(companyId) });
       navigate(`/work/${mission.id}`);
     },
@@ -158,6 +189,10 @@ export function RequestComposer({
       </div>
 
       {outOfCredits ? <OutOfCreditsNotice /> : null}
+
+      {draftError ? (
+        <p role="status" className="text-sm text-orq-warn">Your draft wasn't saved: {draftError}</p>
+      ) : null}
 
       {create.isError ? (
         <p role="alert" className="rounded-lg bg-orq-danger-soft px-3 py-2 text-sm text-orq-danger">

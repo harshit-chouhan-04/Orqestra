@@ -2,13 +2,14 @@ import { randomUUID } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { agents, companies, costEvents, createDb, type Db } from "@paperclipai/db";
+import { activityLog, agents, companies, costEvents, createDb, type Db } from "@paperclipai/db";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { instanceSettingsService } from "../services/instance-settings.js";
 import { createMissions } from "../modules/missions/index.js";
 import { missionFixtures } from "./helpers/missions-fixtures.js";
+import { MISSION_DRAFT_LIMIT } from "@paperclipai/shared";
 
 // Wakeups would start a real agent run; these tests do not need them.
 vi.mock("../services/issue-assignment-wakeup.js", async (importOriginal) => ({
@@ -144,6 +145,80 @@ const support = await getEmbeddedPostgresTestSupport();
     it("refuses a malformed cursor", async () => {
       const companyId = await seedCompany();
       await expect(createMissions(db).list(companyId, { cursor: "not-a-cursor" })).rejects.toMatchObject({ code: "mission_list_cursor_invalid" });
+    });
+  });
+
+  describe("drafts on the server (M4 slice 3)", () => {
+    const draft = (companyId: string, userId: string, prompt: string, draftId = randomUUID(), parentMissionId: string | null = null) =>
+      ({ companyId, userId, draftId, prompt, parentMissionId });
+
+    it("keeps a person's drafts newest first, updates one in place, and shows them to no one else", async () => {
+      const companyId = await seedCompany();
+      const drafts = createMissions(db).drafts;
+      const first = await drafts.save(draft(companyId, "ada", "Plan a launch email"));
+      const second = await drafts.save(draft(companyId, "ada", "Write a pricing page"));
+      expect((await drafts.list(companyId, "ada")).map((entry) => entry.id)).toEqual([second.id, first.id]);
+
+      const edited = await drafts.save(draft(companyId, "ada", "Plan a launch email for spring", first.id));
+      expect(edited).toMatchObject({ id: first.id, prompt: "Plan a launch email for spring", parentMissionId: null });
+      expect((await drafts.list(companyId, "ada")).map((entry) => entry.id)).toEqual([first.id, second.id]);
+
+      expect(await drafts.list(companyId, "grace")).toEqual([]);
+      await expect(drafts.save(draft(companyId, "grace", "Not hers", first.id))).rejects.toMatchObject({ kind: "not_found", code: "mission_draft_not_found" });
+      await expect(drafts.delete({ companyId, userId: "grace", draftId: first.id })).rejects.toMatchObject({ kind: "not_found" });
+      expect((await drafts.list(companyId, "ada"))[0]!.prompt).toBe("Plan a launch email for spring");
+    });
+
+    it("keeps drafts inside their company", async () => {
+      const companyId = await seedCompany();
+      const otherId = await seedCompany();
+      const drafts = createMissions(db).drafts;
+      const saved = await drafts.save(draft(companyId, "ada", "Plan a launch email"));
+      expect(await drafts.list(otherId, "ada")).toEqual([]);
+      await expect(drafts.save(draft(otherId, "ada", "Moved", saved.id))).rejects.toMatchObject({ kind: "not_found" });
+      await expect(drafts.delete({ companyId: otherId, userId: "ada", draftId: saved.id })).rejects.toMatchObject({ kind: "not_found" });
+    });
+
+    it("refuses a draft past the limit, but still updates one at the limit", async () => {
+      const companyId = await seedCompany();
+      const drafts = createMissions(db).drafts;
+      let last = "";
+      for (let index = 0; index < MISSION_DRAFT_LIMIT; index += 1) last = (await drafts.save(draft(companyId, "ada", `Draft number ${index}`))).id;
+      await expect(drafts.save(draft(companyId, "ada", "One too many"))).rejects.toMatchObject({ kind: "conflict", code: "mission_draft_limit_reached" });
+      await expect(drafts.save(draft(companyId, "ada", "Edited at the limit", last))).resolves.toMatchObject({ prompt: "Edited at the limit" });
+      // Another person has their own limit.
+      await expect(drafts.save(draft(companyId, "grace", "Hers"))).resolves.toMatchObject({ prompt: "Hers" });
+    });
+
+    it("logs a draft's creation and deletion, not each save", async () => {
+      const companyId = await seedCompany();
+      const drafts = createMissions(db).drafts;
+      const saved = await drafts.save(draft(companyId, "ada", "Plan a launch email"));
+      await drafts.save(draft(companyId, "ada", "Plan a launch email for spring", saved.id));
+      await drafts.delete({ companyId, userId: "ada", draftId: saved.id });
+      const entries = await db.select({ action: activityLog.action, entityId: activityLog.entityId, actorId: activityLog.actorId })
+        .from(activityLog).where(and(eq(activityLog.companyId, companyId), sql`${activityLog.action} like 'mission.draft_%'`))
+        .orderBy(activityLog.createdAt);
+      expect(entries).toEqual([
+        { action: "mission.draft_created", entityId: saved.id, actorId: "ada" },
+        { action: "mission.draft_deleted", entityId: saved.id, actorId: "ada" },
+      ]);
+      expect(await drafts.list(companyId, "ada")).toEqual([]);
+    });
+
+    it("deletes the sender's draft with the request it became, and leaves anyone else's", async () => {
+      const companyId = await seedCompany();
+      const missionsModule = createMissions(db);
+      const mine = await missionsModule.drafts.save(draft(companyId, "local-board", "Write a pricing page"));
+      const theirs = await missionsModule.drafts.save(draft(companyId, "grace", "Plan a launch email"));
+      await missionsModule.create({ companyId, userId: "local-board", canProvisionAgents: true, body: {
+        prompt: "Write a pricing page", idempotencyKey: `mission-${randomUUID()}`, project: { mode: "create" }, draftId: mine.id,
+      } });
+      expect(await missionsModule.drafts.list(companyId, "local-board")).toEqual([]);
+      await missionsModule.create({ companyId, userId: "local-board", canProvisionAgents: true, body: {
+        prompt: "Plan a launch email", idempotencyKey: `mission-${randomUUID()}`, project: { mode: "create" }, draftId: theirs.id,
+      } });
+      expect((await missionsModule.drafts.list(companyId, "grace")).map((entry) => entry.id)).toEqual([theirs.id]);
     });
   });
 });

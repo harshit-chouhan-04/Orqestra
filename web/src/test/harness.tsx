@@ -29,7 +29,9 @@ export function fakeServer(handlers: Record<string, Handler | { status?: number;
     const body = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
     const call = { method, path: `${url.pathname}${url.search}`, body };
     calls.push(call);
-    const entry = handlers[`${method} ${url.pathname}`];
+    // A key ending in "/*" answers any one last path segment, such as an id the page made.
+    const parent = `${method} ${url.pathname.slice(0, url.pathname.lastIndexOf("/"))}/*`;
+    const entry = handlers[`${method} ${url.pathname}`] ?? handlers[parent];
     const answer = typeof entry === "function" ? entry(call) : entry;
     if (!answer) return new Response(JSON.stringify({ error: `unhandled ${method} ${url.pathname}` }), { status: 599 });
     // No body at all when none is given: a 204 may not carry one.

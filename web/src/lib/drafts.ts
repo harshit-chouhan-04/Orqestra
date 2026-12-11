@@ -1,14 +1,15 @@
 /**
- * Unsent requests, kept in this browser only. There is no server-side draft,
- * so the UI always says "saved on this device".
+ * Drafts kept in this browser before M4, when drafts moved to the server.
+ * My Work reads them once, saves each to the server, and removes the ones
+ * that saved. Nothing writes here any more.
  */
-export interface RequestDraft {
+export interface BrowserDraft {
   id: string;
   prompt: string;
   updatedAt: string;
 }
 
-const MAX_DRAFTS = 20;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function storageKey(companyId: string): string {
   return `orqestra:drafts:${companyId}`;
@@ -22,40 +23,30 @@ function storage(): Storage | null {
   }
 }
 
-export function readDrafts(companyId: string): RequestDraft[] {
+/** The drafts this browser still holds for the workspace, oldest first so they import in order. */
+export function readBrowserDrafts(companyId: string): BrowserDraft[] {
   const raw = storage()?.getItem(storageKey(companyId));
   if (!raw) return [];
   try {
     const parsed = JSON.parse(raw) as unknown;
     if (!Array.isArray(parsed)) return [];
-    return parsed.filter((entry): entry is RequestDraft =>
+    return parsed.filter((entry): entry is BrowserDraft =>
       !!entry && typeof entry === "object"
-      && typeof (entry as RequestDraft).id === "string"
-      && typeof (entry as RequestDraft).prompt === "string"
-      && typeof (entry as RequestDraft).updatedAt === "string");
+      && typeof (entry as BrowserDraft).id === "string" && UUID.test((entry as BrowserDraft).id)
+      && typeof (entry as BrowserDraft).prompt === "string" && (entry as BrowserDraft).prompt.trim() !== ""
+      && typeof (entry as BrowserDraft).updatedAt === "string")
+      .reverse();
   } catch {
     return [];
   }
 }
 
-function writeDrafts(companyId: string, drafts: RequestDraft[]): void {
+/** Keeps only the drafts that did not reach the server; none left removes the key. */
+export function keepBrowserDrafts(companyId: string, drafts: readonly BrowserDraft[]): void {
   try {
-    storage()?.setItem(storageKey(companyId), JSON.stringify(drafts.slice(0, MAX_DRAFTS)));
+    if (drafts.length) storage()?.setItem(storageKey(companyId), JSON.stringify([...drafts].reverse()));
+    else storage()?.removeItem(storageKey(companyId));
   } catch {
-    // Storage full or blocked: drafts are a convenience, so the request box keeps working.
+    // Storage blocked: the import runs again next time.
   }
-}
-
-/** Saves or updates a draft; an empty prompt removes it. Newest first. */
-export function saveDraft(companyId: string, draft: RequestDraft): RequestDraft[] {
-  const rest = readDrafts(companyId).filter((entry) => entry.id !== draft.id);
-  const next = draft.prompt.trim() ? [draft, ...rest] : rest;
-  writeDrafts(companyId, next);
-  return next;
-}
-
-export function deleteDraft(companyId: string, id: string): RequestDraft[] {
-  const next = readDrafts(companyId).filter((entry) => entry.id !== id);
-  writeDrafts(companyId, next);
-  return next;
 }

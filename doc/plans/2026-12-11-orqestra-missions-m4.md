@@ -2,8 +2,8 @@
 
 Status: decisions approved by the board on 2026-12-11, all five as
 recommended. Phase 0 spikes done on 2026-12-11 (see "Phase 0 results"); they
-amend decisions 1, 5 and 7. Slice 2 (list digest and paging) is built; see
-"Implementation notes".
+amend decisions 1, 5 and 7. Slices 2 (list digest and paging) and 3 (server
+drafts) are built; see "Implementation notes".
 Builds on M1, M2 and M3 (`doc/plans/2026-12-08-orqestra-missions-m3.md`, open
 as harshit-chouhan-04/Orqestra#12). M4 starts after M3 is merged.
 
@@ -234,6 +234,24 @@ Run on 2026-12-11 on branch `orqestra/missions-m4-plan`:
   - The response of `GET /missions` changed from an array to
     `{ items, nextCursor, counts }`. Both clients in this repository moved
     with it.
+- **Slice 3, server drafts.** Deviations from decisions 16–18:
+  - The table is `mission_drafts`, named for the module that owns it, and the
+    routes are `/companies/:id/mission-drafts`. There is no POST: the page
+    makes the id, so `PUT .../:draftId` creates or updates, and a retried save
+    changes nothing.
+  - The composer keeps its 600 ms pause and does not save on blur; a save in
+    flight finishes before a send, so the send's delete comes after it.
+  - Sending passes `draftId` with the create. The create deletes the sender's
+    draft in its transaction and records `draftId` on `mission.created`.
+    Someone else's draft id is ignored.
+  - Another person's draft, or one in another company, answers 404
+    (`mission_draft_not_found`), so a draft's existence is not revealed. An
+    agent, or a board actor with no user id, gets 403.
+  - The limit of 50 is checked in the save's transaction without a lock, so
+    two first saves at the same moment can pass it by one.
+  - My Work moves drafts this browser kept to the server once and removes the
+    ones that saved; one that fails stays for the next visit.
+  - The migration (`0539`) only creates the table, so it is online compatible.
 
 ## Slices
 

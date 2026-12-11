@@ -14,6 +14,7 @@ const mockMissions = vi.hoisted(() => ({
   updateSettings: vi.fn(),
   create: vi.fn(),
   list: vi.fn(),
+  drafts: { list: vi.fn(), save: vi.fn(), delete: vi.fn() },
   get: vi.fn(),
   cancel: vi.fn(),
   retry: vi.fn(),
@@ -87,6 +88,50 @@ describe("mission routes", () => {
       expect(res.status, JSON.stringify(query)).toBe(400);
     }
     expect(mockMissions.list).not.toHaveBeenCalled();
+  });
+
+  describe("drafts (M4)", () => {
+    const draftId = "55555555-5555-4555-8555-555555555555";
+
+    it("lists, saves and deletes the signed-in person's drafts", async () => {
+      mockMissions.drafts.list.mockResolvedValue([]);
+      mockMissions.drafts.save.mockResolvedValue({ id: draftId, prompt: "Plan a launch email" });
+      const app = await createApp(board());
+      expect((await request(app).get(`/api/companies/${companyId}/mission-drafts`)).status).toBe(200);
+      expect(mockMissions.drafts.list).toHaveBeenCalledWith(companyId, "board-user");
+
+      const saved = await request(app).put(`/api/companies/${companyId}/mission-drafts/${draftId}`).send({ prompt: "  Plan a launch email  ", parentMissionId: missionId });
+      expect(saved.status, JSON.stringify(saved.body)).toBe(200);
+      expect(mockMissions.drafts.save).toHaveBeenCalledWith({ companyId, userId: "board-user", draftId, prompt: "Plan a launch email", parentMissionId: missionId });
+
+      expect((await request(app).delete(`/api/companies/${companyId}/mission-drafts/${draftId}`)).status).toBe(204);
+      expect(mockMissions.drafts.delete).toHaveBeenCalledWith({ companyId, userId: "board-user", draftId });
+    });
+
+    it("keeps drafts from agents, other companies and people with no user id", async () => {
+      for (const actor of [agentActor(), board([otherCompanyId]), { ...board(), userId: null }]) {
+        const res = await request(await createApp(actor)).get(`/api/companies/${companyId}/mission-drafts`);
+        expect(res.status, JSON.stringify(actor)).toBe(403);
+      }
+      expect(mockMissions.drafts.list).not.toHaveBeenCalled();
+    });
+
+    it("rejects an empty prompt, an unknown key or a malformed id before the module runs", async () => {
+      const app = await createApp(board());
+      for (const [id, body] of [[draftId, { prompt: "   " }], [draftId, { prompt: "Plan", title: "x" }], ["not-a-uuid", { prompt: "Plan" }]] as const) {
+        const res = await request(app).put(`/api/companies/${companyId}/mission-drafts/${id}`).send(body);
+        expect(res.status, JSON.stringify(body)).toBe(400);
+      }
+      expect(mockMissions.drafts.save).not.toHaveBeenCalled();
+    });
+
+    it("answers someone else's draft as not found", async () => {
+      const { MissionError } = await import("../modules/missions/application/ports.js");
+      mockMissions.drafts.delete.mockRejectedValue(new MissionError("not_found", "mission_draft_not_found", "Draft not found"));
+      const res = await request(await createApp(board())).delete(`/api/companies/${companyId}/mission-drafts/${draftId}`);
+      expect(res.status).toBe(404);
+      expect(res.body).toMatchObject({ details: { code: "mission_draft_not_found" } });
+    });
   });
 
   it("creates a mission for a board user and passes the add-agent decision through", async () => {

@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { and, eq, sql } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { agents, budgetPolicies, companies, companyMissionSettings, createDb, goals, heartbeatRuns, issues, missionProposals, missions, projects, type Db } from "@paperclipai/db";
+import { agents, budgetPolicies, companies, companyMissionSettings, createDb, goals, heartbeatRuns, issues, missionDrafts, missionProposals, missions, projects, type Db } from "@paperclipai/db";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { budgetServiceInTransaction } from "../services/budgets.js";
 import { reserveRunBudget } from "../services/budget-reservations.js";
@@ -311,8 +311,11 @@ const support = await getEmbeddedPostgresTestSupport();
       await db.insert(missionProposals).values({ companyId, missionId: mission!.id, step: "brief", stepSequence: 1,
         runId: randomUUID(), agentId, status: "rejected", payloadSha256: "x" });
       await db.insert(companyMissionSettings).values({ companyId, settings: { planningBudgetMaxCents: 100 } });
+      // M4: a follow-up draft references the mission, so it goes first.
+      await db.insert(missionDrafts).values({ id: randomUUID(), companyId, userId: "ada", prompt: "Next round", parentMissionId: mission!.id });
 
       await expect(deleteCompany(db, companyId)).resolves.toBeTruthy();
+      expect(await db.select().from(missionDrafts).where(eq(missionDrafts.companyId, companyId))).toEqual([]);
       expect(await db.select().from(missions).where(eq(missions.companyId, companyId))).toEqual([]);
       expect(await db.select().from(missionProposals).where(eq(missionProposals.companyId, companyId))).toEqual([]);
       expect(await db.select().from(companyMissionSettings).where(eq(companyMissionSettings.companyId, companyId))).toEqual([]);

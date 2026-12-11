@@ -10,6 +10,7 @@ import {
   resumeMissionSchema,
   missionChangeRequestSchema,
   missionListQuerySchema,
+  saveMissionDraftSchema,
   updateMissionSettingsSchema,
 } from "@paperclipai/shared";
 import { validate } from "../middleware/validate.js";
@@ -42,6 +43,8 @@ const handle = (fn: (req: Request, res: Response) => Promise<void>) => async (re
     throw toHttpError(error);
   }
 };
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function boardUserId(req: Request): string | null {
   const actor = req.actor as { type?: string; userId?: string | null };
@@ -108,6 +111,33 @@ export function missionRoutes(db: Db) {
     const decision = await access.decide({ actor: req.actor, action: "agents:create", resource: { type: "company", companyId } });
     const { mission, replayed } = await missions.create({ companyId, body: req.body, userId: boardUserId(req), canProvisionAgents: decision.allowed });
     res.status(replayed ? 200 : 201).json(mission);
+  }));
+
+  /** M4: drafts belong to a signed-in person; an agent or an anonymous board has none. */
+  function draftAuthor(req: Request): string {
+    const userId = boardUserId(req);
+    if (!userId) throw forbidden("Drafts belong to a signed-in person");
+    return userId;
+  }
+
+  router.get("/companies/:companyId/mission-drafts", handle(async (req, res) => {
+    const companyId = await boardScope(req, { write: true });
+    res.json(await missions.drafts.list(companyId, draftAuthor(req)));
+  }));
+
+  router.put("/companies/:companyId/mission-drafts/:draftId", validate(saveMissionDraftSchema), handle(async (req, res) => {
+    const companyId = await boardScope(req, { write: true });
+    const draftId = req.params.draftId as string;
+    if (!UUID.test(draftId)) throw badRequest("A draft id is a UUID");
+    res.json(await missions.drafts.save({ companyId, userId: draftAuthor(req), draftId, ...req.body }));
+  }));
+
+  router.delete("/companies/:companyId/mission-drafts/:draftId", handle(async (req, res) => {
+    const companyId = await boardScope(req, { write: true });
+    const draftId = req.params.draftId as string;
+    if (!UUID.test(draftId)) throw badRequest("A draft id is a UUID");
+    await missions.drafts.delete({ companyId, userId: draftAuthor(req), draftId });
+    res.status(204).end();
   }));
 
   router.get("/companies/:companyId/missions/:missionId", handle(async (req, res) => {

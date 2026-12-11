@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import { act } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { RequireWorkspace, useWorkspace } from "../context/WorkspaceContext";
 import { AuthPage } from "../pages/AuthPages";
@@ -244,5 +245,95 @@ describe("My Work", () => {
     expect(view.container.textContent).toContain("Holiday flyer");
     expect(byText(view.container, "Show more", "button")).toBeNull();
     expect(server.calls.some((call) => call.path === "/api/companies/c1/missions?state=completed&cursor=c1")).toBe(true);
+  });
+});
+
+/** Lets the composer's autosave timer run. */
+async function waitForAutosave() {
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 700));
+  });
+  await settle();
+}
+
+describe("Drafts on the server (M4)", () => {
+  const base = {
+    "GET /api/auth/get-session": { body: SESSION },
+    "POST /api/me/workspace/ensure": { body: WORKSPACE },
+  };
+
+  it("autosaves what the person types and sends the draft's id with the request", async () => {
+    const server = fakeServer({
+      ...base,
+      "PUT /api/companies/c1/mission-drafts/*": (call) => ({ body: { id: call.path.split("/").pop(), ...(call.body as object) } }),
+      "POST /api/companies/c1/missions": { body: { id: "m2" } },
+    });
+    view = render(<RequireWorkspace><RequestComposer companyId="c1" seed={{ prompt: "", followUpOf: { id: "m1", title: "Spring landing page" } }} /></RequireWorkspace>);
+    await settle();
+    await type(byLabel(view.container, "Describe what you need"), "Add a pricing section with three plans");
+    await waitForAutosave();
+    const saves = server.calls.filter((call) => call.method === "PUT");
+    expect(saves).toHaveLength(1);
+    expect(saves[0]!.body).toEqual({ prompt: "Add a pricing section with three plans", parentMissionId: "m1" });
+    const draftId = saves[0]!.path.split("/").pop();
+
+    await click(byText(view.container, "Get started", "button"));
+    await settle();
+    const create = server.calls.find((call) => call.method === "POST" && call.path === "/api/companies/c1/missions");
+    expect(create?.body).toMatchObject({ draftId, parentMissionId: "m1" });
+  });
+
+  it("deletes the saved draft when the box is emptied", async () => {
+    const server = fakeServer({
+      ...base,
+      "PUT /api/companies/c1/mission-drafts/*": { body: {} },
+      "DELETE /api/companies/c1/mission-drafts/*": { status: 204 },
+    });
+    view = render(<RequireWorkspace><RequestComposer companyId="c1" /></RequireWorkspace>);
+    await settle();
+    await type(byLabel(view.container, "Describe what you need"), "Plan a launch email");
+    await waitForAutosave();
+    await type(byLabel(view.container, "Describe what you need"), "  ");
+    await waitForAutosave();
+    expect(server.calls.map((call) => call.method).filter((method) => method === "PUT" || method === "DELETE")).toEqual(["PUT", "DELETE"]);
+  });
+
+  it("lists the person's drafts, moves drafts kept in this browser to the server once, and deletes one", async () => {
+    window.localStorage.setItem("orqestra:drafts:c1", JSON.stringify([{ id: "8f1c8a52-1f9e-4a57-9d43-5d0b1c2e3f40", prompt: "Kept in the browser", updatedAt: "2026-12-01T00:00:00.000Z" }]));
+    let drafts = [{ id: "d1", prompt: "Plan a launch email", parentMissionId: null, createdAt: "2026-12-10T00:00:00.000Z", updatedAt: "2026-12-11T00:00:00.000Z" }];
+    const server = fakeServer({
+      ...base,
+      "GET /api/instance/settings/experimental": { body: { enableMissions: true, enableOrqestraHome: true } },
+      "GET /api/companies/c1/missions": { body: { items: [], nextCursor: null, counts: { active: 0, completed: 0, stopped: 0 } } },
+      "GET /api/companies/c1/mission-drafts": () => ({ body: drafts }),
+      "PUT /api/companies/c1/mission-drafts/*": (call) => {
+        drafts = [{ id: call.path.split("/").pop()!, prompt: (call.body as { prompt: string }).prompt, parentMissionId: null, createdAt: "2026-12-12T00:00:00.000Z", updatedAt: "2026-12-12T00:00:00.000Z" }, ...drafts];
+        return { body: drafts[0] };
+      },
+      "DELETE /api/companies/c1/mission-drafts/*": (call) => {
+        drafts = drafts.filter((draft) => draft.id !== call.path.split("/").pop());
+        return { status: 204 };
+      },
+    });
+    view = render(<RequireWorkspace><OrqestraWork /></RequireWorkspace>, { path: "/work" });
+    await settle();
+    await settle();
+    expect(window.localStorage.getItem("orqestra:drafts:c1")).toBeNull();
+    expect(server.calls.filter((call) => call.method === "PUT").map((call) => call.path))
+      .toEqual(["/api/companies/c1/mission-drafts/8f1c8a52-1f9e-4a57-9d43-5d0b1c2e3f40"]);
+
+    // Radix tabs switch on mousedown.
+    await act(async () => {
+      byText(view!.container, "Drafts", "button")!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 }));
+    });
+    await settle();
+    expect(view.container.textContent).toContain("Kept in the browser");
+    expect(view.container.textContent).toContain("Plan a launch email");
+    expect(view.container.textContent).not.toContain("on this device");
+
+    await click(view.container.querySelector('[aria-label="Delete draft: Plan a launch email"]'));
+    await settle();
+    expect(server.calls.some((call) => call.method === "DELETE" && call.path === "/api/companies/c1/mission-drafts/d1")).toBe(true);
+    expect(view.container.textContent).not.toContain("Plan a launch email");
   });
 });

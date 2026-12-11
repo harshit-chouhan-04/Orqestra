@@ -1,10 +1,11 @@
 import type { Db } from "@paperclipai/db";
-import type { CreateMission, MissionListQuery, MissionSettingsOverride } from "@paperclipai/shared";
+import type { CreateMission, MissionListQuery, MissionSettingsOverride, SaveMissionDraft } from "@paperclipai/shared";
 import type { createDeliveryWorkCoordinator } from "../../services/delivery-work-coordinator.js";
 import { createMissionUnitOfWork } from "./adapters/platform.js";
 import { registerMissionWork } from "./adapters/worker.js";
 import { cancelMission, requestChanges, resumeMission, retryMission } from "./application/commands.js";
 import { createMission } from "./application/create-mission.js";
+import { deleteDraft, listDrafts, saveDraft } from "./application/drafts.js";
 import { launchMission } from "./application/launch.js";
 import { MissionError } from "./application/ports.js";
 import { missionContext, submitBriefProposal, submitPlanProposal, type StepActor } from "./application/proposals.js";
@@ -35,6 +36,13 @@ export function createMissions(db: Db) {
       return { mission: await missionView(uow.root, mission), replayed };
     },
     list: (companyId: string, query: MissionListQuery) => missionListPage(uow.root, companyId, query),
+    drafts: {
+      list: (companyId: string, userId: string) => listDrafts(uow.root, companyId, userId),
+      save: (input: { companyId: string; userId: string; draftId: string } & SaveMissionDraft) =>
+        saveDraft(uow, { companyId: input.companyId, userId: input.userId, draftId: input.draftId,
+          body: { prompt: input.prompt, parentMissionId: input.parentMissionId ?? null }, now: now() }),
+      delete: (input: { companyId: string; userId: string; draftId: string }) => deleteDraft(uow, input),
+    },
     async get(companyId: string, missionId: string) {
       return missionView(uow.root, await requireMission(companyId, missionId));
     },

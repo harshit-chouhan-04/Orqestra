@@ -263,12 +263,22 @@ export interface NodeIssueRevision {
   status?: "todo" | "blocked";
 }
 
+export interface MissionDraftRecord {
+  id: string;
+  companyId: string;
+  userId: string;
+  prompt: string;
+  parentMissionId: string | null;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
 export interface ActivityInput {
   companyId: string;
   actor: { type: "user" | "agent" | "system"; id: string; agentId?: string | null; runId?: string | null };
   action: string;
   /** The logged entity: a mission, or the company for settings changes. */
-  entity: { type: "mission" | "company"; id: string };
+  entity: { type: "mission" | "mission_draft" | "company"; id: string };
   issueId?: string | null;
   details?: Record<string, unknown>;
 }
@@ -306,6 +316,14 @@ export interface MissionPorts {
    * the previous page, in the same company; another company's id gives no rows.
    */
   listMissionPage(companyId: string, query: { state?: MissionListState; q?: string; afterId?: string; limit: number }): Promise<MissionRecord[]>;
+  /** M4: a person's drafts, newest first, and the draft operations. Every one is scoped to the company and the author. */
+  listDrafts(companyId: string, userId: string): Promise<MissionDraftRecord[]>;
+  getDraft(companyId: string, draftId: string): Promise<MissionDraftRecord | null>;
+  countDrafts(companyId: string, userId: string): Promise<number>;
+  /** Null when the id is taken, in this company or another. */
+  insertDraft(values: { id: string; companyId: string; userId: string; prompt: string; parentMissionId: string | null; now: Date }): Promise<MissionDraftRecord | null>;
+  updateDraft(companyId: string, userId: string, draftId: string, patch: { prompt: string; parentMissionId: string | null; updatedAt: Date }): Promise<MissionDraftRecord | null>;
+  deleteDraft(companyId: string, userId: string, draftId: string): Promise<boolean>;
   /** M4: missions in each list state, with the same title filter. */
   countMissionStates(companyId: string, q?: string): Promise<Record<MissionListState, number>>;
   /** M4: the digest facts of a page of missions, with a fixed number of queries. */

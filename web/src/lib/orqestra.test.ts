@@ -25,7 +25,7 @@ import {
 import { estimateText, ledgerCents, parseDollars, spendLevel, totalSpentCents } from "./spend";
 import { extractMissionData, parseBriefDocument, parsePlanDocument, withoutMissionData } from "./documents";
 import { requestResults } from "./results";
-import { deleteDraft, readDrafts, saveDraft } from "./drafts";
+import { keepBrowserDrafts, readBrowserDrafts } from "./drafts";
 import { DISCOVER_CATEGORIES } from "./discover";
 import { requestPromptError } from "../components/RequestComposer";
 import { extraText, limitError, needsCostAcknowledgement, uncountedSpecialists } from "../components/StartWorkDialog";
@@ -337,6 +337,7 @@ describe("drafts", () => {
       localStorage: {
         getItem: (key: string) => store.get(key) ?? null,
         setItem: (key: string, value: string) => void store.set(key, value),
+        removeItem: (key: string) => void store.delete(key),
       },
     };
   });
@@ -344,17 +345,19 @@ describe("drafts", () => {
     delete (globalThis as { window?: unknown }).window;
   });
 
-  it("saves newest first per company, removes empty ones and survives bad storage", () => {
-    saveDraft("c1", { id: "a", prompt: "First", updatedAt: "1" });
-    saveDraft("c1", { id: "b", prompt: "Second", updatedAt: "2" });
-    saveDraft("c1", { id: "a", prompt: "First, edited", updatedAt: "3" });
-    expect(readDrafts("c1").map((draft) => draft.id)).toEqual(["a", "b"]);
-    expect(readDrafts("c2")).toEqual([]);
-    saveDraft("c1", { id: "b", prompt: "  ", updatedAt: "4" });
-    expect(readDrafts("c1").map((draft) => draft.id)).toEqual(["a"]);
-    expect(deleteDraft("c1", "a")).toEqual([]);
+  it("reads the drafts a browser kept before M4, oldest first, and keeps only the ones that did not import", () => {
+    const a = { id: "8f1c8a52-1f9e-4a57-9d43-5d0b1c2e3f40", prompt: "Newer", updatedAt: "2" };
+    const b = { id: "9a2d9b63-2a0f-4b68-8e54-6e1c2d3f4a51", prompt: "Older", updatedAt: "1" };
+    // Stored newest first, as the old composer wrote them; blank prompts and non-UUID ids are skipped.
+    store.set("orqestra:drafts:c1", JSON.stringify([a, b, { id: "x", prompt: "Bad id", updatedAt: "0" }, { ...a, id: "7b3e0c74-3b10-4c79-9f65-7f2d3e4a5b62", prompt: "  " }]));
+    expect(readBrowserDrafts("c1").map((draft) => draft.prompt)).toEqual(["Older", "Newer"]);
+    expect(readBrowserDrafts("c2")).toEqual([]);
+    keepBrowserDrafts("c1", [b]);
+    expect(readBrowserDrafts("c1").map((draft) => draft.prompt)).toEqual(["Older"]);
+    keepBrowserDrafts("c1", []);
+    expect(store.has("orqestra:drafts:c1")).toBe(false);
     store.set("orqestra:drafts:c3", "{not json");
-    expect(readDrafts("c3")).toEqual([]);
+    expect(readBrowserDrafts("c3")).toEqual([]);
   });
 });
 

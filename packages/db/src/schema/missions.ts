@@ -257,3 +257,30 @@ export const missionNodes = pgTable(
     }),
   }),
 );
+
+/**
+ * M4: a request a person started typing but has not sent. Private to its
+ * author: every read and write is scoped to the company and the user. The id
+ * is made by the client, so autosave is an idempotent upsert.
+ */
+export const missionDrafts = pgTable(
+  "mission_drafts",
+  {
+    id: uuid("id").primaryKey(),
+    companyId: uuid("company_id").notNull().references(() => companies.id),
+    userId: text("user_id").notNull(),
+    prompt: text("prompt").notNull(),
+    /** A draft of a follow-up round (M3) of this mission. */
+    parentMissionId: uuid("parent_mission_id"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => ({
+    authorIdx: index("mission_drafts_author_idx").on(table.companyId, table.userId, table.updatedAt),
+    parentCompanyFk: foreignKey({
+      columns: [table.companyId, table.parentMissionId],
+      foreignColumns: [missions.companyId, missions.id],
+      name: "mission_drafts_parent_company_fk",
+    }),
+  }),
+);
