@@ -65,7 +65,7 @@ describe("automation wording", () => {
   it("explains a refused action from the server's details", () => {
     const refused = (details: Record<string, unknown>) => new ApiError("no", 409, null, { error: "no", details });
     expect(automationErrorText(refused({ code: "apps_not_connected", missingApps: [{ name: "Slack", slug: "slack" }, { name: "Gmailish", slug: null }] })))
-      .toBe("Connect Slack and Gmailish first. Connecting apps is coming soon.");
+      .toBe("Connect Slack and Gmailish first.");
     expect(automationErrorText(refused({ code: "automations_unavailable" }))).toMatch(/own OpenRouter key in Settings, or ask your administrator/);
     expect(automationErrorText(refused({ code: "draft_replaced" }))).toMatch(/newer draft/);
     expect(automationErrorText(new ApiError("no", 403, null, null))).toMatch(/team owner or admin/);
@@ -106,7 +106,7 @@ describe("drafts and results in the chat", () => {
 
     await click(byText(current, "Approve", "button"));
     await settle(8);
-    expect(current.querySelector('[role="alert"]')?.textContent).toBe("Connect Slack first. Connecting apps is coming soon.");
+    expect(current.querySelector('[role="alert"]')?.textContent).toBe("Connect Slack first.");
   });
 
   it("shows a draft card as soon as the Designer proposes it, and an approved draft's state", async () => {

@@ -1,6 +1,8 @@
 import { CreditsPanel } from "@/components/CreditBalance";
 import { TeamMembersPanel } from "@/components/TeamPanels";
 import { ModelKeyPanel } from "@/components/ModelKeyPanel";
+import { AppLogo, useApps } from "@/components/ConnectApp";
+import { Link } from "react-router-dom";
 import { useEffect, useId, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Moon, Sun } from "lucide-react";
@@ -187,6 +189,36 @@ function Appearance() {
 }
 
 
+/** Settings → Apps: what is connected, with a link to connect more. */
+function AppsSummary() {
+  const appsQuery = useApps();
+  const view = useQueryView(appsQuery);
+  if (appsQuery.isLoading) return <Skeleton className="h-16 rounded-xl" />;
+  if (view.kind === "error") return <QueryErrorState error={view.error} action="load your apps" onRetry={view.retry} retrying={view.isFetching} />;
+  const connected = appsQuery.data!.apps.filter((app) => app.connection);
+  const attention = connected.filter((app) => app.connection!.needsAttention);
+  return (
+    <div className="space-y-3">
+      <p className="text-sm text-orq-ink-muted">
+        {connected.length
+          ? `Your automations can use ${connected.length === 1 ? "1 connected app" : `${connected.length} connected apps`}.`
+          : "Connect the apps your automations work with, like Linear or Notion."}
+        {attention.length ? <span className="text-orq-warn"> {attention.map((app) => app.name).join(", ")} {attention.length === 1 ? "needs" : "need"} signing in again.</span> : null}
+      </p>
+      {connected.length ? (
+        <ul className="flex flex-wrap gap-2" aria-label="Connected apps">
+          {connected.map((app) => (
+            <li key={app.slug} className="inline-flex items-center gap-2 rounded-lg border border-orq-border px-2 py-1 text-sm text-orq-ink">
+              <AppLogo app={app} className="size-6 border-0" />{app.name}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      <Button asChild variant="outline" className="min-h-11"><Link to="/settings/apps">{connected.length ? "Manage apps" : "Connect apps"}</Link></Button>
+    </div>
+  );
+}
+
 function Account() {
   const { user, name } = useWorkspace();
   const signOut = useSignOut();
@@ -225,6 +257,10 @@ export function OrqestraSettings() {
             <h2 id="orq-settings-model-key" className="orq-display text-xl font-semibold text-orq-ink">Model key</h2>
             <ModelKeyPanel companyId={selectedCompanyId} />
           </section> : null}
+          <section id="apps" aria-labelledby="orq-settings-apps" className="scroll-mt-6 space-y-4 rounded-2xl border border-orq-border bg-orq-raised p-5 sm:p-6">
+            <h2 id="orq-settings-apps" className="orq-display text-xl font-semibold text-orq-ink">Apps</h2>
+            <AppsSummary />
+          </section>
           <section aria-labelledby="orq-settings-spending" className="space-y-4 rounded-2xl border border-orq-border bg-orq-raised p-5 sm:p-6">
             <h2 id="orq-settings-spending" className="orq-display text-xl font-semibold text-orq-ink">Spending</h2>
             <SpendingSettings companyId={selectedCompanyId} />

@@ -10,6 +10,7 @@ import type {
 } from "@paperclipai/shared";
 import { Button } from "@paperclipai/ui-kit/button";
 import { automationErrorText, automationsApi } from "../api/automations";
+import { ConnectAppButton, useApps } from "./ConnectApp";
 import { useWorkspace } from "../context/WorkspaceContext";
 import { AUTOMATION_STATE_LABEL, estimateText, scheduleText } from "../lib/automations";
 import { queryKeys } from "../lib/queryKeys";
@@ -57,6 +58,41 @@ export function AutomationSteps({ draft }: { draft: AutomationDraftView | Design
         </li>
       ))}
     </ol>
+  );
+}
+
+/** The catalog apps a draft's steps name, once each. */
+export function draftAppSlugs(draft: AutomationDraftView): string[] {
+  return [...new Set(draft.steps.flatMap((step) => step.apps.map((app) => app.slug).filter((slug): slug is string => Boolean(slug))))];
+}
+
+/**
+ * The apps a draft needs that the workspace hasn't connected (or that need
+ * signing in again), with a way to connect each, or who to ask.
+ */
+function DraftAppsToConnect({ draft }: { draft: AutomationDraftView }) {
+  const slugs = draftAppSlugs(draft);
+  const appsQuery = useApps(slugs.length > 0);
+  if (!slugs.length || !appsQuery.data) return null;
+  const { apps, canManage } = appsQuery.data;
+  const missing = slugs
+    .map((slug) => apps.find((app) => app.slug === slug))
+    .filter((app): app is NonNullable<typeof app> => Boolean(app) && (!app!.connection || app!.connection.needsAttention));
+  if (!missing.length) return null;
+  return (
+    <section aria-label="Apps to connect" className="space-y-2 rounded-xl bg-orq-surface p-3">
+      <p className="text-sm text-orq-ink">
+        {missing.length === 1 ? `It needs ${missing[0]!.name}.` : `It needs ${missing.map((app) => app.name).join(", ")}.`}
+        {canManage ? " Connect it for the workspace first." : " Ask a team owner or admin to connect it."}
+      </p>
+      {canManage ? (
+        <div className="flex flex-wrap gap-3">
+          {missing.map((app) => app.method
+            ? <ConnectAppButton key={app.slug} app={app} />
+            : <p key={app.slug} className="text-sm text-orq-ink-muted">{app.name} isn't available on this Orqestra yet.</p>)}
+        </div>
+      ) : null}
+    </section>
   );
 }
 
@@ -110,6 +146,7 @@ export function DraftCard({ message, conversationId, automation }: {
           <dd className="text-orq-ink">{estimateText(draft.estimate)}</dd>
         </dl>
         <AutomationSteps draft={draft} />
+        {!replaced && !approved ? <DraftAppsToConnect draft={draft} /> : null}
         <footer className="space-y-2 border-t border-orq-border pt-3">
           {replaced ? (
             <p className="text-sm text-orq-ink-muted">A newer draft replaced this one.</p>

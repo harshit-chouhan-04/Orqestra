@@ -35,8 +35,8 @@ export function automationErrorText(error: unknown): string {
   const { code, missingApps } = refusal(error);
   if (code === "apps_not_connected") {
     return missingApps.length
-      ? `Connect ${appNames(missingApps)} first. Connecting apps is coming soon.`
-      : "Connect the apps it needs first. Connecting apps is coming soon.";
+      ? `Connect ${appNames(missingApps)} first.`
+      : "Connect the apps it needs first.";
   }
   if (code === "automations_unavailable") return "Automations can't run here yet. Add your own OpenRouter key in Settings, or ask your administrator to set up credits.";
   if (code === "draft_replaced") return "A newer draft replaced this one. Use the newest draft.";

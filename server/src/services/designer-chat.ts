@@ -17,7 +17,9 @@ import {
   resolveAutomationsSettings,
   AUTOMATION_RUN_OUTCOMES,
   type AutomationDraft,
+  type AutomationDraftApp,
   type AutomationRunOutcome,
+  type ConsumerAppView,
   type AutomationsSettings,
   type DesignerRunResultView,
   type DesignerMessageKind,
@@ -51,6 +53,10 @@ import { platformFastResponseModel, platformOpenRouterAccess } from "./platform-
 import { findWorkspaceModelKey, type WorkspaceModelKey } from "./workspace-model-key.js";
 import { openRouterModelId } from "./openrouter-pricing.js";
 import { checkAutomationDraft, draftHistoryText, estimateAutomationRun } from "./designer-automation-drafts.js";
+import { paperclipGoogleSignInAvailable } from "./google-sign-in-availability.js";
+import { paperclipCloudConnectorCapabilitiesFromEnv } from "./paperclip-cloud-connector.js";
+import { toolAccessService } from "./tool-access.js";
+import { consumerAppsService } from "./tool-access/consumer-apps.js";
 
 /**
  * Chat with the Designer (doc/plans/2026-12-11-orqestra-saas-chat.md).
@@ -81,6 +87,37 @@ export const DESIGNER_AUTOMATION_PROMPT = [
   "If the tool says the draft was not saved, fix what it says and call it again. To change a draft, propose a new one; it replaces the old card.",
   "One-off work is not an automation: suggest a request on the Home page for that.",
 ].join("\n");
+
+/**
+ * The apps an automation may use: the ones this workspace connected and the
+ * ones it can connect here (doc/plans/2026-12-11-orqestra-saas-app-connections.md,
+ * decision 6). Apps that need setup on the server first are left out.
+ */
+export function designerAppsPrompt(apps: readonly ConsumerAppView[]): string {
+  const names = (list: readonly ConsumerAppView[]) => list.map((app) => app.name).sort((a, b) => a.localeCompare(b)).join(", ");
+  const connected = apps.filter((app) => app.connection && !app.connection.needsAttention);
+  const connectable = apps.filter((app) => app.method && !(app.connection && !app.connection.needsAttention));
+  return [
+    "Apps: an automation can only use apps from these two lists. Name them exactly as written.",
+    `Connected in this workspace: ${connected.length ? names(connected) : "none yet"}.`,
+    `Can be connected (the person connects it from the draft card): ${connectable.length ? names(connectable) : "none"}.`,
+    "If the work needs an app that is in neither list, say Orqestra can't connect it yet, and propose a draft without it only if the work still makes sense.",
+  ].join("\n");
+}
+
+/** Why a draft naming these apps can't be stored, or null when every app can be used here. */
+export function unusableDraftApps(draftApps: readonly AutomationDraftApp[], apps: readonly ConsumerAppView[]): string | null {
+  const bySlug = new Map(apps.map((app) => [app.slug, app]));
+  const unknown = draftApps.filter((app) => !app.slug || !bySlug.has(app.slug)).map((app) => app.name);
+  const unavailable = draftApps
+    .filter((app) => app.slug && bySlug.has(app.slug) && !bySlug.get(app.slug)!.method && !bySlug.get(app.slug)!.connection)
+    .map((app) => app.name);
+  const reasons = [
+    ...(unknown.length ? [`Orqestra has no app called ${unknown.join(", ")}.`] : []),
+    ...(unavailable.length ? [`${unavailable.join(", ")} can't be connected on this Orqestra yet.`] : []),
+  ];
+  return reasons.length ? reasons.join(" ") : null;
+}
 
 const MAX_DRAFT_TRIES = 2;
 
@@ -186,7 +223,21 @@ function shownStatus(row: MessageRow, now: Date): DesignerMessageStatus {
   return row.status as DesignerMessageStatus;
 }
 
-export function designerChatService(db: Db, deps: { streamModel?: ChatModelCaller; env?: Record<string, string | undefined>; now?: () => Date } = {}) {
+export function designerChatService(db: Db, deps: {
+  streamModel?: ChatModelCaller;
+  env?: Record<string, string | undefined>;
+  now?: () => Date;
+  /** The workspace's apps, as the consumer app lists them. */
+  workspaceApps?: (companyId: string) => Promise<ConsumerAppView[]>;
+} = {}) {
+  let consumerApps: ReturnType<typeof consumerAppsService> | null = null;
+  const workspaceApps = deps.workspaceApps ?? (async (companyId: string) => {
+    consumerApps ??= consumerAppsService(db, toolAccessService(db), {
+      cloudConnectorProfiles: paperclipCloudConnectorCapabilitiesFromEnv,
+      cloudHosted: paperclipGoogleSignInAvailable,
+    });
+    return (await consumerApps.list(companyId, false)).apps;
+  });
   const streamModel = deps.streamModel ?? streamOpenRouterChat;
   const env = deps.env ?? process.env;
   const now = deps.now ?? (() => new Date());
@@ -370,7 +421,10 @@ export function designerChatService(db: Db, deps: { streamModel?: ChatModelCalle
       const conversation = await ownConversation(companyId, userId, conversationId);
       const { chat, credits, automations } = await settings();
       const draftsOn = automations.enabled ?? true;
-      const system = draftsOn ? `${DESIGNER_SYSTEM_PROMPT}\n\n${DESIGNER_AUTOMATION_PROMPT}` : DESIGNER_SYSTEM_PROMPT;
+      const apps = draftsOn ? await workspaceApps(companyId) : [];
+      const system = draftsOn
+        ? `${DESIGNER_SYSTEM_PROMPT}\n\n${DESIGNER_AUTOMATION_PROMPT}\n\n${designerAppsPrompt(apps)}`
+        : DESIGNER_SYSTEM_PROMPT;
       const choice = await chooseKey(companyId, chat, credits);
       if ("unavailable" in choice) {
         throw new ChatTurnError(503, `chat_${choice.unavailable}`, "Chat isn't set up on this server.");
@@ -444,6 +498,10 @@ export function designerChatService(db: Db, deps: { streamModel?: ChatModelCalle
         const at = now();
         const check = checkAutomationDraft(parsed.data, { timezone: input.timezone ?? "UTC", minIntervalMinutes: automations.minIntervalMinutes, now: at });
         if (!check.ok) return `The draft was not saved: ${check.errors.join(" ")} Fix it and call propose_automation again.`;
+        const unusable = unusableDraftApps(check.draft.steps.flatMap((step) => step.apps), apps);
+        if (unusable) {
+          return `The draft was not saved: ${unusable} Use only apps from the lists in your instructions. Drop the app and call propose_automation again if the work still makes sense without it; otherwise tell the person plainly.`;
+        }
         // The model the Automations agent runs on: the setting, else the first allowed platform model.
         const runnerModel = [automations.model, ...credits.platformModels].map((model) => openRouterModelId(model)).find(Boolean) ?? null;
         const estimate = estimateAutomationRun(check.draft.steps, { model: runnerModel, ownKey: choice.kind === "own", credits, runsPerMonth: check.runsPerMonth });
@@ -457,13 +515,16 @@ export function designerChatService(db: Db, deps: { streamModel?: ChatModelCalle
         draftStored = true;
         const [view] = await messageViews([row!]);
         onDraft(view!);
-        const apps = check.draft.steps.flatMap((step) => step.apps);
-        const missing = apps.filter((app) => !app.slug).map((app) => app.name);
+        const notConnected = [...new Set(check.draft.steps.flatMap((step) => step.apps).filter((draftApp) => {
+          const app = apps.find((entry) => entry.slug === draftApp.slug);
+          return !app?.connection || app.connection.needsAttention;
+        }).map((app) => app.name))];
         return [
           "The draft is now shown to the person as a card with Try once and Approve buttons.",
           "In one or two sentences, say what it will do and that they can try it once before approving. Do not repeat the steps.",
-          ...(apps.length ? ["It needs apps the person must connect before it can run; connecting apps is coming soon, so say that briefly."] : []),
-          ...(missing.length ? [`Orqestra has no app called ${missing.join(", ")}; say so plainly.`] : []),
+          ...(notConnected.length
+            ? [`It needs ${notConnected.join(", ")}, which this workspace hasn't connected yet. Say briefly that the card has a Connect button for it (a team member who can't connect apps asks a team owner or admin).`]
+            : []),
         ].join(" ");
       };
 

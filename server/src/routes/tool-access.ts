@@ -1,6 +1,6 @@
 import { isCrossSiteOAuthCallbackNavigation, oauthCallbackInterstitialHtml } from "../lib/oauth-browser-return.js";
 import { normalizeOAuthProviderError } from "../services/tool-access/oauth/provider-errors.js";
-import { aiConnectionRouterPluginKey, isSamePaperclipInstance, paperclipPeerFromMcpUrl } from "@paperclipai/shared";
+import { aiConnectionRouterPluginKey, consumerConnectAppSchema, isSamePaperclipInstance, paperclipPeerFromMcpUrl } from "@paperclipai/shared";
 import { aiConnectionRouterService } from "../services/ai-connection-router.js";
 import { loadPluginAppCatalog } from "../services/plugin-app-catalog.js";
 import { composioAppSetupSchema, composioAppsRefreshSchema, composioAppsSyncSchema, composioAppAccountSchema } from "@paperclipai/shared";
@@ -92,6 +92,7 @@ import {
   paperclipCloudConnectorCapabilitiesFromEnv,
 } from "../services/paperclip-cloud-connector.js";
 import { paperclipGoogleSignInAvailable } from "../services/google-sign-in-availability.js";
+import { consumerAppsService } from "../services/tool-access/consumer-apps.js";
 import { runtimeCanonicalOrigin } from "../services/cloud-runtime-identity.js";
 import { instanceSettingsService } from "../services/instance-settings.js";
 import {
@@ -235,6 +236,8 @@ export function connectionIntentOAuthOutcomeHtml(input: {
   code?: string | null;
   providerError?: string | null;
   recovery?: { installationUrl: string | null; managementUrl: string | null } | null;
+  /** Where a window with no opener goes; defaults to the issues page. */
+  fallbackPath?: string;
 }) {
   // The callback window is only a signal. Connection identity and every
   // authorization URL stay server-side; the opener refreshes the task from the
@@ -255,7 +258,7 @@ export function connectionIntentOAuthOutcomeHtml(input: {
   const issuePath = input.issueId
     ? `/issues/${encodeURIComponent(input.issueId)}`
     : "/issues";
-  const fallback = JSON.stringify(issuePath);
+  const fallback = JSON.stringify(input.fallbackPath ?? issuePath).replace(/</g, "\\u003c");
   const openerOrigin = (() => {
     if (!input.openerOrigin) return null;
     try {
@@ -324,10 +327,50 @@ export function toolAccessRoutes(
     vercelConnectClient?: VercelConnectClient | null;
     paperclipCloudConnector?: PaperclipCloudConnector | null;
     connectionIntentHeartbeat?: Pick<Heartbeat, "wakeup">;
+    /** Host names of the consumer app (`web/`), which connects apps in a popup. */
+    consumerHostnames?: readonly string[];
   } = {},
 ) {
   const router = Router();
   const svc = toolAccessService(db, options);
+  const consumerApps = consumerAppsService(db, svc, {
+    cloudConnectorProfiles: async () => options.paperclipCloudConnector === undefined
+      ? await paperclipCloudConnectorCapabilitiesFromEnv()
+      : options.paperclipCloudConnector
+        ? await options.paperclipCloudConnector.getCapabilities()
+        : [],
+    cloudHosted: paperclipGoogleSignInAvailable,
+  });
+
+  /**
+   * The consumer app's origin when a sign-in was started there. Only the
+   * server-derived origin stored with the OAuth state is read, and only a
+   * configured consumer host counts.
+   */
+  function consumerOpenerOrigin(returnTo: string | null | undefined): string | null {
+    if (!returnTo || !options.consumerHostnames?.length) return null;
+    try {
+      const parsed = new URL(returnTo);
+      return options.consumerHostnames.includes(parsed.hostname.toLowerCase()) ? parsed.origin : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** Answers the consumer app's popup; false when the sign-in started elsewhere. */
+  function sendConsumerOAuthOutcome(
+    res: import("express").Response,
+    returnTo: string | null | undefined,
+    outcome: "connected" | "declined" | "failed",
+    code?: string | null,
+  ): boolean {
+    const openerOrigin = consumerOpenerOrigin(returnTo);
+    if (!openerOrigin) return false;
+    res.type("html").send(connectionIntentOAuthOutcomeHtml({
+      interactionId: null, issueId: null, outcome, openerOrigin, code: code ?? null, fallbackPath: "/settings/apps",
+    }));
+    return true;
+  }
   const policySvc = toolAccessPolicyService(db);
   const connectionIntents = connectionIntentService(db);
 
@@ -1009,6 +1052,73 @@ function connectorEnrollmentPrincipal(req: Request): string {
     });
   });
 
+  // --- Consumer app: connected apps (doc/plans/2026-12-11-orqestra-saas-app-connections.md).
+  // Every connection here is the workspace's shared account, so connecting and
+  // removing need a connection manager (a team owner or admin, or a personal
+  // workspace's person); any member can see what is connected.
+  const CONSUMER_MANAGE_DENIAL = "Only a team owner or admin can connect or remove apps";
+
+  router.get("/companies/:companyId/apps", managementGuard("connections:read", "GET /companies/:companyId/apps", { personal: true }), async (req, res) => {
+    assertBoard(req);
+    const companyId = req.params.companyId as string;
+    assertCompanyAccess(req, companyId);
+    res.json(await consumerApps.list(companyId, await isToolConnectionManagerQuiet(req, companyId)));
+  });
+
+  router.post("/companies/:companyId/apps/:slug/connect", managementGuard("connections:configure", "POST /companies/:companyId/apps/:slug/connect", { personal: true }), validate(consumerConnectAppSchema), async (req, res) => {
+    assertBoard(req);
+    const companyId = req.params.companyId as string;
+    assertToolAppMutationAccess(req, companyId);
+    if (!await isToolConnectionManagerQuiet(req, companyId)) {
+      throw forbidden(CONSUMER_MANAGE_DENIAL, { code: "app_manage_forbidden" });
+    }
+    assertNotThisPaperclip(req, req.body.link);
+    const slug = req.params.slug as string;
+    const browserOrigin = oauthBrowserOrigin(req);
+    try {
+      const result = await consumerApps.connect(companyId, slug, req.body, connectionRequestActor(req), {
+        redirectUri: () => oauthRedirectUri(req),
+        returnTo: consumerOpenerOrigin(browserOrigin),
+      });
+      const connectionId = result.status === "authorize" ? result.connectionId : result.app.connection?.id;
+      if (connectionId) {
+        await logActivity(db, {
+          companyId,
+          ...connectionRequestActor(req),
+          action: result.status === "authorize" ? "tool_app.sign_in_started" : "tool_app.connected",
+          entityType: "tool_connection",
+          entityId: connectionId,
+          details: { galleryKey: slug, source: "consumer_app" },
+        });
+      }
+      res.status(result.status === "connected" ? 201 : 200).json(result);
+    } catch (error) {
+      svc.ensureNoDuplicateNameError(error);
+    }
+  });
+
+  router.delete("/companies/:companyId/apps/:slug", managementGuard("connections:configure", "DELETE /companies/:companyId/apps/:slug", { personal: true }), async (req, res) => {
+    assertBoard(req);
+    const companyId = req.params.companyId as string;
+    assertToolAppMutationAccess(req, companyId);
+    if (!await isToolConnectionManagerQuiet(req, companyId)) {
+      throw forbidden(CONSUMER_MANAGE_DENIAL, { code: "app_manage_forbidden" });
+    }
+    const slug = req.params.slug as string;
+    const existing = await svc.getConnection(await consumerApps.connectionFor(companyId, slug), companyId);
+    await assertToolConnectionConfigureAccess(req, existing);
+    const { connection, removal } = await svc.archiveConnection(existing.id, companyId, connectionRequestActor(req));
+    await logActivity(db, {
+      companyId,
+      ...connectionRequestActor(req),
+      action: "tool_connection.archived",
+      entityType: "tool_connection",
+      entityId: connection.id,
+      details: { transport: connection.transport, galleryKey: slug, source: "consumer_app", ...removal },
+    });
+    res.json(await consumerApps.view(companyId, slug));
+  });
+
   router.get("/companies/:companyId/tools/apps/:galleryKey/preflight", managementGuard("connections:read", "GET /companies/:companyId/tools/apps/:galleryKey/preflight", { personal: true }), async (req, res) => {
     assertBoardOrAgent(req);
     const companyId = req.params.companyId as string;
@@ -1487,6 +1597,7 @@ function connectorEnrollmentPrincipal(req: Request): string {
         });
         return;
       }
+      if (acceptsHtml && sendConsumerOAuthOutcome(res, pendingState.returnTo, "connected")) return;
       if (acceptsHtml) {
         const permissionsPath = await oauthAppPath(result.connection.companyId, result.connection.id);
         res.redirect(303, `${permissionsPath}?success=1`);
@@ -1547,6 +1658,8 @@ function connectorEnrollmentPrincipal(req: Request): string {
         return;
       }
       const outcome = details?.code === "oauth_authorization_denied" ? "denied" : "failed";
+      if (sendConsumerOAuthOutcome(res, pendingState.returnTo, outcome === "denied" ? "declined" : "failed",
+        typeof details?.code === "string" ? details.code : null)) return;
       res.redirect(303, await oauthRecoveryPath(
         pendingConnection,
         outcome,
@@ -1622,6 +1735,7 @@ function connectorEnrollmentPrincipal(req: Request): string {
         });
         return;
       }
+      if (acceptsHtml && sendConsumerOAuthOutcome(res, pendingState.returnTo, "connected")) return;
       if (acceptsHtml) {
         const permissionsPath = await oauthAppPath(result.connection.companyId, result.connection.id);
         res.redirect(303, `${permissionsPath}?success=1`);
@@ -1780,6 +1894,8 @@ function connectorEnrollmentPrincipal(req: Request): string {
         });
         return;
       }
+      if (sendConsumerOAuthOutcome(res, pendingState.returnTo,
+        callbackErrorCode === "oauth_authorization_denied" ? "declined" : "failed", callbackFailureCode)) return;
       res.redirect(303, await oauthRecoveryPath(
         pendingConnection,
         callbackErrorCode === "oauth_authorization_denied" ? "denied" : "failed",
@@ -1818,6 +1934,7 @@ function connectorEnrollmentPrincipal(req: Request): string {
       });
       return;
     }
+    if (acceptsHtml && sendConsumerOAuthOutcome(res, pendingState.returnTo, "connected")) return;
     if (acceptsHtml) {
       const permissionsPath = await oauthAppPath(result.connection.companyId, result.connection.id);
       res.redirect(303, `${permissionsPath}?success=1`);

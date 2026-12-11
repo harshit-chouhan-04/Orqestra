@@ -294,7 +294,7 @@ describeEmbeddedPostgres("chat with the Designer", () => {
       name: "Morning AI news",
       summary: "Five bullets on the day's AI news.",
       trigger: { kind: "schedule", cron: "0 9 * * 1-5", label: "Every weekday at 9:00" },
-      steps: [{ title: "Find and summarise the news", instructions: "Search and write five bullets.", effort: "medium", apps: ["Slack"] }],
+      steps: [{ title: "Find and summarise the news", instructions: "Search and write five bullets.", effort: "medium", apps: ["Linear"] }],
       instructions: "Every weekday, find the top AI news and write five bullets.",
     };
 
@@ -314,13 +314,18 @@ describeEmbeddedPostgres("chat with the Designer", () => {
         draft: {
           name: "Morning AI news", state: "current",
           trigger: { kind: "schedule", cron: "0 9 * * 1-5", timezone: "Asia/Kolkata", label: "Every weekday at 9:00" },
-          steps: [{ apps: [{ name: "Slack", slug: "slack" }] }],
+          steps: [{ apps: [{ name: "Linear", slug: "linear" }] }],
           estimate: { runsPerMonth: 21, ownKey: false },
         },
       });
       expect(model.toolResults[0]).toMatch(/now shown to the person as a card/);
-      expect(model.toolResults[0]).toMatch(/connecting apps is coming soon/);
+      expect(model.toolResults[0]).toMatch(/It needs Linear, which this workspace hasn't connected yet\. .*Connect button/);
       expect(model.calls[0]!.system).toContain("propose_automation");
+      // The prompt lists the apps that can be connected here, not the ones that need setup first.
+      const appsLine = model.calls[0]!.system.split("\n").find((line) => line.startsWith("Can be connected"))!;
+      expect(appsLine).toContain("Linear");
+      expect(appsLine).not.toContain("Slack");
+      expect(model.calls[0]!.system).toContain("Connected in this workspace: none yet.");
       expect(Object.keys(model.calls[0]!.tools ?? {})).toEqual(["propose_automation"]);
 
       // The reply is still charged once, and the draft carries no charge of its own.
@@ -347,6 +352,21 @@ describeEmbeddedPostgres("chat with the Designer", () => {
       expect(model.toolResults[0]).toMatch(/not saved: The schedule runs more often than once every 60 minutes/);
       expect(model.toolResults[1]).toMatch(/not saved: .*summary/);
       expect(model.toolResults[2]).toMatch(/Stop proposing drafts/);
+      const kinds = (await db.select({ kind: designerMessages.kind }).from(designerMessages).where(eq(designerMessages.conversationId, conversationId))).map((row) => row.kind);
+      expect(kinds.sort()).toEqual(["text", "text"]);
+    });
+
+    it("refuses a draft with an app Orqestra doesn't have or can't connect here", async () => {
+      const { companyId, actor } = await person();
+      const withApps = (apps: string[]) => ({ ...DRAFT, steps: [{ ...DRAFT.steps[0], apps }] });
+      const model = fakeModel(["I can't use Slack yet."], USAGE, {
+        toolCalls: [{ name: "propose_automation", input: withApps(["Slack", "Gmailish"]) }],
+      });
+      const app = appAs(actor, model.caller);
+      const conversationId = await newConversation(app, companyId);
+      const sent = await request(app).post(`/api/companies/${companyId}/chat/conversations/${conversationId}/messages`).send({ content: "Post it to Slack", clientRequestId: "u1" });
+      expect(events(sent.text).map((event) => event.type)).toEqual(["message", "start", "delta", "done"]);
+      expect(model.toolResults[0]).toMatch(/not saved: Orqestra has no app called Gmailish\. Slack can't be connected on this Orqestra yet\./);
       const kinds = (await db.select({ kind: designerMessages.kind }).from(designerMessages).where(eq(designerMessages.conversationId, conversationId))).map((row) => row.kind);
       expect(kinds.sort()).toEqual(["text", "text"]);
     });

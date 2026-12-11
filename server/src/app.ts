@@ -1078,6 +1078,7 @@ export async function createApp(
       trustedLocalStdioRuntimeHost,
       toolGateway,
       connectionIntentHeartbeat,
+      consumerHostnames: opts.uiApps?.web ?? [],
     }),
   );
   api.use(connectionIntentBoardRoutes(db, connectionIntentHeartbeat));
