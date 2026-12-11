@@ -88,6 +88,7 @@ const apiPrefixes: Record<string, string> = {
   "me-workspace.ts": "/api",
   "credits.ts": "/api",
   "designer-chat.ts": "/api",
+  "billing.ts": "/api",
   "missions.ts": "/api",
   "issues.ts": "/api",
   "issue-document-batch.ts": "/api",

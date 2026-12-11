@@ -45,8 +45,8 @@ Orqestra's key. See [DEPLOYMENT-MODES.md](DEPLOYMENT-MODES.md).
 
 A team (see `doc/plans/2026-12-10-orqestra-saas-step3-teams.md`) has its own balance and
 runs on Orqestra's key the same way a personal workspace does. It gets no starting grant.
-A team is topped up on its own: for now an administrator adds credits with **Adjust
-credits** on the admin home. Credits never move between a personal workspace and a
+A team is topped up on its own: its owners and admins buy credits for it (see
+"Buying credits"), or an administrator adds them with **Adjust credits**. Credits never move between a personal workspace and a
 team, in either direction. A deleted team keeps its balance; nothing is refunded.
 
 ## What is charged
@@ -117,7 +117,44 @@ setting `chat` controls it:
 
 An instance admin adds or removes credits with **Adjust credits**, on the admin
 home (`/admin`, every workspace) or on a company's settings page in the admin app. A note is required, and each adjustment goes to the activity log.
-Until payments exist, people who run out are told to ask their administrator.
+
+## Buying credits
+
+See `doc/plans/2026-12-10-orqestra-saas-step4-payments.md`. With a payment provider
+configured (`doc/DEPLOYMENT-MODES.md`) and packs set in Instance settings → **Buying
+credits**, Settings → Credits in the consumer app offers the packs. The owner of a
+personal workspace buys for it; a team's owners and admins buy for the team.
+
+- Starting checkout creates an order (`payment_orders`) and opens the provider's own
+  page. Card and UPI details never reach Orqestra.
+- Credits are added only when the provider's signed webhook
+  (`POST /api/payments/webhooks/:provider`) reports the payment: one `purchase` entry
+  per order, keyed `purchase:<orderId>`. Each event is stored once in `payment_events`,
+  so a replay changes nothing. A payment whose amount or currency differs from its
+  order adds nothing and is kept for an admin.
+- An instance admin refunds all or part of a paid order with **Refund** on the admin
+  home's Orders tab, with a note. The server asks the provider and marks the order
+  `refund_pending`; that alone changes no credits.
+- Every refund, from that button or from the provider's dashboard, arrives as a signed
+  webhook. It removes the refunded share of the order's credits, or of one monthly
+  payment of a plan (`credit_plan_charges`), as a `refund` entry keyed
+  `refund:<providerRefundId>`. The same refund arriving again changes nothing. The
+  balance may go below zero; work then stops as it does at zero. A refund the provider
+  couldn't make puts the order back as it was.
+- Events where the money and the credits may not agree (a wrong amount, a refund for an
+  unknown payment, a failed refund) are listed under **Needs a look** on the Orders tab.
+  Fix a balance there with **Adjust credits**.
+- The out-of-credits and running-low notices say **Buy credits** to someone who can
+  buy, "Ask a team owner or admin" to other team members, and "Ask your administrator"
+  when buying is unavailable.
+- A **monthly plan** adds a fixed number of credits with each monthly payment. Starting
+  one creates a subscription (`credit_subscriptions`) and opens the same checkout. Each
+  `subscription.charged` webhook adds the plan's credits once, as a `plan_refill` entry
+  keyed `plan_refill:<providerPaymentId>`. A workspace has at most one running plan.
+  Cancelling stops renewal at the end of the current month; credits already added stay.
+  When a monthly payment fails the plan shows as failing, and nothing is added until a
+  payment succeeds.
+- The admin home's **Orders** tab lists monthly plans and recent orders across workspaces.
 
 ## API
 
@@ -133,6 +170,18 @@ Until payments exist, people who run out are told to ask their administrator.
 | `GET/PATCH/DELETE /companies/:id/chat/conversations/:cid` | the person who started it | Messages with their credits; rename; delete. |
 | `POST /companies/:id/chat/conversations/:cid/messages` | the person who started it | `{ content, clientRequestId }`; answers with a Server-Sent Events stream. |
 | `POST /companies/:id/chat/conversations/:cid/messages/:mid/stop` | the person who started it | Stops a reply still streaming on this server process. |
+| `GET /companies/:id/credits/packs` | members | The packs, `available`, and whether this person `canBuy`. |
+| `POST /companies/:id/credits/orders` | personal owner; team owners and admins | `{ packId }`: starts checkout; adds no credits. |
+| `GET /companies/:id/credits/orders[/:orderId]` | members | Recent orders, or one order's status. |
+| `POST /payments/webhooks/:provider` | the provider (signature) | Payment and refund events. |
+| `POST /companies/:id/credits/subscriptions` | personal owner; team owners and admins | `{ planId }`: starts a monthly plan's checkout; adds no credits. |
+| `GET /companies/:id/credits/subscriptions/:subscriptionId` | members | One plan's status. |
+| `POST /companies/:id/credits/subscriptions/:subscriptionId/cancel` | personal owner; team owners and admins | Stops renewal at the end of the month. |
+| `GET /instance/billing` | instance admins | Which payment provider is configured, if any. |
+| `GET /instance/credit-subscriptions` | instance admins | Recent monthly plans across workspaces. |
+| `POST /instance/credit-orders/:orderId/refund` | instance admins | `{ amountMinor?, note }`: asks the provider to refund; credits change on the webhook. |
+| `GET /instance/payment-events/flagged` | instance admins | Payment events that need a person. |
+| `GET /instance/credit-orders` | instance admins | Recent orders across workspaces. |
 
 Adding and removing the own key use the AI connection routes:
 `POST /companies/:id/ai-connections` and `DELETE /tool-connections/:connectionId`.

@@ -52,6 +52,13 @@ company scope here.
   count. It stores nothing, changes nothing and grants no access to any
   company's pages or work.
 
+- **Payment events** (`payment_events`) are the payment provider's signed
+  webhooks, stored once by the provider's event id. Company scope does not fit
+  at arrival, because the server learns the company only by matching the event
+  to an order. A matched event carries that order's company; an event that
+  matches no order keeps no company and is shown only to instance admins. The
+  webhook route is the only writer, and it checks the provider's signature.
+
 ## Requirements
 
 - Do not add another instance-wide entity unless you add it to this list in the

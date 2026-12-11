@@ -3701,8 +3701,29 @@
     {
       "idx": 530,
       "version": "7",
-      "when": 1796970030764,
-      "tag": "0530_jazzy_groot",
+      "when": 1796920280022,
+      "tag": "0530_unique_dakota_north",
+      "breakpoints": true
+    },
+    {
+      "idx": 531,
+      "version": "7",
+      "when": 1796925583852,
+      "tag": "0531_illegal_eddie_brock",
+      "breakpoints": true
+    },
+    {
+      "idx": 532,
+      "version": "7",
+      "when": 1796929728412,
+      "tag": "0532_chief_arachne",
+      "breakpoints": true
+    },
+    {
+      "idx": 533,
+      "version": "7",
+      "when": 1796971509892,
+      "tag": "0533_narrow_mantis",
       "breakpoints": true
     }
   ]

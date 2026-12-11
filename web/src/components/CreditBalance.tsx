@@ -9,6 +9,7 @@ import { queryKeys } from "@/lib/queryKeys";
 import { timeAgo } from "@/lib/timeAgo";
 import { cn } from "@/lib/utils";
 import { QueryErrorState } from "./QueryView";
+import { BuyCreditsPanel, useTopUpPath, type TopUpPath } from "./BuyCredits";
 
 export function useCredits() {
   const { companyId } = useWorkspace();
@@ -28,7 +29,7 @@ export function useOutOfCredits(): boolean {
 /** Shown where new work would start while the workspace is out of credits. */
 export function OutOfCreditsNotice() {
   const { kind } = useWorkspace();
-  const { title, body, link } = outOfCreditsCopy(kind);
+  const { title, body, link } = outOfCreditsCopy(kind, useTopUpPath());
   return (
     <div role="status" className="space-y-1 rounded-xl border border-orq-border bg-orq-warn-soft p-4">
       <p className="text-sm font-medium text-orq-warn">{title}</p>
@@ -41,19 +42,20 @@ export function OutOfCreditsNotice() {
 }
 
 /** Who can add credits, said to the person who can act on it. */
-export function outOfCreditsCopy(kind: "personal" | "team") {
-  if (kind === "personal") {
-    return {
-      title: "You're out of credits",
-      body: "New work can't start until your workspace has credits again. Ask your administrator to add credits.",
-      link: "See your credits",
-    };
-  }
+export function outOfCreditsCopy(kind: "personal" | "team", path: TopUpPath = "ask_admin") {
+  const team = kind === "team";
   return {
-    title: "This team is out of credits",
-    body: "New work can't start until the team has credits again. Ask your administrator to add credits to the team.",
-    link: "See the team's credits",
+    title: team ? "This team is out of credits" : "You're out of credits",
+    body: `New work can't start until ${team ? "the team has" : "your workspace has"} credits again. ${topUpAdvice(kind, path)}`,
+    link: path === "buy" ? "Buy credits" : team ? "See the team's credits" : "See your credits",
   };
+}
+
+/** One sentence on how to get more credits here. */
+export function topUpAdvice(kind: "personal" | "team", path: TopUpPath): string {
+  if (path === "buy") return kind === "team" ? "Buy credits for the team." : "Buy credits to keep going.";
+  if (path === "ask_team") return "Ask a team owner or admin to buy credits.";
+  return kind === "team" ? "Ask your administrator to add credits to the team." : "Ask your administrator to add credits.";
 }
 
 /** The balance in the top bar. Nothing while credits are off or still loading. */
@@ -81,6 +83,7 @@ export function CreditBalance() {
 /** Settings → Credits: the balance and the history, newest first. */
 export function CreditsPanel() {
   const { companyId, kind } = useWorkspace();
+  const path = useTopUpPath();
   const credits = useCredits();
   const history = useInfiniteQuery({
     queryKey: queryKeys.credits.ledger(companyId),
@@ -106,11 +109,14 @@ export function CreditsPanel() {
         {low ? (
           <p className="rounded-lg bg-orq-warn-soft px-3 py-2 text-sm text-orq-warn">
             {kind === "team"
-              ? "The team is running low. When credits run out, new work can't start until it has more. Ask your administrator to add credits to the team."
-              : "You're running low. When credits run out, new work can't start until you have more. Ask your administrator for more credits."}
+              ? "The team is running low. When credits run out, new work can't start until it has more."
+              : "You're running low. When credits run out, new work can't start until you have more."}{" "}
+            {topUpAdvice(kind, path)}
           </p>
         ) : null}
       </div>
+
+      <BuyCreditsPanel />
 
       <div className="space-y-2">
         <h3 className="text-base font-semibold text-orq-ink">History</h3>

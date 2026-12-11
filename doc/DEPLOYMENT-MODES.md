@@ -150,8 +150,9 @@ own host names, in the config file or the environment (the environment wins):
 - To let people work together, also turn on **Teams** (under the personal
   workspace switch). A person can then create a team from the workspace menu in
   the top bar and invite people with a link (`https://<web host>/join/<token>`).
-  A team has its own credit balance, which you top up with **Adjust credits** on
-  the admin home. Teams are optional; people who work alone see no change.
+  A team has its own credit balance, which its owners and admins buy credits for
+  (below), or which you top up with **Adjust credits** on the admin home. Teams
+  are optional; people who work alone see no change.
 - For Google sign-in, register the callback for each host people sign in on,
   at least `https://<web host>/api/auth/callback/google`.
 
@@ -173,6 +174,32 @@ To let personal workspaces and teams run on your OpenRouter account and pay in c
 
 Without the key or with credits off, personal workspaces and teams need their own AI connection,
 as before. See [CREDITS.md](CREDITS.md).
+
+#### Letting people buy credits
+
+To sell credit packs (Razorpay is the first provider):
+
+- Set `PAPERCLIP_PAYMENTS_PROVIDER=razorpay`, and give the server
+  `PAPERCLIP_RAZORPAY_KEY_ID`, `PAPERCLIP_RAZORPAY_KEY_SECRET` and
+  `PAPERCLIP_RAZORPAY_WEBHOOK_SECRET`. Each also has a `_FILE` form that names a file
+  holding the value. Only the key id reaches the browser. Use Razorpay's test-mode
+  keys until you go live.
+- In the Razorpay dashboard, add a webhook to
+  `https://<web host>/api/payments/webhooks/razorpay` with the same webhook secret, for
+  the events `payment.captured`, `order.paid`, `payment.failed`, `refund.processed` and
+  `refund.failed`,
+  and for monthly plans also `subscription.activated`, `subscription.charged`,
+  `subscription.pending`, `subscription.halted`, `subscription.cancelled` and
+  `subscription.completed`.
+- In Instance settings → **Buying credits**, add the packs: an id, a name, a price in
+  rupees and the credits it adds. The section says whether a provider is configured.
+- For monthly plans, first create each plan in the Razorpay dashboard (monthly, same
+  price), then add it under **Monthly plans** with its Razorpay plan id. A payment whose
+  amount differs from the plan's price adds no credits.
+- `PAPERCLIP_RAZORPAY_BASE_URL` changes the API address, for example to test against a stub.
+
+Without a provider, the packs are not offered and people are told to ask their
+administrator, as before.
 
 ### Paperclip Cloud warm-pool identity
 

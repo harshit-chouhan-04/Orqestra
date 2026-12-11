@@ -17,6 +17,7 @@ import { ModeBadge } from "@/components/access/ModeBadge";
 import { OpenRouterPriceListSettings } from "@/components/OpenRouterPriceListSettings";
 import { CreditsSettingsSection } from "@/components/CreditsSettings";
 import { ChatSettingsSection } from "@/components/ChatSettings";
+import { BillingSettingsSection } from "@/components/BillingSettings";
 import { Button } from "../components/ui/button";
 import { useBreadcrumbs } from "../context/BreadcrumbContext";
 import { queryKeys } from "../lib/queryKeys";
@@ -406,8 +407,8 @@ export function InstanceGeneralSettings({ embedded = false }: { embedded?: boole
             <div className="space-y-1.5">
               <h2 className="text-sm font-semibold">Teams</h2>
               <p className="max-w-2xl text-sm text-muted-foreground">
-                Let people create teams to work with others. A team starts with no credits. Its creator moves credits in
-                from their own workspace, or the team adds its own OpenRouter key. Each person can create up to{" "}
+                Let people create teams to work with others. A team starts with no credits and has its own balance: its
+                owners and admins buy credits for it, or the team adds its own OpenRouter key. Each person can create up to{" "}
                 {generalQuery.data?.signup?.maxTeamsPerUser ?? DEFAULT_MAX_TEAMS_PER_USER} teams. This is off by default.
               </p>
             </div>
@@ -426,6 +427,15 @@ export function InstanceGeneralSettings({ embedded = false }: { embedded?: boole
         <CreditsSettingsSection
           override={generalQuery.data?.credits}
           onChange={(credits) => updateGeneralMutation.mutate({ credits })}
+          saving={updateGeneralMutation.isPending}
+          error={actionError}
+        />
+      )}
+
+      {showCredits && (
+        <BillingSettingsSection
+          override={generalQuery.data?.billing}
+          onChange={(billing) => updateGeneralMutation.mutate({ billing })}
           saving={updateGeneralMutation.isPending}
           error={actionError}
         />
