@@ -12,7 +12,7 @@ import {
   attentionReason,
   JOURNEY_STAGES,
   journeyStage,
-  PHASE_HEADLINE,
+  phaseHeadline,
   REQUIREMENT_COPY,
   requestStatus,
   STOP_COPY,
@@ -384,7 +384,7 @@ export function OrqestraRequest() {
         <header className="space-y-5">
           <div className="flex flex-wrap items-center gap-3">
             <StatusPill status={requestStatus(mission)} />
-            <span className="text-sm text-orq-ink-muted">{PHASE_HEADLINE[mission.phase]}</span>
+            <span className="text-sm text-orq-ink-muted">{phaseHeadline(mission)}</span>
           </div>
           <h1 className="orq-display text-3xl font-semibold text-orq-ink">{mission.title}</h1>
           <Rounds mission={mission} />

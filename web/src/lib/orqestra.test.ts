@@ -12,6 +12,7 @@ import {
   journeyStage,
   latestUpdate,
   launchBlockerText,
+  phaseHeadline,
   phaseStatus,
   PHASE_HEADLINE,
   REQUIREMENT_COPY,
@@ -160,6 +161,27 @@ describe("status vocabulary", () => {
       { id: "4", phase: "executing", updatedAt: "2026-12-03" },
     ] as never[]) as Array<{ id: string }>;
     expect(sorted.map((entry) => entry.id)).toEqual(["3", "4", "2", "1"]);
+  });
+
+  it("words a revision of a launched request as changes, not as a first start", () => {
+    const revision = { keptCount: 1, changed: [], added: [], removed: [], newRoles: [], droppedRoles: [], extraCents: null };
+    const approved = mission({ phase: "approved", revisionPending: true, revision });
+    expect(attentionReason(approved)).toBe("Apply the approved changes when you're ready.");
+    expect(phaseHeadline(approved)).toBe("Changes approved. Your team keeps working on the current plan until you apply them.");
+    const waiting = mission({ phase: "awaiting_approval", revision, openInteraction: { id: "x", kind: "request_confirmation" } });
+    expect(attentionReason(waiting)).toBe("Review and approve the changes.");
+    expect(phaseHeadline(waiting)).toBe("Your changes are ready to review. Your team keeps working meanwhile.");
+    // A first plan keeps its wording.
+    expect(attentionReason(mission({ phase: "approved" }))).toBe("Start work when you're ready.");
+    expect(phaseHeadline(mission({ phase: "approved" }))).toBe(PHASE_HEADLINE.approved);
+  });
+
+  it("keeps a launched request at Work while its plan is revised, approved or applied", () => {
+    const launched = { execution: { launchedAt: "2026-12-11T00:00:00.000Z" }, plan: null, approvedAt: "2026-12-11T00:00:00.000Z", brief: null } as never as Omit<Parameters<typeof journeyStage>[0], "phase">;
+    for (const phase of ["replanning", "awaiting_approval", "approved", "staffing"] as const) {
+      expect(journeyStage({ ...launched, phase }), phase).toBe(3);
+    }
+    expect(journeyStage({ ...launched, phase: "completed" })).toBe(4);
   });
 
   it("keeps a stopped request at the stage it reached", () => {

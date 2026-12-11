@@ -208,12 +208,13 @@ export function stepStatusLabel(status: string | null): string {
 export function attentionReason(mission: MissionView): string | null {
   if (mission.terminalAt) return null;
   if (mission.openInteraction) {
-    return mission.phase === "awaiting_approval" ? "Review and approve the plan." : "Answer a few questions so planning can continue.";
+    if (mission.phase === "awaiting_approval") return mission.revision ? "Review and approve the changes." : "Review and approve the plan.";
+    return "Answer a few questions so planning can continue.";
   }
   const waitingHires = mission.team.filter((role) => role.status === "awaiting_approval").length;
   if (waitingHires) return `OK ${waitingHires === 1 ? "one new team member" : `${waitingHires} new team members`} so work can start.`;
   if (mission.execution?.budgetPaused) return "Work reached your spending limit. Raise it to continue.";
-  if (mission.phase === "approved") return "Start work when you're ready.";
+  if (mission.phase === "approved") return mission.revisionPending ? "Apply the approved changes when you're ready." : "Start work when you're ready.";
   if (mission.stop) return STOP_COPY[mission.stop.code] ?? "Work stopped and needs you.";
   if (mission.phase === "paused") return "Work is paused. Resume it when you're ready.";
   const personRequirement = mission.phase === "awaiting_strategist"
@@ -221,6 +222,17 @@ export function attentionReason(mission: MissionView): string | null {
     : undefined;
   if (personRequirement) return REQUIREMENT_COPY[personRequirement.code];
   return null;
+}
+
+/** The phase headline, worded for a revision of a launched request (M3) where that differs. */
+export function phaseHeadline(mission: Pick<MissionView, "phase" | "revision" | "revisionPending">): string {
+  if (mission.phase === "approved" && mission.revisionPending) {
+    return "Changes approved. Your team keeps working on the current plan until you apply them.";
+  }
+  if (mission.phase === "awaiting_approval" && mission.revision) {
+    return "Your changes are ready to review. Your team keeps working meanwhile.";
+  }
+  return PHASE_HEADLINE[mission.phase];
 }
 
 /** The latest state of a request in one sentence: what needs you, else what is happening. */
@@ -238,7 +250,7 @@ export function latestUpdate(mission: MissionView): string {
     const ready = mission.team.filter((role) => role.status === "ready").length;
     return `Bringing your team together: ${ready} of ${mission.team.length} ready.`;
   }
-  return PHASE_HEADLINE[mission.phase];
+  return phaseHeadline(mission);
 }
 
 /** The journey a request moves through, as a person sees it. */
@@ -260,6 +272,8 @@ const PHASE_STAGE: Partial<Record<MissionPhase, number>> = {
 
 /** The stage a request is at. Stopped and paused requests stay at the stage they reached. */
 export function journeyStage(mission: Pick<MissionView, "phase" | "execution" | "plan" | "approvedAt" | "brief">): number {
+  // A launched request stays at Work while its plan is revised, approved or applied (M3): the team keeps working.
+  if (mission.execution && mission.phase !== "completed") return 3;
   const direct = PHASE_STAGE[mission.phase];
   if (direct !== undefined) return direct;
   if (mission.execution) return 3;
