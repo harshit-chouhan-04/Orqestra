@@ -13,6 +13,7 @@ import { openRouterPricingSettingsOverrideSchema } from "../model-prices.js";
 import { signupSettingsOverrideSchema } from "../signup.js";
 import { creditsSettingsOverrideSchema } from "../credits.js";
 import { chatSettingsOverrideSchema } from "../designer-chat.js";
+import { automationsSettingsOverrideSchema } from "../designer-automation.js";
 import { billingSettingsOverrideSchema } from "../billing.js";
 
 function presetSchema<T extends readonly number[]>(presets: T, label: string) {
@@ -47,6 +48,8 @@ export const instanceGeneralSettingsSchema = z.object({
   credits: creditsSettingsOverrideSchema.optional(),
   // Chat with the Designer. Absent = on when credits are on. See chat.ts.
   chat: chatSettingsOverrideSchema.optional(),
+  // Automation drafts from the chat. Absent = on when chat is on. See designer-automation.ts.
+  automations: automationsSettingsOverrideSchema.optional(),
   // Credit packs people can buy. Absent = none. See billing.ts.
   billing: billingSettingsOverrideSchema.optional(),
 }).strict();

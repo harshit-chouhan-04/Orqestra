@@ -198,6 +198,8 @@ function ChatThread({ conversationId, available }: { conversationId: string; ava
         if (event.type === "message") return { ...turn, user: event.message };
         if (event.type === "start") return { ...turn, reply: event.message };
         if (event.type === "delta") return { ...turn, text: turn.text + event.text };
+        // Draft cards arrive in slice 3 of the automations plan; the refetch at the end shows them then.
+        if (event.type === "draft") return turn;
         const final = event.type === "done" ? event.message : event.reply;
         return final ? { ...turn, reply: final, text: final.content } : turn;
       });
@@ -235,7 +237,7 @@ function ChatThread({ conversationId, available }: { conversationId: string; ava
   const shown: DesignerMessageView[] = pending
     ? [
       ...messages.filter((m) => m.id !== pending.user?.id && m.id !== pending.reply?.id),
-      pending.user ?? { id: "pending-user", role: "user", content: pending.content, status: "complete", errorCode: null, credits: null, createdAt: "", completedAt: null },
+      pending.user ?? { id: "pending-user", role: "user", kind: "text", content: pending.content, status: "complete", errorCode: null, credits: null, createdAt: "", completedAt: null, draft: null },
       ...(pending.reply ? [{ ...pending.reply, content: pending.text }] : []),
     ]
     : messages;
@@ -267,7 +269,7 @@ function ChatThread({ conversationId, available }: { conversationId: string; ava
       </header>
 
       <ol aria-label="Messages" aria-busy={pending !== null || undefined} className="flex-1 space-y-6">
-        {shown.map((message) => <MessageItem key={message.id} message={message} />)}
+        {shown.filter((message) => message.kind === "text").map((message) => <MessageItem key={message.id} message={message} />)}
         {waiting ? <li className="text-sm text-orq-ink-muted" aria-live="polite">The Designer is thinking…</li> : null}
       </ol>
       <div ref={bottomRef} />

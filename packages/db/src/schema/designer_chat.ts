@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { check, index, pgTable, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
+import { check, index, jsonb, pgTable, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 import { authUsers } from "./auth.js";
 import { companies } from "./companies.js";
 import { costEvents } from "./cost_events.js";
@@ -31,7 +31,9 @@ export const designerConversations = pgTable(
 /**
  * One message. An assistant reply is written as `streaming` before the model
  * call and finished as `complete`, `failed` or `stopped`. `client_request_id`
- * stores a resent message once.
+ * stores a resent message once. `kind` is `text` for ordinary messages,
+ * `draft` for an automation draft (its checked spec in `payload`) and
+ * `run_result` for an automation run's result.
  */
 export const designerMessages = pgTable(
   "designer_messages",
@@ -40,7 +42,9 @@ export const designerMessages = pgTable(
     companyId: uuid("company_id").notNull().references(() => companies.id, { onDelete: "cascade" }),
     conversationId: uuid("conversation_id").notNull().references(() => designerConversations.id, { onDelete: "cascade" }),
     role: text("role").notNull(),
+    kind: text("kind").notNull().default("text"),
     content: text("content").notNull().default(""),
+    payload: jsonb("payload").$type<Record<string, unknown>>(),
     status: text("status").notNull(),
     errorCode: text("error_code"),
     model: text("model"),
@@ -55,6 +59,7 @@ export const designerMessages = pgTable(
       .on(table.conversationId, table.clientRequestId)
       .where(sql`${table.clientRequestId} is not null`),
     roleCheck: check("designer_messages_role_check", sql`${table.role} in ('user', 'assistant')`),
+    kindCheck: check("designer_messages_kind_check", sql`${table.kind} in ('text', 'draft', 'run_result')`),
     statusCheck: check("designer_messages_status_check", sql`${table.status} in ('complete', 'streaming', 'failed', 'stopped')`),
   }),
 );

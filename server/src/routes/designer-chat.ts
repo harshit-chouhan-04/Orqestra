@@ -109,7 +109,10 @@ export function designerChatRoutes(db: Db, deps: { streamModel?: ChatModelCaller
     send({ type: "message", message: turn.userMessage });
     send({ type: "start", message: turn.reply });
     // A closed page does not stop the reply: it is saved and shown on return.
-    const outcome = await turn.run((text) => send({ type: "delta", text }));
+    const outcome = await turn.run(
+      (text) => send({ type: "delta", text }),
+      (message) => send({ type: "draft", message }),
+    );
     if (outcome.error) send({ type: "error", code: outcome.error.code, message: outcome.error.message, reply: outcome.reply });
     else send({ type: "done", message: outcome.reply });
     if (!res.writableEnded) res.end();

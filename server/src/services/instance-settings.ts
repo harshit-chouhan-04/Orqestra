@@ -43,6 +43,7 @@ import {
   signupSettingsOverrideSchema,
   creditsSettingsOverrideSchema,
   chatSettingsOverrideSchema,
+  automationsSettingsOverrideSchema,
   billingSettingsOverrideSchema,
   type InstanceGeneralSettings,
   instanceExperimentalSettingsSchema,
@@ -69,7 +70,7 @@ import { announceInstanceSettingsChange, readThroughInstanceSettings } from "./i
 
 const DEFAULT_SINGLETON_KEY = "default";
 // `missions` is parsed on its own so an invalid stored value drops only that key.
-const instanceGeneralSettingsStorageSchema = instanceGeneralSettingsSchema.omit({ missions: true, openRouterPricing: true, signup: true, credits: true, chat: true, billing: true }).strip();
+const instanceGeneralSettingsStorageSchema = instanceGeneralSettingsSchema.omit({ missions: true, openRouterPricing: true, signup: true, credits: true, chat: true, billing: true, automations: true }).strip();
 const instanceExperimentalSettingsStorageSchema = instanceExperimentalSettingsSchema.strip();
 const TRUTHY_RUNTIME_ENV_VALUES = new Set(["1", "true", "yes", "on"]);
 
@@ -260,6 +261,12 @@ function normalizeGeneralChat(raw: unknown): Pick<InstanceGeneralSettings, "chat
   return parsed.success && parsed.data ? { chat: parsed.data } : {};
 }
 
+function normalizeGeneralAutomations(raw: unknown): Pick<InstanceGeneralSettings, "automations"> {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+  const parsed = automationsSettingsOverrideSchema.safeParse((raw as Record<string, unknown>).automations);
+  return parsed.success && parsed.data ? { automations: parsed.data } : {};
+}
+
 function normalizeGeneralBilling(raw: unknown): Pick<InstanceGeneralSettings, "billing"> {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
   const parsed = billingSettingsOverrideSchema.safeParse((raw as Record<string, unknown>).billing);
@@ -281,6 +288,7 @@ function normalizeGeneralSettings(raw: unknown): InstanceGeneralSettings {
       ...normalizeGeneralSignup(raw),
       ...normalizeGeneralCredits(raw),
       ...normalizeGeneralChat(raw),
+      ...normalizeGeneralAutomations(raw),
       ...normalizeGeneralBilling(raw),
     };
   }

@@ -3,6 +3,7 @@ import type { OpenRouterPricingSettingsOverride } from "../model-prices.js";
 import type { SignupSettingsOverride } from "../signup.js";
 import type { CreditsSettingsOverride } from "../credits.js";
 import type { ChatSettingsOverride } from "../designer-chat.js";
+import type { AutomationsSettingsOverride } from "../designer-automation.js";
 import type { BillingSettingsOverride } from "../billing.js";
 import type { FeedbackDataSharingPreference } from "./feedback.js";
 
@@ -53,6 +54,8 @@ export interface InstanceGeneralSettings {
   credits?: CreditsSettingsOverride;
   /** Chat with the Designer; absent means on when credits are on. */
   chat?: ChatSettingsOverride;
+  /** Automation drafts from the chat; absent means on when chat is on. */
+  automations?: AutomationsSettingsOverride;
   /** Credit packs people can buy; absent means none. */
   billing?: BillingSettingsOverride;
 }

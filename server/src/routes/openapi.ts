@@ -7855,12 +7855,15 @@ const chatConversationSummary = z.object({
 const chatMessageView = z.object({
   id: z.string(),
   role: z.enum(["user", "assistant"]),
+  kind: z.enum(["text", "draft", "run_result"]).describe("draft: an automation draft the Designer proposed, in draft"),
   content: z.string(),
   status: z.enum(["complete", "streaming", "failed", "stopped"]),
   errorCode: z.string().nullable(),
   credits: z.string().nullable().describe("Credits the reply cost, once known"),
   createdAt: z.string(),
   completedAt: z.string().nullable(),
+  draft: z.record(z.string(), z.unknown()).nullable()
+    .describe("For a draft: name, summary, trigger, steps with their apps, instructions, the estimate per run, and state (current or replaced)"),
 }).strict();
 
 registry.registerPath({
@@ -7936,7 +7939,7 @@ registry.registerPath({
   path: "/api/companies/{companyId}/chat/conversations/{conversationId}/messages",
   tags: ["chat"],
   summary: "Send a message and stream the Designer's reply",
-  description: "Answers with text/event-stream. Each event is one JSON object: message (your stored message), start (the empty reply), delta (text), then done (the finished reply, with credits) or error (code, message, reply). Refused before the stream opens with 402 credits_exhausted, 409 reply_in_progress or message_already_sent, or 503 when chat isn't set up. On Orqestra's key the reply's usage is charged in credits; on the workspace's own key it costs the chat reply fee. A closed connection does not stop the reply.",
+  description: "Answers with text/event-stream. Each event is one JSON object: message (your stored message), start (the empty reply), delta (text), draft (an automation draft the Designer proposed, stored as its own message), then done (the finished reply, with credits) or error (code, message, reply). Refused before the stream opens with 402 credits_exhausted, 409 reply_in_progress or message_already_sent, or 503 when chat isn't set up. On Orqestra's key the reply's usage is charged in credits; on the workspace's own key it costs the chat reply fee. A closed connection does not stop the reply.",
   request: { params: chatConversationParams, body: jsonBody(sendDesignerMessageSchema) },
   responses: { 200: { description: "Server-Sent Events stream of the reply" }, 400: r.badRequest, 401: r.unauthorized, 402: { description: "Out of credits" }, 403: r.forbidden, 404: r.notFound, 409: r.conflict },
 });

@@ -20,7 +20,7 @@ const SIGNED_IN = {
 };
 
 const message = (over: Partial<DesignerMessageView>): DesignerMessageView => ({
-  id: "m", role: "user", content: "", status: "complete", errorCode: null, credits: null, createdAt: "2026-12-11T10:00:00Z", completedAt: null, ...over,
+  id: "m", role: "user", kind: "text", content: "", status: "complete", errorCode: null, credits: null, createdAt: "2026-12-11T10:00:00Z", completedAt: null, draft: null, ...over,
 });
 
 function sse(events: DesignerStreamEvent[]): string {

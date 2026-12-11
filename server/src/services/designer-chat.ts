@@ -1,6 +1,7 @@
 import { and, asc, desc, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import { createOpenRouter } from "@openrouter/ai-sdk-provider";
-import { streamText, type ModelMessage } from "ai";
+import { stepCountIs, streamText, tool, type ModelMessage } from "ai";
+import type { ZodType } from "zod";
 import {
   connectionGrants,
   creditLedgerEntries,
@@ -11,7 +12,12 @@ import {
 } from "@paperclipai/db";
 import {
   DESIGNER_STREAM_STALE_MS,
+  automationDraftInputSchema,
   designerChatTitle,
+  resolveAutomationsSettings,
+  type AutomationDraft,
+  type AutomationsSettings,
+  type DesignerMessageKind,
   creditsToMicro,
   formatMicroCredits,
   resolveChatSettings,
@@ -41,6 +47,7 @@ import { pricePlatformCall, type PlatformCallUsage } from "./platform-inference-
 import { platformFastResponseModel, platformOpenRouterAccess } from "./platform-inference-proxy.js";
 import { findWorkspaceModelKey, type WorkspaceModelKey } from "./workspace-model-key.js";
 import { openRouterModelId } from "./openrouter-pricing.js";
+import { checkAutomationDraft, draftHistoryText, estimateAutomationRun } from "./designer-automation-drafts.js";
 
 /**
  * Chat with the Designer (doc/plans/2026-12-11-orqestra-saas-chat.md).
@@ -56,6 +63,17 @@ export const DESIGNER_SYSTEM_PROMPT = [
   "Never claim to have done something you have not done. Keep answers clear and plain; use short paragraphs and lists where they help.",
 ].join("\n");
 
+/** Added to the system prompt when the Designer may propose automations. */
+export const DESIGNER_AUTOMATION_PROMPT = [
+  "Automations: when the person wants work done again and again, or on a schedule, you can set it up as an automation that a specialist agent runs for them.",
+  "First make sure you know what to do, when (a schedule or only when they ask), which apps it needs, and what a good result looks like. Ask one short question at a time for what is missing.",
+  "Then call propose_automation once. It shows the person a draft card with Try once and Approve buttons. Never say an automation is set up or running: the person decides.",
+  "If the tool says the draft was not saved, fix what it says and call it again. To change a draft, propose a new one; it replaces the old card.",
+  "One-off work is not an automation: suggest a request on the Home page for that.",
+].join("\n");
+
+const MAX_DRAFT_TRIES = 2;
+
 const MAX_HISTORY_CHARACTERS = 60_000;
 
 export interface ChatModelUsage extends Omit<PlatformCallUsage, "model"> {}
@@ -66,6 +84,13 @@ export interface ChatModelStream {
   usage: Promise<ChatModelUsage | null>;
 }
 
+/** A tool the model may call while it streams; `execute` returns the text the model sees. */
+export interface ChatModelTool {
+  description: string;
+  inputSchema: ZodType;
+  execute: (input: unknown) => Promise<string>;
+}
+
 export interface ChatModelCall {
   credential: string;
   model: string;
@@ -74,6 +99,8 @@ export interface ChatModelCall {
   messages: ModelMessage[];
   maxOutputTokens: number;
   signal: AbortSignal;
+  /** Tools by name. With tools the call may take a few steps: call a tool, then finish the reply. */
+  tools?: Record<string, ChatModelTool>;
 }
 
 export type ChatModelCaller = (call: ChatModelCall) => ChatModelStream;
@@ -88,6 +115,14 @@ export const streamOpenRouterChat: ChatModelCaller = (call) => {
     maxOutputTokens: call.maxOutputTokens,
     maxRetries: 0,
     abortSignal: call.signal,
+    ...(call.tools ? {
+      tools: Object.fromEntries(Object.entries(call.tools).map(([name, entry]) => [name, tool({
+        description: entry.description,
+        inputSchema: entry.inputSchema,
+        execute: (input: unknown) => entry.execute(input),
+      })])),
+      stopWhen: stepCountIs(3),
+    } : {}),
   });
   const usage = (async (): Promise<ChatModelUsage | null> => {
     try {
@@ -146,13 +181,19 @@ export function designerChatService(db: Db, deps: { streamModel?: ChatModelCalle
   const env = deps.env ?? process.env;
   const now = deps.now ?? (() => new Date());
 
-  async function settings(): Promise<{ chat: ChatSettings; credits: CreditsSettings }> {
+  async function settings(): Promise<{ chat: ChatSettings; credits: CreditsSettings; automations: AutomationsSettings }> {
     const general = await instanceSettingsService(db).getGeneral();
-    return { chat: resolveChatSettings(general.chat), credits: await loadCreditsSettings(db) };
+    return {
+      chat: resolveChatSettings(general.chat),
+      credits: await loadCreditsSettings(db),
+      automations: resolveAutomationsSettings(general.automations),
+    };
   }
 
-  async function messageViews(rows: MessageRow[]): Promise<DesignerMessageView[]> {
-    const replies = rows.filter((row) => row.role === "assistant");
+  /** `currentDraftId`: the conversation's newest draft; other drafts show as replaced. */
+  async function messageViews(rows: MessageRow[], currentDraftId?: string | null): Promise<DesignerMessageView[]> {
+    if (rows.length === 0) return [];
+    const replies = rows.filter((row) => row.role === "assistant" && row.kind === "text");
     const costIds = replies.map((row) => row.costEventId).filter((id): id is string => Boolean(id));
     const feeKeys = replies.map((row) => chatReplyFeeKey(row.id));
     const charges = replies.length === 0 ? [] : await db.select({
@@ -177,15 +218,20 @@ export function designerChatService(db: Db, deps: { streamModel?: ChatModelCalle
           }
         }
       }
+      const draft = row.kind === "draft" && row.payload
+        ? { ...(row.payload as unknown as AutomationDraft), state: (currentDraftId === undefined || currentDraftId === row.id ? "current" : "replaced") as "current" | "replaced" }
+        : null;
       return {
         id: row.id,
         role: row.role as DesignerMessageView["role"],
+        kind: row.kind as DesignerMessageKind,
         content: row.content,
         status: shownStatus(row, at),
         errorCode: shownStatus(row, at) === "failed" && row.status === "streaming" ? "interrupted" : row.errorCode,
         credits: spent === null ? null : formatMicroCredits(spent),
         createdAt: row.createdAt.toISOString(),
         completedAt: row.completedAt?.toISOString() ?? null,
+        draft,
       };
     });
   }
@@ -275,7 +321,8 @@ export function designerChatService(db: Db, deps: { streamModel?: ChatModelCalle
       const rows = await db.select().from(designerMessages)
         .where(eq(designerMessages.conversationId, conversation.id))
         .orderBy(asc(designerMessages.createdAt), asc(designerMessages.id));
-      return { ...toSummary(conversation), messages: await messageViews(rows) };
+      const currentDraftId = [...rows].reverse().find((row) => row.kind === "draft")?.id ?? null;
+      return { ...toSummary(conversation), messages: await messageViews(rows, currentDraftId) };
     },
 
     async rename(companyId: string, userId: string, conversationId: string, title: string): Promise<DesignerConversationSummary> {
@@ -308,15 +355,17 @@ export function designerChatService(db: Db, deps: { streamModel?: ChatModelCalle
      * function that streams the reply. Throws `ChatTurnError` before anything
      * is stored when the turn may not run.
      */
-    async startTurn(companyId: string, userId: string, conversationId: string, input: { content: string; clientRequestId: string }) {
+    async startTurn(companyId: string, userId: string, conversationId: string, input: { content: string; clientRequestId: string; timezone?: string }) {
       const conversation = await ownConversation(companyId, userId, conversationId);
-      const { chat, credits } = await settings();
+      const { chat, credits, automations } = await settings();
+      const draftsOn = automations.enabled ?? true;
+      const system = draftsOn ? `${DESIGNER_SYSTEM_PROMPT}\n\n${DESIGNER_AUTOMATION_PROMPT}` : DESIGNER_SYSTEM_PROMPT;
       const choice = await chooseKey(companyId, chat, credits);
       if ("unavailable" in choice) {
         throw new ChatTurnError(503, `chat_${choice.unavailable}`, "Chat isn't set up on this server.");
       }
       const priorHistory = await history(conversation.id, chat.historyMessages, "");
-      const inputCharacters = priorHistory.reduce((sum, message) => sum + String(message.content).length, input.content.length + DESIGNER_SYSTEM_PROMPT.length);
+      const inputCharacters = priorHistory.reduce((sum, message) => sum + String(message.content).length, input.content.length + system.length);
 
       // Admission: the most this reply can cost must fit, as for any work on our key.
       if (credits.enabled) {
@@ -370,7 +419,46 @@ export function designerChatService(db: Db, deps: { streamModel?: ChatModelCalle
       inFlight.set(stored.reply.id, controller);
       const [userView, replyView] = await messageViews([stored.userMessage, stored.reply]);
 
-      const run = async (onDelta: (text: string) => void): Promise<{ reply: DesignerMessageView; error: { code: string; message: string } | null }> => {
+      /** Checks and stores a proposed draft; returns what the model is told. */
+      let draftTries = 0;
+      let draftStored = false;
+      const proposeDraft = async (raw: unknown, onDraft: (message: DesignerMessageView) => void): Promise<string> => {
+        if (draftStored) return "A draft is already shown in this reply. Do not propose another; finish your reply.";
+        draftTries += 1;
+        if (draftTries > MAX_DRAFT_TRIES) return "The draft was not saved. Stop proposing drafts in this reply and tell the person what is still unclear.";
+        const parsed = automationDraftInputSchema.safeParse(raw);
+        if (!parsed.success) {
+          return `The draft was not saved: ${parsed.error.issues.map((issue) => `${issue.path.join(".") || "draft"}: ${issue.message}`).join("; ")}. Fix it and call propose_automation again.`;
+        }
+        const at = now();
+        const check = checkAutomationDraft(parsed.data, { timezone: input.timezone ?? "UTC", minIntervalMinutes: automations.minIntervalMinutes, now: at });
+        if (!check.ok) return `The draft was not saved: ${check.errors.join(" ")} Fix it and call propose_automation again.`;
+        const runnerModel = automations.model ? openRouterModelId(automations.model) ?? automations.model : await platformFastResponseModel(db, companyId, env);
+        const estimate = estimateAutomationRun(check.draft.steps, { model: runnerModel, ownKey: choice.kind === "own", credits, runsPerMonth: check.runsPerMonth });
+        const payload: AutomationDraft = { ...check.draft, estimate };
+        const [row] = await db.insert(designerMessages).values({
+          companyId, conversationId: conversation.id, role: "assistant", kind: "draft", status: "complete",
+          content: draftHistoryText(check.draft), payload: payload as unknown as Record<string, unknown>,
+          createdAt: at, completedAt: at,
+        }).returning();
+        await db.update(designerConversations).set({ lastMessageAt: at, updatedAt: at }).where(eq(designerConversations.id, conversation.id));
+        draftStored = true;
+        const [view] = await messageViews([row!]);
+        onDraft(view!);
+        const apps = check.draft.steps.flatMap((step) => step.apps);
+        const missing = apps.filter((app) => !app.slug).map((app) => app.name);
+        return [
+          "The draft is now shown to the person as a card with Try once and Approve buttons.",
+          "In one or two sentences, say what it will do and that they can try it once before approving. Do not repeat the steps.",
+          ...(apps.length ? ["It needs apps the person must connect before it can run; connecting apps is coming soon, so say that briefly."] : []),
+          ...(missing.length ? [`Orqestra has no app called ${missing.join(", ")}; say so plainly.`] : []),
+        ].join(" ");
+      };
+
+      const run = async (
+        onDelta: (text: string) => void,
+        onDraft: (message: DesignerMessageView) => void = () => {},
+      ): Promise<{ reply: DesignerMessageView; error: { code: string; message: string } | null }> => {
         let text = "";
         let status: DesignerMessageStatus = "complete";
         let errorCode: string | null = null;
@@ -382,10 +470,19 @@ export function designerChatService(db: Db, deps: { streamModel?: ChatModelCalle
             credential: choice.credential,
             model: choice.model,
             ...(choice.kind === "platform" ? { fetch: choice.fetch } : {}),
-            system: DESIGNER_SYSTEM_PROMPT,
+            system,
             messages,
             maxOutputTokens: chat.maxReplyTokens,
             signal: controller.signal,
+            ...(draftsOn ? {
+              tools: {
+                propose_automation: {
+                  description: "Show the person an automation draft they can try once and approve. Call it only when you know what to do, when, and which apps it needs.",
+                  inputSchema: automationDraftInputSchema,
+                  execute: (raw: unknown) => proposeDraft(raw, onDraft),
+                },
+              },
+            } : {}),
           });
           try {
             for await (const chunk of stream.textStream) {
@@ -403,7 +500,7 @@ export function designerChatService(db: Db, deps: { streamModel?: ChatModelCalle
             void error;
           }
           if (status === "complete" && controller.signal.aborted) status = "stopped";
-          if (status === "complete" && !text.trim()) {
+          if (status === "complete" && !text.trim() && !draftStored) {
             status = "failed";
             errorCode = "empty_reply";
             errorMessage = "The Designer sent an empty reply. Try again.";

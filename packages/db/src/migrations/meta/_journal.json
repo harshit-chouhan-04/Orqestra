@@ -3725,6 +3725,13 @@
       "when": 1796971509892,
       "tag": "0533_narrow_mantis",
       "breakpoints": true
+    },
+    {
+      "idx": 534,
+      "version": "7",
+      "when": 1796978564489,
+      "tag": "0534_rich_bloodstorm",
+      "breakpoints": true
     }
   ]
 }

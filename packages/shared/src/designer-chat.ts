@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { timezoneSchema, type AutomationDraftView, type DesignerMessageKind } from "./designer-automation.js";
 
 /**
  * Chat with the Designer (doc/plans/2026-12-11-orqestra-saas-chat.md).
@@ -68,6 +69,8 @@ export const sendDesignerMessageSchema = z.object({
   content: z.string().trim().min(1).max(DESIGNER_MESSAGE_MAX),
   /** Set by the client once per message, so a resend is stored once. */
   clientRequestId: z.string().trim().min(1).max(100),
+  /** The person's time zone, for schedules the Designer proposes. Absent: UTC. */
+  timezone: timezoneSchema.optional(),
 }).strict();
 export type SendDesignerMessage = z.infer<typeof sendDesignerMessageSchema>;
 
@@ -81,6 +84,8 @@ export interface DesignerConversationSummary {
 export interface DesignerMessageView {
   id: string;
   role: DesignerMessageRole;
+  /** `text` for ordinary messages; `draft` carries `draft`. */
+  kind: DesignerMessageKind;
   content: string;
   status: DesignerMessageStatus;
   errorCode: string | null;
@@ -88,6 +93,7 @@ export interface DesignerMessageView {
   credits: string | null;
   createdAt: string;
   completedAt: string | null;
+  draft: AutomationDraftView | null;
 }
 
 export interface DesignerConversationView extends DesignerConversationSummary {
@@ -111,6 +117,8 @@ export type DesignerStreamEvent =
   | { type: "message"; message: DesignerMessageView }
   | { type: "start"; message: DesignerMessageView }
   | { type: "delta"; text: string }
+  /** An automation draft the Designer proposed during this reply, stored as its own message. */
+  | { type: "draft"; message: DesignerMessageView }
   | { type: "done"; message: DesignerMessageView }
   | { type: "error"; code: string; message: string; reply: DesignerMessageView | null };
 
