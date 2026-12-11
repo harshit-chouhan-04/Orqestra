@@ -6,7 +6,8 @@ import express from "express";
 import request from "supertest";
 import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { companies, companyMemberships, createDb, toolCatalogEntries, toolConnectionInstalls, toolConnections } from "@paperclipai/db";
+import { agents, companies, companyMemberships, createDb, toolCatalogEntries, toolConnectionInstalls, toolConnections } from "@paperclipai/db";
+import { connectionIntentService } from "../services/connection-intents.js";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { toolAccessRoutes } from "../routes/tool-access.js";
 import { errorHandler } from "../middleware/index.js";
@@ -154,6 +155,17 @@ function fakeApps() {
 
     const again = await request(owner).post(`/api/companies/${companyId}/apps/exa/connect`).send({});
     expect(again.status).toBe(409);
+
+    // An automation's agent can use it, until it needs signing in again.
+    const agentId = randomUUID();
+    await db.insert(agents).values({ id: agentId, companyId, name: "Runner", role: "general", status: "idle", adapterType: "opencode_local" });
+    const usable = () => connectionIntentService(db).usableConnectionForAgent({ companyId, agentId, responsibleUserId: "owner", serviceSlug: "exa" });
+    expect((await usable())?.id).toBe(connectionId);
+    await db.update(toolConnections).set({ healthStatus: "failed" }).where(eq(toolConnections.id, connectionId));
+    expect(await usable()).toBeNull();
+    const attention = await request(owner).get(`/api/companies/${companyId}/apps`);
+    expect(attention.body.apps.find((entry: { slug: string }) => entry.slug === "exa").connection.needsAttention).toBe(true);
+    await db.update(toolConnections).set({ healthStatus: "healthy" }).where(eq(toolConnections.id, connectionId));
 
     const listed = await request(app(companyId, "operator")).get(`/api/companies/${companyId}/apps`);
     expect(listed.body.apps.find((entry: { slug: string }) => entry.slug === "exa").connection.id).toBe(connectionId);

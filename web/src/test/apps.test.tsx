@@ -22,7 +22,7 @@ const app = (over: Partial<ConsumerAppView>): ConsumerAppView => ({
   slug: "demo", name: "Demo", description: "A demo app.", categories: ["productivity"], logoUrl: "/brands/apps/demo.svg",
   darkLogoUrl: null, featured: false, method: { methodKey: "public", kind: "none", fields: [], linkRequired: false }, connection: null, ...over,
 });
-const LINEAR = app({ slug: "linear", name: "Linear", featured: true, method: { methodKey: "mcp-oauth", kind: "oauth", fields: [], linkRequired: false } });
+const LINEAR = app({ slug: "linear", name: "Linear", featured: true, logoUrl: "/brands/apps/linear.svg", darkLogoUrl: "/brands/apps/linear-dark.svg", method: { methodKey: "mcp-oauth", kind: "oauth", fields: [], linkRequired: false } });
 const EXA = app({ slug: "exa", name: "Exa", categories: ["data"], description: "Web search." });
 const SLACK = app({ slug: "slack", name: "Slack", categories: ["communication"], method: null });
 const AIRTABLE = app({ slug: "airtable", name: "Airtable", categories: ["data"], method: {
@@ -67,6 +67,16 @@ describe("app wording", () => {
 });
 
 describe("the apps page", () => {
+  it("shows an app's dark-theme logo in dark mode", async () => {
+    window.localStorage.setItem("orqestra.theme", "dark");
+    try {
+      await openApps(list([LINEAR]));
+      expect(view!.container.querySelector('section[aria-labelledby="orq-apps-add"] img')?.getAttribute("src")).toBe("/brands/apps/linear-dark.svg");
+    } finally {
+      window.localStorage.removeItem("orqestra.theme");
+    }
+  });
+
   it("shows connected apps with what needs attention, and the rest to add", async () => {
     await openApps(list([LINEAR, EXA, SLACK, NOTION]));
     const connected = view!.container.querySelector('section[aria-labelledby="orq-apps-connected"]')!;
@@ -77,6 +87,7 @@ describe("the apps page", () => {
     expect(byText(add, "Connect Linear", "button")).not.toBeNull();
     expect(add.textContent).toContain("Not available on this Orqestra yet.");
     expect(byText(add, "Connect Slack", "button")).toBeNull();
+    expect(Array.from(add.querySelectorAll("img")).map((img) => img.getAttribute("src"))).toContain("/brands/apps/demo.svg");
 
     await type(view!.container.querySelector('input[aria-label="Search apps"]'), "web");
     expect(byText(add, "Connect Exa", "button")).not.toBeNull();
@@ -194,7 +205,8 @@ describe("apps on a draft card", () => {
   it("offers to connect the apps a draft needs that aren't connected", async () => {
     fakeServer(chat(list([LINEAR, { ...EXA, connection: { id: "e1", needsAttention: false, connectedAt: "2026-12-11T10:00:00Z" } }])));
     view = render(<RequireWorkspace><OrqestraChat /></RequireWorkspace>, { path: "/chat/k1", route: "/chat/:conversationId" });
-    await settle();
+    // The apps load only once the draft is shown.
+    await settle(12);
     const card = view.container.querySelector('article[aria-label="Automation draft: Weekly issues"]') as HTMLElement;
     const needs = card.querySelector('section[aria-label="Apps to connect"]') as HTMLElement;
     expect(needs.textContent).toContain("It needs Linear. Connect it for the workspace first.");
@@ -205,7 +217,8 @@ describe("apps on a draft card", () => {
   it("asks a member who can't connect apps to ask an owner or admin", async () => {
     fakeServer(chat(list([LINEAR, EXA], false)));
     view = render(<RequireWorkspace><OrqestraChat /></RequireWorkspace>, { path: "/chat/k1", route: "/chat/:conversationId" });
-    await settle();
+    // The apps load only once the draft is shown.
+    await settle(12);
     const needs = view.container.querySelector('section[aria-label="Apps to connect"]') as HTMLElement;
     expect(needs.textContent).toContain("It needs Linear, Exa. Ask a team owner or admin to connect it.");
     expect(needs.querySelector("button")).toBeNull();

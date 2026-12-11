@@ -119,11 +119,43 @@ The instance general setting `automations` controls it:
 - **When it can't run.** Try once and Approve are refused with
   `automations_unavailable` while the agent has no usable model (credits off and no
   own key, or no platform model), and with `apps_not_connected` while an app a step
-  needs is not connected.
+  needs is not connected or needs signing in again.
 - **Out of credits.** A run refused for credits pauses its automation
   (`pausedReason: credits_exhausted`) and posts one message in its chat. The owner
   resumes it after adding credits.
 - **Who can change one.** The person who set it up, or a team owner or admin.
+
+## Apps for automations
+
+A workspace connects an app once, as its shared account, in **Settings → Apps** in
+the consumer app or from a draft card. Team owners and admins connect and remove
+apps; in a personal workspace the person is the owner. Every agent of the
+workspace may use a connected app, with the app's recommended tool settings.
+
+- **Which apps.** Apps an agent calls as tools over remote MCP
+  (`consumerConnectMethod` in `packages/shared/src/consumer-apps.ts`). An app
+  connects with its own sign-in in a popup, a key or a pasted address, or with
+  nothing to fill in. Apps that need setup on the server first (an OAuth client,
+  a tenant address) are listed as not available until an operator sets them up
+  in the admin app.
+- **API.** `GET /api/companies/:companyId/apps`,
+  `POST /api/companies/:companyId/apps/:slug/connect` (`credentialValues` or
+  `link`; answers `authorize` with an address to open, or `connected`) and
+  `DELETE /api/companies/:companyId/apps/:slug`.
+- **The sign-in popup.** The OAuth callback posts its outcome to the consumer
+  app's window when sign-in started on a host in `PAPERCLIP_WEB_HOSTNAMES`.
+  Where the consumer and admin apps are on different hosts,
+  `PAPERCLIP_AUTH_PUBLIC_BASE_URL` must be the consumer host, so the callback
+  has the person's session.
+- **The Designer.** Its prompt lists the apps the workspace has connected and
+  the ones it can connect. A draft naming an app Orqestra doesn't have, or one
+  that isn't available here, is refused, and the Designer is told to drop it or
+  say so.
+- **Needs signing in again.** A connection whose health check failed counts as
+  not connected: Try once and Approve are refused with `apps_not_connected`, and
+  the Apps page offers Reconnect.
+- **Runs.** OpenCode agents get the run's connected apps as remote MCP servers
+  in their per-run config. App calls cost no credits; the run's model use does.
 
 ## Which key a run uses
 

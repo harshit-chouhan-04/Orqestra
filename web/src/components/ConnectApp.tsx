@@ -14,6 +14,7 @@ import {
   DialogTitle,
 } from "@paperclipai/ui-kit/dialog";
 import { appErrorText, appsApi, signInWithPopup, type SignInOutcome } from "@/api/apps";
+import { useTheme } from "@/context/ThemeContext";
 import { useWorkspace } from "@/context/WorkspaceContext";
 import { queryKeys } from "@/lib/queryKeys";
 import { cn } from "@/lib/utils";
@@ -24,16 +25,18 @@ export function useApps(enabled = true) {
   return useQuery({ queryKey: queryKeys.apps.list(companyId), queryFn: () => appsApi.list(companyId), enabled });
 }
 
-/** The app's logo, or its initial when the logo can't load. */
-export function AppLogo({ app, className }: { app: Pick<ConsumerAppView, "name" | "logoUrl">; className?: string }) {
+/** The app's logo (its dark-theme one in dark mode), or its initial when the logo can't load. */
+export function AppLogo({ app, className }: { app: Pick<ConsumerAppView, "name" | "logoUrl" | "darkLogoUrl">; className?: string }) {
+  const { theme } = useTheme();
   const [failed, setFailed] = useState(false);
+  const src = theme === "dark" && app.darkLogoUrl ? app.darkLogoUrl : app.logoUrl;
   const box = cn("flex size-9 shrink-0 items-center justify-center rounded-lg border border-orq-border bg-orq-surface", className);
   if (failed || !app.logoUrl) {
     return <span aria-hidden="true" className={cn(box, "text-sm font-semibold text-orq-ink-muted")}>{app.name.slice(0, 1).toUpperCase()}</span>;
   }
   return (
     <span aria-hidden="true" className={box}>
-      <img src={app.logoUrl} alt="" className="size-5 object-contain" onError={() => setFailed(true)} />
+      <img src={src!} alt="" className="size-5 object-contain" onError={() => setFailed(true)} />
     </span>
   );
 }

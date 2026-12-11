@@ -188,7 +188,9 @@ explains how consumer connections are made.
 2. **Consumer connect API.** The apps list, connect, remove, the post-message
    callback mode and the origin check, with route tests (owner/admin, member,
    viewer, other company).
-3. **Web app.** Connected apps page, API key dialog, draft card buttons.
+3. **Web app.** Connected apps page, API key dialog, draft card buttons. The
+   apps list keeps only apps with a remote MCP tool method, so chat channels,
+   model providers and sandboxes are not offered.
 4. **Designer and docs.** Connectable apps in the prompt, `validateDraft`, the
    unhealthy-connection rule, docs, and a browser check with a no-setup app
    (for example Linear with its own sign-in) and a key-based app.
