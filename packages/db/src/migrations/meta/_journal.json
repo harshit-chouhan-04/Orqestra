@@ -3718,6 +3718,13 @@
       "when": 1796929728412,
       "tag": "0532_chief_arachne",
       "breakpoints": true
+    },
+    {
+      "idx": 533,
+      "version": "7",
+      "when": 1796971509892,
+      "tag": "0533_narrow_mantis",
+      "breakpoints": true
     }
   ]
 }

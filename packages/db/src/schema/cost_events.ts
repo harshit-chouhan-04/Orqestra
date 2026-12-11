@@ -43,7 +43,7 @@ export const costEvents = pgTable(
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => ({
-    usageKindCheck: check("cost_events_usage_kind_check", sql`${table.usageKind} in ('decision', 'fast_response', 'prompt_injection', 'responsibility_summary') or (${table.usageKind} = 'agent' and ${table.agentId} is not null)`),
+    usageKindCheck: check("cost_events_usage_kind_check", sql`${table.usageKind} in ('decision', 'fast_response', 'prompt_injection', 'responsibility_summary', 'chat') or (${table.usageKind} = 'agent' and ${table.agentId} is not null)`),
     paidByCheck: check("cost_events_paid_by_check", sql`${table.paidBy} in ('platform', 'workspace', 'subscription', 'unknown')`),
     receiptUniqueIdx: uniqueIndex("cost_events_company_receipt_idx").on(table.companyId, table.idempotencyKey),
     providerRequestIdx: index("cost_events_provider_request_idx").on(table.companyId, table.biller, table.providerRequestId),

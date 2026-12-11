@@ -17,6 +17,11 @@ export const queryKeys = {
     packs: (companyId: string) => ["credits", companyId, "packs"] as const,
     order: (companyId: string, orderId: string) => ["credits", companyId, "order", orderId] as const,
   },
+  chat: {
+    status: (companyId: string) => ["chat", companyId, "status"] as const,
+    list: (companyId: string) => ["chat", companyId, "list"] as const,
+    detail: (companyId: string, id: string) => ["chat", companyId, "detail", id] as const,
+  },
   instance: {
     experimentalSettings: ["instance", "experimental-settings"] as const,
   },

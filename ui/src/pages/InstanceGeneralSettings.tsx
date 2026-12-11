@@ -16,6 +16,7 @@ import { QueryErrorState, useQueryView } from "@/components/QueryView";
 import { ModeBadge } from "@/components/access/ModeBadge";
 import { OpenRouterPriceListSettings } from "@/components/OpenRouterPriceListSettings";
 import { CreditsSettingsSection } from "@/components/CreditsSettings";
+import { ChatSettingsSection } from "@/components/ChatSettings";
 import { BillingSettingsSection } from "@/components/BillingSettings";
 import { Button } from "../components/ui/button";
 import { useBreadcrumbs } from "../context/BreadcrumbContext";
@@ -97,6 +98,7 @@ export function InstanceGeneralSettings({ embedded = false }: { embedded?: boole
   const showOpenRouterPricing = !hiddenSettings.has("instance.general.openRouterPricing");
   const showSignupWorkspace = !hiddenSettings.has("instance.general.signup");
   const showCredits = !hiddenSettings.has("instance.general.credits");
+  const showChat = !hiddenSettings.has("instance.general.chat");
   const personalWorkspaces = generalQuery.data?.signup?.workspace === "personal";
   const teamsOn = personalWorkspaces && generalQuery.data?.signup?.teams === true;
   // `signup` is saved whole, so each toggle keeps the other keys.
@@ -434,6 +436,16 @@ export function InstanceGeneralSettings({ embedded = false }: { embedded?: boole
         <BillingSettingsSection
           override={generalQuery.data?.billing}
           onChange={(billing) => updateGeneralMutation.mutate({ billing })}
+          saving={updateGeneralMutation.isPending}
+          error={actionError}
+        />
+      )}
+
+      {showChat && (
+        <ChatSettingsSection
+          override={generalQuery.data?.chat}
+          creditsEnabled={generalQuery.data?.credits?.enabled === true}
+          onChange={(chat) => updateGeneralMutation.mutate({ chat })}
           saving={updateGeneralMutation.isPending}
           error={actionError}
         />
