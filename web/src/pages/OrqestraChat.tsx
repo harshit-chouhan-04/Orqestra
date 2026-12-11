@@ -237,7 +237,7 @@ function ChatThread({ conversationId, available }: { conversationId: string; ava
   const shown: DesignerMessageView[] = pending
     ? [
       ...messages.filter((m) => m.id !== pending.user?.id && m.id !== pending.reply?.id),
-      pending.user ?? { id: "pending-user", role: "user", kind: "text", content: pending.content, status: "complete", errorCode: null, credits: null, createdAt: "", completedAt: null, draft: null },
+      pending.user ?? { id: "pending-user", role: "user", kind: "text", content: pending.content, status: "complete", errorCode: null, credits: null, createdAt: "", completedAt: null, draft: null, runResult: null },
       ...(pending.reply ? [{ ...pending.reply, content: pending.text }] : []),
     ]
     : messages;

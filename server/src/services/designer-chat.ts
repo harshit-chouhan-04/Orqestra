@@ -15,8 +15,11 @@ import {
   automationDraftInputSchema,
   designerChatTitle,
   resolveAutomationsSettings,
+  AUTOMATION_RUN_OUTCOMES,
   type AutomationDraft,
+  type AutomationRunOutcome,
   type AutomationsSettings,
+  type DesignerRunResultView,
   type DesignerMessageKind,
   creditsToMicro,
   formatMicroCredits,
@@ -62,6 +65,13 @@ export const DESIGNER_SYSTEM_PROMPT = [
   "You cannot run work, use apps or browse the web from this chat. When a task needs a team to do it, say so and suggest they start it as a request on the Home page.",
   "Never claim to have done something you have not done. Keep answers clear and plain; use short paragraphs and lists where they help.",
 ].join("\n");
+
+function runResultView(payload: Record<string, unknown>): DesignerRunResultView | null {
+  const { automationId, routineRunId, outcome } = payload;
+  if (typeof automationId !== "string" || typeof routineRunId !== "string") return null;
+  if (!AUTOMATION_RUN_OUTCOMES.includes(outcome as AutomationRunOutcome)) return null;
+  return { automationId, routineRunId, outcome: outcome as AutomationRunOutcome };
+}
 
 /** Added to the system prompt when the Designer may propose automations. */
 export const DESIGNER_AUTOMATION_PROMPT = [
@@ -232,6 +242,7 @@ export function designerChatService(db: Db, deps: { streamModel?: ChatModelCalle
         createdAt: row.createdAt.toISOString(),
         completedAt: row.completedAt?.toISOString() ?? null,
         draft,
+        runResult: row.kind === "run_result" && row.payload ? runResultView(row.payload) : null,
       };
     });
   }
@@ -433,7 +444,8 @@ export function designerChatService(db: Db, deps: { streamModel?: ChatModelCalle
         const at = now();
         const check = checkAutomationDraft(parsed.data, { timezone: input.timezone ?? "UTC", minIntervalMinutes: automations.minIntervalMinutes, now: at });
         if (!check.ok) return `The draft was not saved: ${check.errors.join(" ")} Fix it and call propose_automation again.`;
-        const runnerModel = automations.model ? openRouterModelId(automations.model) ?? automations.model : await platformFastResponseModel(db, companyId, env);
+        // The model the Automations agent runs on: the setting, else the first allowed platform model.
+        const runnerModel = [automations.model, ...credits.platformModels].map((model) => openRouterModelId(model)).find(Boolean) ?? null;
         const estimate = estimateAutomationRun(check.draft.steps, { model: runnerModel, ownKey: choice.kind === "own", credits, runsPerMonth: check.runsPerMonth });
         const payload: AutomationDraft = { ...check.draft, estimate };
         const [row] = await db.insert(designerMessages).values({

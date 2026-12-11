@@ -1536,6 +1536,15 @@ const BOARD_ONLY_OPERATIONS = new Set([
   "DELETE /api/companies/{companyId}/chat/conversations/{conversationId}",
   "POST /api/companies/{companyId}/chat/conversations/{conversationId}/messages",
   "POST /api/companies/{companyId}/chat/conversations/{conversationId}/messages/{messageId}/stop",
+  // Chat-made automations need a signed-in person (routes/designer-automations.ts).
+  "POST /api/companies/{companyId}/chat/conversations/{conversationId}/drafts/{messageId}/try",
+  "POST /api/companies/{companyId}/chat/conversations/{conversationId}/drafts/{messageId}/approve",
+  "GET /api/companies/{companyId}/automations",
+  "GET /api/companies/{companyId}/automations/{automationId}",
+  "POST /api/companies/{companyId}/automations/{automationId}/run",
+  "POST /api/companies/{companyId}/automations/{automationId}/pause",
+  "POST /api/companies/{companyId}/automations/{automationId}/resume",
+  "DELETE /api/companies/{companyId}/automations/{automationId}",
   // Mission writes need a board member (boardScope with write in routes/missions.ts).
   "PUT /api/companies/{companyId}/mission-settings",
   "POST /api/companies/{companyId}/missions",
@@ -7864,6 +7873,11 @@ const chatMessageView = z.object({
   completedAt: z.string().nullable(),
   draft: z.record(z.string(), z.unknown()).nullable()
     .describe("For a draft: name, summary, trigger, steps with their apps, instructions, the estimate per run, and state (current or replaced)"),
+  runResult: z.object({
+    automationId: z.string().uuid(),
+    routineRunId: z.string().uuid(),
+    outcome: z.enum(["completed", "failed", "credits_exhausted"]),
+  }).nullable().describe("For a run_result: the automation run it reports"),
 }).strict();
 
 registry.registerPath({
@@ -7952,6 +7966,85 @@ registry.registerPath({
   description: "stopped is false when the reply already ended or is running on another server process.",
   request: { params: chatConversationParams.extend({ messageId: z.string() }) },
   responses: { 200: r.ok(z.object({ stopped: z.boolean() }).strict()), 401: r.unauthorized, 403: r.forbidden, 404: r.notFound },
+});
+
+const automationApp = z.object({ name: z.string(), slug: z.string().nullable() }).strict();
+const automationRunView = z.object({
+  id: z.string(), status: z.string(), triggeredAt: z.string(), completedAt: z.string().nullable(), failureReason: z.string().nullable(),
+}).strict();
+const automationView = z.object({
+  id: z.string(),
+  routineId: z.string(),
+  conversationId: z.string().nullable(),
+  draftMessageId: z.string().nullable(),
+  ownerUserId: z.string(),
+  canManage: z.boolean().describe("The signed-in person may run, pause, resume and delete it: its owner, or a team owner or admin"),
+  name: z.string(),
+  state: z.enum(["tried", "active", "paused", "archived"]).describe("tried: made by Try once and not approved"),
+  pausedReason: z.string().nullable().describe("credits_exhausted when it paused because the workspace ran out of credits"),
+  draft: z.record(z.string(), z.unknown()).nullable().describe("The draft it was made from"),
+  missingApps: z.array(automationApp).describe("Apps the steps need that are not connected; running waits for them"),
+  nextRunAt: z.string().nullable(),
+  lastRun: automationRunView.nullable(),
+  approvedAt: z.string().nullable(),
+  createdAt: z.string(),
+}).strict();
+const automationParams = z.object({ companyId: z.string(), automationId: z.string() });
+const automationRefusals = "Refused with 409 apps_not_connected (details.missingApps), automations_unavailable (credits are off and the workspace has no key), or draft_replaced.";
+
+for (const [mode, summary, description] of [
+  ["try", "Try a draft once", "Makes the automation as a paused routine, if not made yet, and runs it once. The result comes back to the conversation as a run_result message."],
+  ["approve", "Approve a draft", "Makes the automation, or turns on the one Try once made, so it runs on its schedule."],
+] as const) {
+  registry.registerPath({
+    method: "post",
+    path: `/api/companies/{companyId}/chat/conversations/{conversationId}/drafts/{messageId}/${mode}`,
+    tags: ["automations"],
+    summary,
+    description: `${description} Only for a draft in your own conversation. ${automationRefusals}`,
+    request: { params: chatConversationParams.extend({ messageId: z.string() }) },
+    responses: { 200: r.ok(automationView), 401: r.unauthorized, 403: r.forbidden, 404: r.notFound, 409: r.conflict },
+  });
+}
+
+registry.registerPath({
+  method: "get",
+  path: "/api/companies/{companyId}/automations",
+  tags: ["automations"],
+  summary: "List the automations made in chat",
+  request: { params: z.object({ companyId: z.string() }) },
+  responses: { 200: r.ok(z.array(automationView)), 401: r.unauthorized, 403: r.forbidden },
+});
+
+registry.registerPath({
+  method: "get",
+  path: "/api/companies/{companyId}/automations/{automationId}",
+  tags: ["automations"],
+  summary: "Get an automation with its last 20 runs",
+  request: { params: automationParams },
+  responses: { 200: r.ok(automationView.extend({ runs: z.array(automationRunView) })), 401: r.unauthorized, 403: r.forbidden, 404: r.notFound },
+});
+
+for (const [action, summary] of [["run", "Run an automation now"], ["pause", "Pause an automation"], ["resume", "Resume an automation"]] as const) {
+  registry.registerPath({
+    method: "post",
+    path: `/api/companies/{companyId}/automations/{automationId}/${action}`,
+    tags: ["automations"],
+    summary,
+    description: "Needs the automation's owner or a team owner or admin. Run and resume are refused with 409 apps_not_connected; resume of one that was never approved with 409 not_approved.",
+    request: { params: automationParams },
+    responses: { 200: r.ok(automationView), 401: r.unauthorized, 403: r.forbidden, 404: r.notFound, 409: r.conflict },
+  });
+}
+
+registry.registerPath({
+  method: "delete",
+  path: "/api/companies/{companyId}/automations/{automationId}",
+  tags: ["automations"],
+  summary: "Delete an automation",
+  description: "Archives its routine. Needs the automation's owner or a team owner or admin.",
+  request: { params: automationParams },
+  responses: { 200: r.ok(automationView), 401: r.unauthorized, 403: r.forbidden, 404: r.notFound },
 });
 
 const creditOrderView = z.object({

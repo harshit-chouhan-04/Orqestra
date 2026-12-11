@@ -14,7 +14,8 @@ import { registerNativeCancellationDelivery } from "./services/native-runtime/na
 import { registerNativeRuntimeResponseDelivery } from "./services/native-runtime/native-runtime-response-delivery.js";
 import { attentionRetentionService, registerAttentionRetentionWork } from "./services/attention-retention.js";
 import { registerRoutineExecutionStatusWork } from "./services/routine-execution-status-work.js";
-import { routineExecutionStatusService } from "./services/routine-run-status.js";
+import { onRoutineRunSettled, routineExecutionStatusService } from "./services/routine-run-status.js";
+import { designerAutomationService } from "./services/designer-automations.js";
 import { registerMergeConfirmationWork } from "./services/merged-pr-confirmation-work.js";
 import { registerNativeHarnessBackupExpirationWork } from "./services/native-runtime/native-harness-backup-expiration-work.js";
 import { registerGitHubConnectionEventWork, registerGitHubConnectionContinuityWork } from "./services/github-connection-work.js";
@@ -2088,6 +2089,10 @@ async function startServerWithDatabaseTeardown(
       await step("attention_retention", () => registerAttentionRetentionWork(deliveryWork, attentionRetentionService(db as any),
         () => !isIdleTaskDrainActive() && !isWarmStandby() && !heartbeatSchedulerStopped).ready);
     };
+
+    // Chat-made automations report each finished run back to their conversation.
+    const designerAutomations = designerAutomationService(db as any);
+    onRoutineRunSettled((event) => designerAutomations.handleRunSettled(event));
 
     const startHeartbeatScheduler = () => {
       if (isCloudManagedInstance()) {

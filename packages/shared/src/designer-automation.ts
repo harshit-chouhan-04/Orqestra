@@ -104,3 +104,54 @@ export interface AutomationDraftView extends AutomationDraft {
 
 /** IANA time zone, as browsers report it (`Intl.DateTimeFormat().resolvedOptions().timeZone`). */
 export const timezoneSchema = z.string().trim().min(1).max(100);
+
+/** What an automation made from a chat draft is doing now. */
+export const DESIGNER_AUTOMATION_STATES = ["tried", "active", "paused", "archived"] as const;
+export type DesignerAutomationState = (typeof DESIGNER_AUTOMATION_STATES)[number];
+
+export interface DesignerAutomationRunView {
+  id: string;
+  status: string;
+  triggeredAt: string;
+  completedAt: string | null;
+  failureReason: string | null;
+}
+
+/** An automation made from a chat draft, as its owner and the Automations page see it. */
+export interface DesignerAutomationView {
+  id: string;
+  routineId: string;
+  conversationId: string | null;
+  draftMessageId: string | null;
+  ownerUserId: string;
+  /** The signed-in person may run, pause, resume and delete it: its owner, or a team owner or admin. */
+  canManage: boolean;
+  name: string;
+  state: DesignerAutomationState;
+  /** `credits_exhausted` when it paused because the workspace ran out of credits. */
+  pausedReason: string | null;
+  draft: AutomationDraft | null;
+  /** Apps the steps need that the workspace has not connected. Try and approve wait for them. */
+  missingApps: AutomationDraftApp[];
+  nextRunAt: string | null;
+  lastRun: DesignerAutomationRunView | null;
+  approvedAt: string | null;
+  createdAt: string;
+}
+
+export const AUTOMATION_RUN_OUTCOMES = ["completed", "failed", "credits_exhausted"] as const;
+export type AutomationRunOutcome = (typeof AUTOMATION_RUN_OUTCOMES)[number];
+
+/** A chat message that reports one automation run. */
+export interface DesignerRunResultView {
+  automationId: string;
+  routineRunId: string;
+  outcome: AutomationRunOutcome;
+}
+
+export interface DesignerAutomationDetail extends DesignerAutomationView {
+  runs: DesignerAutomationRunView[];
+}
+
+export const DESIGNER_AUTOMATION_ACTIONS = ["try", "approve", "pause", "resume", "run", "archive"] as const;
+export type DesignerAutomationAction = (typeof DESIGNER_AUTOMATION_ACTIONS)[number];

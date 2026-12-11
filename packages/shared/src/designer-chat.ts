@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { timezoneSchema, type AutomationDraftView, type DesignerMessageKind } from "./designer-automation.js";
+import { timezoneSchema, type AutomationDraftView, type DesignerMessageKind, type DesignerRunResultView } from "./designer-automation.js";
 
 /**
  * Chat with the Designer (doc/plans/2026-12-11-orqestra-saas-chat.md).
@@ -94,6 +94,8 @@ export interface DesignerMessageView {
   createdAt: string;
   completedAt: string | null;
   draft: AutomationDraftView | null;
+  /** For a run_result message: which automation run it reports. */
+  runResult: DesignerRunResultView | null;
 }
 
 export interface DesignerConversationView extends DesignerConversationSummary {
