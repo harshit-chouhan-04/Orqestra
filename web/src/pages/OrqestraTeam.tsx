@@ -72,9 +72,9 @@ function MemberCard({ agent, requestTitle }: { agent: Agent; requestTitle: strin
 
 function TeamGrid({ companyId }: { companyId: string }) {
   const agentsQuery = useQuery({ queryKey: queryKeys.agents.list(companyId), queryFn: () => agentsApi.list(companyId) });
-  const missionsQuery = useQuery({ queryKey: queryKeys.missions.list(companyId), queryFn: () => missionsApi.list(companyId) });
+  const missionsQuery = useQuery({ queryKey: queryKeys.missions.page(companyId, { limit: 100 }), queryFn: () => missionsApi.list(companyId, { limit: 100 }) });
   const view = useQueryView(agentsQuery);
-  const titles = useMemo(() => new Map((missionsQuery.data ?? []).map((mission) => [mission.id, mission.title])), [missionsQuery.data]);
+  const titles = useMemo(() => new Map((missionsQuery.data?.items ?? []).map((mission) => [mission.id, mission.title])), [missionsQuery.data]);
   const members = (agentsQuery.data ?? []).filter((agent) => agent.status !== "terminated");
 
   if (agentsQuery.isLoading) return <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-3">{[0, 1, 2].map((key) => <Skeleton key={key} className="h-40 rounded-xl" />)}</div>;

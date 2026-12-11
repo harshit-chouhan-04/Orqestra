@@ -13,6 +13,7 @@ import {
   issues,
   creditLedgerEntries,
   missionNodes,
+  missionRoles as missionRoleRows,
   projects,
   type Db,
 } from "@paperclipai/db";
@@ -31,7 +32,7 @@ import { approvalService } from "../../../services/approvals.js";
 import { builtInAgentService } from "../../../services/built-in-agents.js";
 import { agentService } from "../../../services/agents.js";
 import { budgetService, budgetServiceInTransaction } from "../../../services/budgets.js";
-import { computeObservedSpend } from "../../../services/budget-exposure.js";
+import { computeObservedSpend, computeObservedSpends } from "../../../services/budget-exposure.js";
 import { heartbeatService } from "../../../services/heartbeat.js";
 import { queueIssueAssignmentWakeup } from "../../../services/issue-assignment-wakeup.js";
 import { instanceSettingsService } from "../../../services/instance-settings.js";
@@ -52,6 +53,7 @@ import type { ModelCandidate } from "../domain/model-resolver.js";
 import type {
   CapabilityAgent,
   InteractionFacts,
+  MissionDigestFacts,
   MissionHireInput,
   MissionHireResult,
   MissionNodeState,
@@ -159,7 +161,41 @@ function bindPorts(db: Db, publications: ActivityPublication[] | undefined): Mis
     getMission: (companyId, id) => store.get(companyId, id),
     getMissionById: (id) => store.getById(id),
     lockMission: (id) => store.lock(id),
-    listMissions: (companyId, limit) => store.list(companyId, limit),
+    listMissionPage: (companyId, query) => store.listPage(companyId, query) as never,
+    countMissionStates: (companyId, q) => store.countStates(companyId, q),
+    async missionDigestFacts(companyId, page) {
+      const facts = new Map<string, MissionDigestFacts>();
+      if (!page.length) return facts;
+      const missionIds = page.map((mission) => mission.id);
+      const projectIds = [...new Set(page.map((mission) => mission.projectId))];
+      // Four reads for the whole page, whatever its size (M4 decision 13).
+      const [nodeRows, roleRows, spends, pausedRows] = await Promise.all([
+        db.select({ missionId: missionNodes.missionId, nodeKey: missionNodes.nodeKey, issueId: missionNodes.issueId, title: issues.title, status: issues.status })
+          .from(missionNodes)
+          .leftJoin(issues, and(eq(issues.id, missionNodes.issueId), eq(issues.companyId, missionNodes.companyId)))
+          .where(and(eq(missionNodes.companyId, companyId), inArray(missionNodes.missionId, missionIds), isNull(missionNodes.retiredAt)))
+          .orderBy(missionNodes.position),
+        db.select({ missionId: missionRoleRows.missionId, status: missionRoleRows.status }).from(missionRoleRows)
+          .where(and(eq(missionRoleRows.companyId, companyId), inArray(missionRoleRows.missionId, missionIds))),
+        computeObservedSpends(db, projectIds.map((projectId) => ({
+          companyId, scopeType: "project", scopeId: projectId, windowKind: "lifetime", metric: "billed_cents",
+        }) as never)),
+        db.select({ id: projects.id }).from(projects).where(and(
+          eq(projects.companyId, companyId), inArray(projects.id, projectIds), eq(projects.pauseReason, "budget"), sql`${projects.pausedAt} is not null`)),
+      ]);
+      const spentByProject = new Map(projectIds.map((projectId, index) => [projectId, String(spends[index]!.totalExact)]));
+      const paused = new Set(pausedRows.map((row) => row.id));
+      for (const mission of page) {
+        facts.set(mission.id, {
+          projectSpentCents: spentByProject.get(mission.projectId) ?? "0",
+          budgetPaused: paused.has(mission.projectId),
+          roles: roleRows.filter((row) => row.missionId === mission.id),
+          nodes: nodeRows.filter((row) => row.missionId === mission.id)
+            .map((row) => ({ title: row.title ?? row.nodeKey, issueId: row.issueId, status: row.status })),
+        });
+      }
+      return facts;
+    },
     countActiveMissions: (companyId) => store.countActive(companyId),
     followUps: (companyId, parentMissionId) => store.followUps(companyId, parentMissionId) as never,
     compareAndSet: (id, expectedVersion, patch, now) => store.compareAndSet(id, expectedVersion, patch, now),

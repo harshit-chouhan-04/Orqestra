@@ -5,6 +5,7 @@ import {
   MISSION_REQUIREMENT_CODES,
   MISSION_STOP_CODES,
   type MissionBrief,
+  type MissionDigest,
   type MissionView,
 } from "@paperclipai/shared";
 import {
@@ -32,6 +33,20 @@ import { reworkText } from "../components/WorkProgress";
 import { groupRequests } from "../pages/OrqestraWork";
 import { spendingOverride } from "../pages/OrqestraSettings";
 import { memberDisplay, memberMissionId } from "../pages/OrqestraTeam";
+
+function digest(overrides: Partial<MissionDigest> = {}): MissionDigest {
+  return {
+    openInteraction: null, revision: false, revisionPending: false, stopCode: null, requirementCodes: [], terminal: false,
+    launched: false, budgetPaused: false, team: { total: 0, ready: 0, awaitingApproval: 0 },
+    steps: { total: 0, withTask: 0, done: 0, active: 0, blocked: 0, activeTitle: null }, spentCents: "0",
+    ...overrides,
+  };
+}
+
+/** A list row: the phase and the digest are all a card has. */
+function row(id: string, phase: MissionView["phase"], updatedAt: string, overrides: Partial<MissionDigest> = {}) {
+  return { id, phase, updatedAt, digest: digest(overrides) };
+}
 
 function mission(overrides: Partial<MissionView> = {}): MissionView {
   return {
@@ -67,6 +82,7 @@ function mission(overrides: Partial<MissionView> = {}): MissionView {
     execution: null,
     report: null,
     launchBlockers: [],
+    digest: digest(),
     ...overrides,
   } as MissionView;
 }
@@ -132,48 +148,52 @@ describe("status vocabulary", () => {
   });
 
   it("raises a working request to Needs you when a hire waits for an OK or the budget paused it", () => {
-    const waiting = mission({ phase: "staffing", team: [{ roleKey: "writer", title: "Copywriter", mode: "hire", status: "awaiting_approval", agentId: "a2", agentName: "Copywriter", hireApprovalId: "ap1", spendingClass: "live_priced", failureCode: null }] });
+    const waiting = row("1", "staffing", "t", { launched: true, team: { total: 2, ready: 1, awaitingApproval: 1 } });
     expect(requestStatus(waiting)).toBe("needs_you");
     expect(attentionReason(waiting)).toMatch(/one new team member/);
-    const paused = mission({ phase: "executing", execution: { budgetCents: 1000, spentCents: "1000", includesUnpricedUsage: false, accountingPending: false, budgetPaused: true, launchedAt: "x", completedAt: null } });
-    expect(requestStatus(paused)).toBe("needs_you");
-    expect(requestStatus(mission({ phase: "executing" }))).toBe("working");
+    expect(requestStatus(row("2", "executing", "t", { launched: true, budgetPaused: true }))).toBe("needs_you");
+    expect(requestStatus(row("3", "executing", "t", { launched: true }))).toBe("working");
+    expect(requestStatus(row("4", "awaiting_strategist", "t", { requirementCodes: ["strategist_pending_approval"] }))).toBe("needs_you");
   });
 
   it("asks to approve the plan when the open interaction is the plan confirmation", () => {
-    expect(attentionReason(mission({ phase: "awaiting_approval", openInteraction: { id: "x", kind: "request_confirmation" } }))).toBe("Review and approve the plan.");
-    expect(attentionReason(mission({ phase: "completed", terminalAt: "t", openInteraction: { id: "x", kind: "k" } }))).toBeNull();
+    expect(attentionReason(row("1", "awaiting_approval", "t", { openInteraction: "request_confirmation" }))).toBe("Review and approve the plan.");
+    expect(attentionReason(row("2", "completed", "t", { terminal: true, openInteraction: "k" }))).toBeNull();
   });
 
   it("reports progress as counts of real steps, never a percentage", () => {
     const working = mission({ phase: "executing", nodes: [node("a", "Draft calendar", "done"), node("b", "Write captions", "in_progress"), node("c", "Check", "blocked")] });
     expect(stepCounts(working)).toMatchObject({ total: 3, done: 1, active: 1, blocked: 1, remaining: 2 });
-    const update = latestUpdate(working);
+    const update = latestUpdate(row("1", "executing", "t", { launched: true, steps: { total: 3, withTask: 3, done: 1, active: 1, blocked: 1, activeTitle: "Write captions" } }));
     expect(update).toBe('Working on "Write captions". 1 of 3 steps done.');
     expect(update).not.toMatch(/%/);
+    expect(latestUpdate(row("2", "executing", "t", { launched: true, steps: { total: 4, withTask: 4, done: 1, active: 2, blocked: 0, activeTitle: null } })))
+      .toBe("Working on 2 steps at once. 1 of 4 steps done.");
+    expect(latestUpdate(row("3", "staffing", "t", { launched: true, team: { total: 3, ready: 1, awaitingApproval: 0 } })))
+      .toBe("Bringing your team together: 1 of 3 ready.");
   });
 
   it("sorts requests that need you first, then by most recent", () => {
     const sorted = sortRequests([
-      { id: "1", phase: "completed", updatedAt: "2026-12-05" },
-      { id: "2", phase: "executing", updatedAt: "2026-12-01" },
-      { id: "3", phase: "awaiting_approval", updatedAt: "2026-12-02" },
-      { id: "4", phase: "executing", updatedAt: "2026-12-03" },
-    ] as never[]) as Array<{ id: string }>;
-    expect(sorted.map((entry) => entry.id)).toEqual(["3", "4", "2", "1"]);
+      row("1", "completed", "2026-12-05", { terminal: true }),
+      row("2", "executing", "2026-12-01", { launched: true }),
+      row("3", "awaiting_approval", "2026-12-02", { openInteraction: "request_confirmation" }),
+      row("4", "executing", "2026-12-03", { launched: true }),
+      row("5", "executing", "2026-12-04", { launched: true, budgetPaused: true }),
+    ]);
+    expect(sorted.map((entry) => entry.id)).toEqual(["5", "3", "4", "2", "1"]);
   });
 
   it("words a revision of a launched request as changes, not as a first start", () => {
-    const revision = { keptCount: 1, changed: [], added: [], removed: [], newRoles: [], droppedRoles: [], extraCents: null };
-    const approved = mission({ phase: "approved", revisionPending: true, revision });
+    const approved = row("1", "approved", "t", { launched: true, revisionPending: true, revision: true });
     expect(attentionReason(approved)).toBe("Apply the approved changes when you're ready.");
     expect(phaseHeadline(approved)).toBe("Changes approved. Your team keeps working on the current plan until you apply them.");
-    const waiting = mission({ phase: "awaiting_approval", revision, openInteraction: { id: "x", kind: "request_confirmation" } });
+    const waiting = row("2", "awaiting_approval", "t", { launched: true, revision: true, openInteraction: "request_confirmation" });
     expect(attentionReason(waiting)).toBe("Review and approve the changes.");
     expect(phaseHeadline(waiting)).toBe("Your changes are ready to review. Your team keeps working meanwhile.");
     // A first plan keeps its wording.
-    expect(attentionReason(mission({ phase: "approved" }))).toBe("Start work when you're ready.");
-    expect(phaseHeadline(mission({ phase: "approved" }))).toBe(PHASE_HEADLINE.approved);
+    expect(attentionReason(row("3", "approved", "t"))).toBe("Start work when you're ready.");
+    expect(phaseHeadline(row("4", "approved", "t"))).toBe(PHASE_HEADLINE.approved);
   });
 
   it("keeps a launched request at Work while its plan is revised, approved or applied", () => {
@@ -339,15 +359,14 @@ describe("drafts", () => {
 });
 
 describe("pages", () => {
-  it("groups My Work by the full state when it is known", () => {
+  it("groups My Work by each request's digest", () => {
     const summaries = [
-      { ...mission({ id: "1", phase: "executing" }) },
-      { ...mission({ id: "2", phase: "completed" }) },
-      { ...mission({ id: "3", phase: "cancelled" }) },
-      { ...mission({ id: "4", phase: "executing" }) },
+      row("1", "executing", "t", { launched: true }),
+      row("2", "completed", "t", { terminal: true }),
+      row("3", "cancelled", "t", { terminal: true }),
+      row("4", "executing", "t", { launched: true, team: { total: 2, ready: 1, awaitingApproval: 1 } }),
     ];
-    const details = new Map([["4", mission({ id: "4", phase: "executing", openInteraction: { id: "q", kind: "ask_user_questions" } })]]);
-    const groups = groupRequests(summaries, details);
+    const groups = groupRequests(summaries);
     expect(groups.attention.map((entry) => entry.id)).toEqual(["4"]);
     expect(groups.progress.map((entry) => entry.id)).toEqual(["1"]);
     expect(groups.completed.map((entry) => entry.id)).toEqual(["2"]);

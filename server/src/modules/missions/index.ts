@@ -1,5 +1,5 @@
 import type { Db } from "@paperclipai/db";
-import type { CreateMission, MissionSettingsOverride } from "@paperclipai/shared";
+import type { CreateMission, MissionListQuery, MissionSettingsOverride } from "@paperclipai/shared";
 import type { createDeliveryWorkCoordinator } from "../../services/delivery-work-coordinator.js";
 import { createMissionUnitOfWork } from "./adapters/platform.js";
 import { registerMissionWork } from "./adapters/worker.js";
@@ -10,7 +10,7 @@ import { MissionError } from "./application/ports.js";
 import { missionContext, submitBriefProposal, submitPlanProposal, type StepActor } from "./application/proposals.js";
 import { reconcileMission } from "./application/reconcile.js";
 import { missionSettingsView, updateMissionSettings } from "./application/settings.js";
-import { missionSummary, missionView } from "./application/views.js";
+import { missionListPage, missionView } from "./application/views.js";
 
 export { MissionError } from "./application/ports.js";
 export type { MissionErrorKind } from "./application/ports.js";
@@ -34,9 +34,7 @@ export function createMissions(db: Db) {
       const { mission, replayed } = await createMission(uow, { ...input, now: now() });
       return { mission: await missionView(uow.root, mission), replayed };
     },
-    async list(companyId: string) {
-      return (await uow.root.listMissions(companyId, 100)).map(missionSummary);
-    },
+    list: (companyId: string, query: MissionListQuery) => missionListPage(uow.root, companyId, query),
     async get(companyId: string, missionId: string) {
       return missionView(uow.root, await requireMission(companyId, missionId));
     },

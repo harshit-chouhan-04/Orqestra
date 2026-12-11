@@ -40,6 +40,8 @@ export const queryKeys = {
   },
   missions: {
     list: (companyId: string) => ["missions", companyId] as const,
+    /** One list query (M4); under `list`, so invalidating the list refreshes every page. */
+    page: (companyId: string, query: Record<string, unknown>) => ["missions", companyId, "list", query] as const,
     detail: (companyId: string, id: string) => ["missions", companyId, "detail", id] as const,
     settings: (companyId: string) => ["missions", companyId, "settings"] as const,
     document: (companyId: string, issueId: string, key: string) => ["missions", companyId, "document", issueId, key] as const,

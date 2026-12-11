@@ -24,7 +24,7 @@ import { slackTestMessageSchema, slackTestMessageResultSchema, slackManagerAutho
 import { experimentalApiMetadata } from "./experimental-api-metadata.js";
 import { LINK_PREVIEW_BATCH_LIMIT, ATTENTION_SOURCE_KINDS } from "@paperclipai/shared";
 import { creditAdjustmentSchema, createDesignerConversationSchema, renameDesignerConversationSchema, sendDesignerMessageSchema } from "@paperclipai/shared";
-import { cancelMissionSchema, createMissionSchema, launchMissionSchema, missionBriefProposalSchema, missionChangeRequestSchema, missionPhaseCommandSchema, missionPlanProposalSchema, resumeMissionSchema, updateMissionSettingsSchema } from "@paperclipai/shared";
+import { cancelMissionSchema, createMissionSchema, launchMissionSchema, missionBriefProposalSchema, missionChangeRequestSchema, missionListQuerySchema, missionPhaseCommandSchema, missionPlanProposalSchema, resumeMissionSchema, updateMissionSettingsSchema } from "@paperclipai/shared";
 import { agentCaseHandoffSchema, caseWorkflowDocumentTextSchema, doneCaseHandoffSchema, createWorkflowSchema, updateWorkflowSchema, listWorkflowsSchema, readWorkflowQuerySchema } from "@paperclipai/shared";
 import {
   experimentalApiDocs,
@@ -8450,9 +8450,9 @@ registry.registerPath({
   path: "/api/companies/{companyId}/missions",
   tags: ["missions"],
   summary: "List missions",
-  description: MISSIONS_OFF,
-  request: { params: missionCompanyParams },
-  responses: { 200: r.ok(), 401: r.unauthorized, 403: r.forbidden, 404: r.notFound },
+  description: `A page of missions, newest first, each with a status digest. Pass the returned nextCursor as cursor for the next page. state filters by active, completed or stopped; q matches the title. counts gives the missions in each state with the same q. ${MISSIONS_OFF}`,
+  request: { params: missionCompanyParams, query: missionListQuerySchema },
+  responses: { 200: r.ok(), 400: r.badRequest, 401: r.unauthorized, 403: r.forbidden, 404: r.notFound, 422: r.unprocessable },
 });
 
 registry.registerPath({

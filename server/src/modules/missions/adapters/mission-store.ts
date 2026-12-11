@@ -1,7 +1,7 @@
 import { and, asc, desc, eq, inArray, isNotNull, lte, notInArray, sql } from "drizzle-orm";
 import { MISSION_STEPS } from "@paperclipai/shared";
 import { companyMissionSettings, missionNodes, missionProposals, missionRoles, missions, type Db } from "@paperclipai/db";
-import { MISSION_TERMINAL_PHASES } from "@paperclipai/shared";
+import { MISSION_TERMINAL_PHASES, type MissionListState } from "@paperclipai/shared";
 
 export type MissionRow = typeof missions.$inferSelect;
 export type MissionInsert = typeof missions.$inferInsert;
@@ -12,6 +12,23 @@ export type MissionNodeRow = typeof missionNodes.$inferSelect;
 type Client = Pick<Db, "select" | "insert" | "update" | "execute">;
 
 const terminal = [...MISSION_TERMINAL_PHASES];
+const stopped = ["cancelled", "failed"];
+
+/** M4 decision 15: completed, stopped (cancelled or failed), or active (every other phase). */
+function listStateOf(phase: string): MissionListState {
+  if (phase === "completed") return "completed";
+  return stopped.includes(phase) ? "stopped" : "active";
+}
+
+function listFilters(state: MissionListState | undefined, q: string | undefined) {
+  const filters = [];
+  if (state === "completed") filters.push(eq(missions.phase, "completed"));
+  else if (state === "stopped") filters.push(inArray(missions.phase, stopped));
+  else if (state === "active") filters.push(notInArray(missions.phase, terminal));
+  // A literal title match: escape LIKE's wildcards.
+  if (q) filters.push(sql`${missions.title} ilike ${`%${q.replace(/[\\%_]/g, (char) => `\\${char}`)}%`}`);
+  return filters;
+}
 
 /** SQL for mission rows. Every read is company-scoped unless it is the worker's due scan. */
 export function missionStore(db: Client) {
@@ -44,9 +61,26 @@ export function missionStore(db: Client) {
       return row ?? null;
     },
 
-    async list(companyId: string, limit: number): Promise<MissionRow[]> {
-      return db.select().from(missions).where(eq(missions.companyId, companyId))
-        .orderBy(desc(missions.createdAt)).limit(limit);
+    /** M4: newest first, by (createdAt, id), after a mission of the same company. */
+    async listPage(companyId: string, query: { state?: MissionListState; q?: string; afterId?: string; limit: number }): Promise<MissionRow[]> {
+      const conditions = [eq(missions.companyId, companyId), ...listFilters(query.state, query.q)];
+      if (query.afterId) {
+        // The cursor row is read in the same company: another company's id matches nothing.
+        conditions.push(sql`(${missions.createdAt}, ${missions.id}) < (
+          select m.created_at, m.id from ${missions} m where m.id = ${query.afterId} and m.company_id = ${companyId}
+        )`);
+      }
+      return db.select().from(missions).where(and(...conditions))
+        .orderBy(desc(missions.createdAt), desc(missions.id)).limit(query.limit);
+    },
+
+    async countStates(companyId: string, q?: string): Promise<Record<MissionListState, number>> {
+      const rows = await db.select({ phase: missions.phase, count: sql<number>`count(*)::integer` }).from(missions)
+        .where(and(eq(missions.companyId, companyId), ...listFilters(undefined, q)))
+        .groupBy(missions.phase);
+      const counts: Record<MissionListState, number> = { active: 0, completed: 0, stopped: 0 };
+      for (const row of rows) counts[listStateOf(row.phase)] += Number(row.count);
+      return counts;
     },
 
     async followUps(companyId: string, parentMissionId: string): Promise<MissionRow[]> {

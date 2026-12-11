@@ -2,7 +2,8 @@
 
 Status: decisions approved by the board on 2026-12-11, all five as
 recommended. Phase 0 spikes done on 2026-12-11 (see "Phase 0 results"); they
-amend decisions 1, 5 and 7. Nothing else is built.
+amend decisions 1, 5 and 7. Slice 2 (list digest and paging) is built; see
+"Implementation notes".
 Builds on M1, M2 and M3 (`doc/plans/2026-12-08-orqestra-missions-m3.md`, open
 as harshit-chouhan-04/Orqestra#12). M4 starts after M3 is merged.
 
@@ -120,8 +121,12 @@ a model. Record the result in "Implementation notes" of the M3 plan.
     for cards and the full view for the request page. Both go through the same
     functions, so a card and its page cannot disagree.
 15. **The list pages.** `GET /missions?cursor=&limit=` (default 50, max 100),
-    newest first, with an optional `state` filter (needs you, in progress,
-    completed, stopped). My Work stops fetching each card's view.
+    newest first, with an optional `state` filter (active, completed, stopped)
+    and a title search `q`. My Work stops fetching each card's view. (Amended
+    in slice 2: "needs you" depends on the digest, not the phase, so it is not
+    a server filter. My Work reads every active page and splits Needs you from
+    In progress in the browser. Active requests are limited by
+    `maxActiveMissionsPerCompany`.)
 
 ### Drafts on the server
 
@@ -206,6 +211,29 @@ Run on 2026-12-11 on branch `orqestra/missions-m4-plan`:
   planning, with no tasks or team, so the full views are a lower bound. Each
   company has at most 10 active missions (`mission_limit_reached`); the list
   also returns finished ones, so paging still matters.
+
+## Implementation notes
+
+- **Slice 2, list digest and paging.**
+  - `buildMissionDigest` in `application/views.ts` is the one builder. The full
+    view calls it with what it already reads; `missionListPage` calls it with
+    `missionDigestFacts`, which reads nodes, roles, project spend
+    (`computeObservedSpends`, the same function the view uses) and paused
+    projects for the whole page in four queries.
+  - The cursor is the id of the last mission on the page. The next page is
+    the rows before it by `(createdAt, id)`, read in the same company, so
+    another company's id gives an empty page. A malformed cursor is a 422
+    (`mission_list_cursor_invalid`), and a bad query is a 400.
+  - The digest's `steps.withTask` keeps the staffing wording of M3: work on
+    tasks shows once any step has a task.
+  - The web status helpers (`requestStatus`, `attentionReason`,
+    `latestUpdate`, `phaseHeadline`, `sortRequests`) take `{ phase, digest }`,
+    so cards and the request page share them. Cards no longer read the full
+    request. Home reads the newest 50 and Team the newest 100.
+  - The admin Missions page pages with "Load more".
+  - The response of `GET /missions` changed from an array to
+    `{ items, nextCursor, counts }`. Both clients in this repository moved
+    with it.
 
 ## Slices
 

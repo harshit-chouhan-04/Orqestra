@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Rocket } from "lucide-react";
 import type {
   MissionPhase,
@@ -214,9 +214,12 @@ export function Missions() {
     setBreadcrumbs([{ label: "Missions" }]);
   }, [setBreadcrumbs]);
 
-  const missionsQuery = useQuery({
-    queryKey: queryKeys.missions.list(selectedCompanyId ?? ""),
-    queryFn: () => missionsApi.list(selectedCompanyId!),
+  // Newest first, a page at a time (M4).
+  const missionsQuery = useInfiniteQuery({
+    queryKey: queryKeys.missions.page(selectedCompanyId ?? "", {}),
+    queryFn: ({ pageParam }) => missionsApi.list(selectedCompanyId!, pageParam ? { cursor: pageParam } : {}),
+    initialPageParam: null as string | null,
+    getNextPageParam: (page) => page.nextCursor,
     enabled: !!selectedCompanyId,
   });
   const view = useQueryView(missionsQuery);
@@ -228,16 +231,23 @@ export function Missions() {
   if (view.kind === "error") {
     return <QueryErrorState size="page" error={view.error} action="load missions" onRetry={view.retry} retrying={view.isFetching} />;
   }
-  const missions = missionsQuery.data ?? [];
+  const missions = missionsQuery.data?.pages.flatMap((page) => page.items) ?? [];
   return (
     <div className="space-y-6">
       <NewMissionForm companyId={selectedCompanyId} />
       {missions.length === 0 ? (
         <EmptyState placement="upper" icon={Rocket} message="No missions yet. Describe an outcome above to plan your first one." />
       ) : (
-        <ul className="space-y-1">
-          {missions.map((mission) => <MissionRow key={mission.id} mission={mission} />)}
-        </ul>
+        <>
+          <ul className="space-y-1">
+            {missions.map((mission) => <MissionRow key={mission.id} mission={mission} />)}
+          </ul>
+          {missionsQuery.hasNextPage ? (
+            <Button variant="outline" size="sm" onClick={() => void missionsQuery.fetchNextPage()} disabled={missionsQuery.isFetchingNextPage}>
+              {missionsQuery.isFetchingNextPage ? "Loading…" : "Load more"}
+            </Button>
+          ) : null}
+        </>
       )}
     </div>
   );

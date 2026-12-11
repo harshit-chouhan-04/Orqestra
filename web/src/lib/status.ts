@@ -45,17 +45,28 @@ export function phaseStatus(phase: MissionPhase): RequestStatus {
   return PHASE_STATUS[phase] ?? "planning";
 }
 
-/** The status of a full request, which can also need you while it is working or waiting for the planner. */
-export function requestStatus(mission: MissionView): RequestStatus {
+/**
+ * What the status helpers read: the phase and the digest (M4). A list row and
+ * the full request both carry them, so a card and its page cannot disagree.
+ */
+export type RequestState = Pick<MissionSummary, "phase" | "digest">;
+
+/** The status of a request, which can also need you while it is working or waiting for the planner. */
+export function requestStatus(mission: RequestState): RequestStatus {
   const base = phaseStatus(mission.phase);
   if (base === "done" || base === "stopped") return base;
-  if (mission.openInteraction) return "needs_you";
-  if (mission.team.some((role) => role.status === "awaiting_approval")) return "needs_you";
-  if (mission.execution?.budgetPaused) return "needs_you";
-  if (mission.phase === "awaiting_strategist" && mission.requirements.some((requirement) => requirement.code in PERSON_REQUIREMENTS)) {
-    return "needs_you";
-  }
+  const { digest } = mission;
+  if (digest.openInteraction) return "needs_you";
+  if (digest.team.awaitingApproval > 0) return "needs_you";
+  if (digest.budgetPaused) return "needs_you";
+  if (personRequirement(mission)) return "needs_you";
   return base;
+}
+
+/** The first planner requirement that waits on a person, while the planner is not ready. */
+function personRequirement(mission: RequestState): MissionRequirementCode | undefined {
+  if (mission.phase !== "awaiting_strategist") return undefined;
+  return mission.digest.requirementCodes.find((code) => code in PERSON_REQUIREMENTS);
 }
 
 /** Planner requirements that wait on a person rather than on time. */
@@ -81,9 +92,9 @@ export const REQUEST_STATUS_ORDER: Record<RequestStatus, number> = {
   stopped: 4,
 };
 
-export function sortRequests<T extends Pick<MissionSummary, "phase" | "updatedAt">>(items: readonly T[]): T[] {
+export function sortRequests<T extends RequestState & Pick<MissionSummary, "updatedAt">>(items: readonly T[]): T[] {
   return [...items].sort((a, b) =>
-    REQUEST_STATUS_ORDER[phaseStatus(a.phase)] - REQUEST_STATUS_ORDER[phaseStatus(b.phase)]
+    REQUEST_STATUS_ORDER[requestStatus(a)] - REQUEST_STATUS_ORDER[requestStatus(b)]
     || b.updatedAt.localeCompare(a.updatedAt));
 }
 
@@ -205,51 +216,47 @@ export function stepStatusLabel(status: string | null): string {
  * Why a request needs the person, in one sentence, or null. Built only from
  * the request's current state, in the order a person should act on it.
  */
-export function attentionReason(mission: MissionView): string | null {
-  if (mission.terminalAt) return null;
-  if (mission.openInteraction) {
-    if (mission.phase === "awaiting_approval") return mission.revision ? "Review and approve the changes." : "Review and approve the plan.";
+export function attentionReason(mission: RequestState): string | null {
+  const { digest } = mission;
+  if (digest.terminal) return null;
+  if (digest.openInteraction) {
+    if (mission.phase === "awaiting_approval") return digest.revision ? "Review and approve the changes." : "Review and approve the plan.";
     return "Answer a few questions so planning can continue.";
   }
-  const waitingHires = mission.team.filter((role) => role.status === "awaiting_approval").length;
+  const waitingHires = digest.team.awaitingApproval;
   if (waitingHires) return `OK ${waitingHires === 1 ? "one new team member" : `${waitingHires} new team members`} so work can start.`;
-  if (mission.execution?.budgetPaused) return "Work reached your spending limit. Raise it to continue.";
-  if (mission.phase === "approved") return mission.revisionPending ? "Apply the approved changes when you're ready." : "Start work when you're ready.";
-  if (mission.stop) return STOP_COPY[mission.stop.code] ?? "Work stopped and needs you.";
+  if (digest.budgetPaused) return "Work reached your spending limit. Raise it to continue.";
+  if (mission.phase === "approved") return digest.revisionPending ? "Apply the approved changes when you're ready." : "Start work when you're ready.";
+  if (digest.stopCode) return STOP_COPY[digest.stopCode] ?? "Work stopped and needs you.";
   if (mission.phase === "paused") return "Work is paused. Resume it when you're ready.";
-  const personRequirement = mission.phase === "awaiting_strategist"
-    ? mission.requirements.find((requirement) => requirement.code in PERSON_REQUIREMENTS)
-    : undefined;
-  if (personRequirement) return REQUIREMENT_COPY[personRequirement.code];
+  const requirement = personRequirement(mission);
+  if (requirement) return REQUIREMENT_COPY[requirement];
   return null;
 }
 
 /** The phase headline, worded for a revision of a launched request (M3) where that differs. */
-export function phaseHeadline(mission: Pick<MissionView, "phase" | "revision" | "revisionPending">): string {
-  if (mission.phase === "approved" && mission.revisionPending) {
+export function phaseHeadline(mission: RequestState): string {
+  if (mission.phase === "approved" && mission.digest.revisionPending) {
     return "Changes approved. Your team keeps working on the current plan until you apply them.";
   }
-  if (mission.phase === "awaiting_approval" && mission.revision) {
+  if (mission.phase === "awaiting_approval" && mission.digest.revision) {
     return "Your changes are ready to review. Your team keeps working meanwhile.";
   }
   return PHASE_HEADLINE[mission.phase];
 }
 
 /** The latest state of a request in one sentence: what needs you, else what is happening. */
-export function latestUpdate(mission: MissionView): string {
+export function latestUpdate(mission: RequestState): string {
   const attention = attentionReason(mission);
   if (attention) return attention;
-  if (mission.phase === "executing" || (mission.phase === "staffing" && mission.nodes.some((node) => node.issueId))) {
-    const counts = stepCounts(mission);
-    const active = mission.nodes.filter((node) => node.status === "in_progress" || node.status === "in_review");
-    if (active.length === 1) return `Working on "${active[0]!.title}". ${counts.done} of ${counts.total} steps done.`;
-    if (active.length > 1) return `Working on ${active.length} steps at once. ${counts.done} of ${counts.total} steps done.`;
-    return `${counts.done} of ${counts.total} steps done.`;
+  const { steps, team } = mission.digest;
+  // Staffing can already have tasks when a revision is applied to a running request.
+  if (mission.phase === "executing" || (mission.phase === "staffing" && steps.withTask > 0)) {
+    if (steps.active === 1 && steps.activeTitle) return `Working on "${steps.activeTitle}". ${steps.done} of ${steps.total} steps done.`;
+    if (steps.active > 1) return `Working on ${steps.active} steps at once. ${steps.done} of ${steps.total} steps done.`;
+    return `${steps.done} of ${steps.total} steps done.`;
   }
-  if (mission.phase === "staffing") {
-    const ready = mission.team.filter((role) => role.status === "ready").length;
-    return `Bringing your team together: ${ready} of ${mission.team.length} ready.`;
-  }
+  if (mission.phase === "staffing") return `Bringing your team together: ${team.ready} of ${team.total} ready.`;
   return phaseHeadline(mission);
 }
 

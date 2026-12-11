@@ -9,10 +9,11 @@ import {
   missionPlanProposalSchema,
   resumeMissionSchema,
   missionChangeRequestSchema,
+  missionListQuerySchema,
   updateMissionSettingsSchema,
 } from "@paperclipai/shared";
 import { validate } from "../middleware/validate.js";
-import { conflict, forbidden, notFound, unprocessable } from "../errors.js";
+import { badRequest, conflict, forbidden, notFound, unprocessable } from "../errors.js";
 import { accessService } from "../services/index.js";
 import { createMissions, MissionError, type StepActor } from "../modules/missions/index.js";
 import { assertBoard, assertCompanyAccess, COMPANY_BUDGETS_PAGE } from "./authz.js";
@@ -95,7 +96,10 @@ export function missionRoutes(db: Db) {
   }));
 
   router.get("/companies/:companyId/missions", handle(async (req, res) => {
-    res.json(await missions.list(await boardScope(req)));
+    const companyId = await boardScope(req);
+    const query = missionListQuerySchema.safeParse(req.query);
+    if (!query.success) throw badRequest("Invalid mission list query", query.error.issues);
+    res.json(await missions.list(companyId, query.data));
   }));
 
   router.post("/companies/:companyId/missions", validate(createMissionSchema), handle(async (req, res) => {

@@ -227,7 +227,7 @@ const support = await getEmbeddedPostgresTestSupport();
       await expect(missionsModule.get(otherCompanyId, mission.id)).rejects.toBeInstanceOf(MissionError);
       await expect(missionsModule.cancel({ companyId: otherCompanyId, missionId: mission.id, expectedPhaseVersion: mission.phaseVersion, userId: "local-board" }))
         .rejects.toMatchObject({ kind: "not_found" });
-      expect(await missionsModule.list(otherCompanyId)).toEqual([]);
+      expect(await missionsModule.list(otherCompanyId, {})).toEqual({ items: [], nextCursor: null, counts: { active: 0, completed: 0, stopped: 0 } });
     });
 
     it("opens a brief step for the Strategist, accepts only its run's proposal, and records it once", async () => {

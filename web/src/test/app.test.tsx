@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { RequireWorkspace, useWorkspace } from "../context/WorkspaceContext";
 import { AuthPage } from "../pages/AuthPages";
 import { OrqestraHome } from "../pages/OrqestraHome";
+import { OrqestraWork } from "../pages/OrqestraWork";
 import { RequestComposer } from "../components/RequestComposer";
 import { byLabel, byText, click, fakeServer, locationOf, render, settle, type, type Rendered } from "./harness";
 
@@ -137,14 +138,16 @@ describe("Home in the consumer app", () => {
       "GET /api/auth/get-session": { body: SESSION },
       "POST /api/me/workspace/ensure": { body: WORKSPACE },
       "GET /api/instance/settings/experimental": { body: { enableMissions: true, enableOrqestraHome: true } },
-      "GET /api/companies/c1/missions": { body: [] },
+      "GET /api/companies/c1/missions": { body: { items: [], nextCursor: null, counts: { active: 0, completed: 0, stopped: 0 } } },
     });
     view = render(<RequireWorkspace><OrqestraHome /></RequireWorkspace>);
     await settle();
     expect(view.container.textContent).toContain("What do you need done?");
     expect(view.container.textContent).toContain("Nothing yet.");
     expect(byText(view.container, "Sign out", "button")).not.toBeNull();
-    expect(server.calls.some((call) => call.path === "/api/companies/c1/missions")).toBe(true);
+    // One page of the newest requests, with their digests: no request per card (M4).
+    expect(server.calls.filter((call) => call.path.startsWith("/api/companies/c1/missions")).map((call) => call.path))
+      .toEqual(["/api/companies/c1/missions?limit=50"]);
   });
 });
 
@@ -170,5 +173,76 @@ describe("Asking for changes on a finished request", () => {
     expect(create?.body).not.toHaveProperty("project");
     expect(create?.body).not.toHaveProperty("constraints");
     expect(locationOf(view.container)).toBe("/work/m2");
+  });
+});
+
+/** A list row as the server sends it (M4): the phase and the digest. */
+function summary(id: string, title: string, phase: string, digest: Record<string, unknown> = {}) {
+  return {
+    id, companyId: "c1", title, parentMissionId: null, round: 1, phase, phaseVersion: 1, rootIssueId: `r-${id}`, projectId: `p-${id}`,
+    createdAt: "2026-12-10T00:00:00.000Z", updatedAt: "2026-12-11T00:00:00.000Z",
+    digest: {
+      openInteraction: null, revision: false, revisionPending: false, stopCode: null, requirementCodes: [], terminal: false,
+      launched: false, budgetPaused: false, team: { total: 0, ready: 0, awaitingApproval: 0 },
+      steps: { total: 0, withTask: 0, done: 0, active: 0, blocked: 0, activeTitle: null }, spentCents: "0", ...digest,
+    },
+  };
+}
+
+const COUNTS = (active: number, completed: number, stopped: number) => ({ active, completed, stopped });
+
+describe("My Work", () => {
+  const base = {
+    "GET /api/auth/get-session": { body: SESSION },
+    "POST /api/me/workspace/ensure": { body: WORKSPACE },
+    "GET /api/instance/settings/experimental": { body: { enableMissions: true, enableOrqestraHome: true } },
+  };
+
+  it("sorts active requests into Needs you and In progress from their digests, with no request per card", async () => {
+    const hiring = summary("m1", "Spring landing page", "staffing", { launched: true, team: { total: 3, ready: 1, awaitingApproval: 1 }, spentCents: "37.2" });
+    const working = summary("m2", "Bakery posts", "executing", {
+      launched: true, steps: { total: 4, withTask: 4, done: 1, active: 1, blocked: 0, activeTitle: "Write captions" },
+    });
+    const server = fakeServer({
+      ...base,
+      "GET /api/companies/c1/missions": (call) => ({ body: call.path.includes("state=active")
+        ? { items: [hiring, working], nextCursor: null, counts: COUNTS(2, 0, 0) }
+        : { items: [], nextCursor: null, counts: COUNTS(2, 0, 0) } }),
+    });
+    view = render(<RequireWorkspace><OrqestraWork /></RequireWorkspace>);
+    await settle();
+    expect(byText(view.container, "Needs your attention 1", "button")).not.toBeNull();
+    expect(byText(view.container, "In progress 1", "button")).not.toBeNull();
+    expect(view.container.textContent).toContain("OK one new team member so work can start.");
+    expect(view.container.textContent).toContain("$0.37");
+    // Three list reads, one per state, and nothing per card.
+    expect(server.calls.filter((call) => call.path.startsWith("/api/companies/c1/missions")).map((call) => call.path).sort()).toEqual([
+      "/api/companies/c1/missions?state=active",
+      "/api/companies/c1/missions?state=completed",
+      "/api/companies/c1/missions?state=stopped",
+    ]);
+  });
+
+  it("shows finished requests a page at a time, and counts all of them", async () => {
+    const first = summary("c1", "Menu redesign", "completed", { terminal: true });
+    const second = summary("c2", "Holiday flyer", "completed", { terminal: true });
+    const server = fakeServer({
+      ...base,
+      "GET /api/companies/c1/missions": (call) => ({ body: !call.path.includes("state=completed")
+        ? { items: [], nextCursor: null, counts: COUNTS(0, 2, 0) }
+        : call.path.includes("cursor=c1")
+          ? { items: [second], nextCursor: null, counts: COUNTS(0, 2, 0) }
+          : { items: [first], nextCursor: "c1", counts: COUNTS(0, 2, 0) } }),
+    });
+    view = render(<RequireWorkspace><OrqestraWork /></RequireWorkspace>);
+    await settle();
+    expect(byText(view.container, "Completed 2", "button")).not.toBeNull();
+    expect(view.container.textContent).toContain("Menu redesign");
+    expect(view.container.textContent).not.toContain("Holiday flyer");
+    await click(byText(view.container, "Show more", "button"));
+    await settle();
+    expect(view.container.textContent).toContain("Holiday flyer");
+    expect(byText(view.container, "Show more", "button")).toBeNull();
+    expect(server.calls.some((call) => call.path === "/api/companies/c1/missions?state=completed&cursor=c1")).toBe(true);
   });
 });

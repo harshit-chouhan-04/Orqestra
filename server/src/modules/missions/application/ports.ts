@@ -10,7 +10,7 @@ import type {
 import type { TokenPricer } from "../domain/estimator.js";
 import type { ModelCandidate } from "../domain/model-resolver.js";
 import type { StrategistAgentFacts, StrategistBudgetFacts, StrategistProvisioningState } from "../domain/strategist-guards.js";
-import type { MissionSettings } from "@paperclipai/shared";
+import type { MissionListState, MissionSettings } from "@paperclipai/shared";
 
 /** A mission row as the use cases see it. */
 export interface MissionRecord {
@@ -280,6 +280,16 @@ export interface ClarificationQuestion {
   defaultAssumption: string | null;
 }
 
+/** What a mission digest reads besides the mission row (M4 decision 13). */
+export interface MissionDigestFacts {
+  /** The mission project's lifetime spend, as an exact decimal string of cents. */
+  projectSpentCents: string;
+  budgetPaused: boolean;
+  roles: ReadonlyArray<{ status: string }>;
+  /** Live (not retired) nodes, with their task's title and status when the task exists. */
+  nodes: ReadonlyArray<{ title: string; issueId: string | null; status: string | null }>;
+}
+
 /**
  * Everything the mission use cases need from the database and the rest of the
  * server. Bound either to the root database or to one transaction.
@@ -291,7 +301,15 @@ export interface MissionPorts {
   getMission(companyId: string, id: string): Promise<MissionRecord | null>;
   getMissionById(id: string): Promise<MissionRecord | null>;
   lockMission(id: string): Promise<MissionRecord | null>;
-  listMissions(companyId: string, limit: number): Promise<MissionRecord[]>;
+  /**
+   * M4: one page of missions, newest first. `afterId` is the last mission of
+   * the previous page, in the same company; another company's id gives no rows.
+   */
+  listMissionPage(companyId: string, query: { state?: MissionListState; q?: string; afterId?: string; limit: number }): Promise<MissionRecord[]>;
+  /** M4: missions in each list state, with the same title filter. */
+  countMissionStates(companyId: string, q?: string): Promise<Record<MissionListState, number>>;
+  /** M4: the digest facts of a page of missions, with a fixed number of queries. */
+  missionDigestFacts(companyId: string, missions: ReadonlyArray<Pick<MissionRecord, "id" | "projectId">>): Promise<Map<string, MissionDigestFacts>>;
   countActiveMissions(companyId: string): Promise<number>;
   /** M3: the follow-up rounds of a mission, oldest first. */
   followUps(companyId: string, parentMissionId: string): Promise<MissionRecord[]>;

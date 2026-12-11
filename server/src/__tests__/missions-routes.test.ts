@@ -56,7 +56,7 @@ describe("mission routes", () => {
     vi.clearAllMocks();
     mockMissions.missionsEnabled.mockResolvedValue(true);
     mockAccessService.decide.mockResolvedValue({ allowed: true });
-    mockMissions.list.mockResolvedValue([]);
+    mockMissions.list.mockResolvedValue({ items: [], nextCursor: null, counts: { active: 0, completed: 0, stopped: 0 } });
     mockMissions.create.mockResolvedValue({ mission: { id: missionId }, replayed: false });
   });
 
@@ -70,6 +70,22 @@ describe("mission routes", () => {
   it("refuses another company's missions", async () => {
     const res = await request(await createApp(board([otherCompanyId]))).get(`/api/companies/${companyId}/missions`);
     expect(res.status).toBe(403);
+    expect(mockMissions.list).not.toHaveBeenCalled();
+  });
+
+  it("passes the list query through, with the limit as a number (M4)", async () => {
+    const res = await request(await createApp(board())).get(`/api/companies/${companyId}/missions`)
+      .query({ state: "active", q: "pricing", cursor: missionId, limit: "20" });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(res.body).toEqual({ items: [], nextCursor: null, counts: { active: 0, completed: 0, stopped: 0 } });
+    expect(mockMissions.list).toHaveBeenCalledWith(companyId, { state: "active", q: "pricing", cursor: missionId, limit: 20 });
+  });
+
+  it("rejects an unknown list state or a limit over 100 before the module runs", async () => {
+    for (const query of [{ state: "paused" }, { limit: "101" }, { sort: "title" }]) {
+      const res = await request(await createApp(board())).get(`/api/companies/${companyId}/missions`).query(query);
+      expect(res.status, JSON.stringify(query)).toBe(400);
+    }
     expect(mockMissions.list).not.toHaveBeenCalled();
   });
 

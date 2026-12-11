@@ -542,6 +542,53 @@ export interface MissionSummary {
   projectId: string;
   createdAt: string;
   updatedAt: string;
+  /** M4: what a list row needs to show status, progress and spend without the full view. */
+  digest: MissionDigest;
+}
+
+/**
+ * M4 decision 13: the inputs a request's status, progress and cost need, built
+ * by one server function for both the list and the full view, so a card and
+ * its page cannot disagree. Wording stays in the clients.
+ */
+export interface MissionDigest {
+  /** The kind of the interaction waiting on a person, if any. */
+  openInteraction: string | null;
+  /** A launched mission's plan revision is up for review or apply (M3). */
+  revision: boolean;
+  /** Approved changes of a launched mission wait to be applied (M3). */
+  revisionPending: boolean;
+  stopCode: MissionStopCode | null;
+  requirementCodes: MissionRequirementCode[];
+  terminal: boolean;
+  launched: boolean;
+  budgetPaused: boolean;
+  team: { total: number; ready: number; awaitingApproval: number };
+  /** Live steps; `withTask` of them have a task. `activeTitle` names the step when exactly one is active. */
+  steps: { total: number; withTask: number; done: number; active: number; blocked: number; activeTitle: string | null };
+  /** Planning plus work spend, as an exact decimal string of cents. */
+  spentCents: string;
+}
+
+/** M4 decision 15: list filters. Active is every unfinished phase. */
+export const MISSION_LIST_STATES = ["active", "completed", "stopped"] as const;
+export type MissionListState = (typeof MISSION_LIST_STATES)[number];
+
+export const missionListQuerySchema = z.object({
+  state: z.enum(MISSION_LIST_STATES).optional(),
+  q: z.string().trim().min(1).max(200).optional(),
+  cursor: z.string().min(1).max(200).optional(),
+  limit: z.coerce.number().int().min(1).max(100).optional(),
+}).strict();
+export type MissionListQuery = z.infer<typeof missionListQuerySchema>;
+
+export interface MissionListPage {
+  /** Newest first. */
+  items: MissionSummary[];
+  /** Pass as `cursor` for the next page; null on the last page. */
+  nextCursor: string | null;
+  /** Missions in each state, with the same title filter, across all pages. */
+  counts: Record<MissionListState, number>;
 }
 
 export const MISSION_ROLE_STAFFING_STATUSES = ["pending", "hiring", "awaiting_approval", "ready", "failed"] as const;

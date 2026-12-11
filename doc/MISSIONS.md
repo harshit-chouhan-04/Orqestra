@@ -232,8 +232,16 @@ project (files with Open and Download). Nothing here is new backend behavior:
   starts a follow-up round of the request once it is done (see "Board pages for
   M3"). Finished steps are never changed in place.
 - Drafts live in the browser (`localStorage`), and the UI says so.
-- The list API carries only the phase, so My Work reads each unfinished
-  request (at most 30) for its status, progress and cost.
+- The list API (`GET /companies/:id/missions`) returns a page of requests,
+  newest first, each with a `digest`: the open interaction, waiting hires,
+  budget pause, stop and requirement codes, step and team counts, and spend
+  (M4). The same server function builds the digest of the full request, so a
+  card and its page cannot disagree. Query: `state` (`active`, `completed`,
+  `stopped`), `q` (a title match), `cursor` (the previous page's
+  `nextCursor`) and `limit` (default 50, at most 100). `counts` gives the
+  requests in each state with the same `q`. My Work reads every active page and
+  splits Needs you from In progress in the browser; finished and stopped
+  requests load a page at a time. The status wording stays in `web/src/lib/status.ts`.
 - Progress is shown as step counts and a sentence built from the current
   state; there are no percentages and no invented events.
 
