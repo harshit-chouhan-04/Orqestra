@@ -59,13 +59,16 @@ creates still runs as a routine with an executing agent.
 
 ### Storage (one migration, online compatible)
 
-`chat_conversations`
+The tables are named `designer_…` because `chat_conversations` already holds
+external chat channels (`packages/db/src/schema/chat_channels.ts`).
+
+`designer_conversations`
 - `id`, `company_id` (FK companies), `user_id` (the person; text, as in
   `company_memberships`), `title`, `created_at`, `updated_at`,
   `last_message_at`, `deleted_at`.
 - Index (company_id, user_id, last_message_at desc) where `deleted_at is null`.
 
-`chat_messages`
+`designer_messages`
 - `id`, `company_id`, `conversation_id` (FK, cascade), `role`
   (`user` | `assistant`), `content` text, `status` (`complete` | `streaming` |
   `failed` | `stopped`), `error_code`, `model`, `cost_event_id` (FK cost_events,

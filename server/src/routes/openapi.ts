@@ -23,7 +23,7 @@ import { MUSE_ASSET_VERSION, museStopBoundarySchema, museDetectorCleanupAttestat
 import { slackTestMessageSchema, slackTestMessageResultSchema, slackManagerAuthorizationSchema, slackSetupOptionsSchema, slackManagedProvisionSchema, slackManagedResultSchema, slackRegistrationSchema, slackSetupActionSchema, slackInstallAuthorizationSchema, slackRegistrationStateSchema, slackAppConfigurationSchema, slackAvatarStateSchema, slackAccountStateSchema } from "@paperclipai/shared";
 import { experimentalApiMetadata } from "./experimental-api-metadata.js";
 import { LINK_PREVIEW_BATCH_LIMIT, ATTENTION_SOURCE_KINDS } from "@paperclipai/shared";
-import { creditAdjustmentSchema } from "@paperclipai/shared";
+import { creditAdjustmentSchema, createDesignerConversationSchema, renameDesignerConversationSchema, sendDesignerMessageSchema } from "@paperclipai/shared";
 import { cancelMissionSchema, createMissionSchema, launchMissionSchema, missionBriefProposalSchema, missionPhaseCommandSchema, missionPlanProposalSchema, resumeMissionSchema, updateMissionSettingsSchema } from "@paperclipai/shared";
 import { agentCaseHandoffSchema, caseWorkflowDocumentTextSchema, doneCaseHandoffSchema, createWorkflowSchema, updateWorkflowSchema, listWorkflowsSchema, readWorkflowQuerySchema } from "@paperclipai/shared";
 import {
@@ -1517,6 +1517,15 @@ const BOARD_ONLY_OPERATIONS = new Set([
   "POST /api/me/workspaces/{companyId}/members/{memberId}/remove",
   "POST /api/me/workspaces/{companyId}/leave",
   "POST /api/me/workspaces/{companyId}/delete",
+  // Chat with the Designer is a signed-in person's own (routes/designer-chat.ts).
+  "GET /api/companies/{companyId}/chat/status",
+  "GET /api/companies/{companyId}/chat/conversations",
+  "POST /api/companies/{companyId}/chat/conversations",
+  "GET /api/companies/{companyId}/chat/conversations/{conversationId}",
+  "PATCH /api/companies/{companyId}/chat/conversations/{conversationId}",
+  "DELETE /api/companies/{companyId}/chat/conversations/{conversationId}",
+  "POST /api/companies/{companyId}/chat/conversations/{conversationId}/messages",
+  "POST /api/companies/{companyId}/chat/conversations/{conversationId}/messages/{messageId}/stop",
   // Mission writes need a board member (boardScope with write in routes/missions.ts).
   "PUT /api/companies/{companyId}/mission-settings",
   "POST /api/companies/{companyId}/missions",
@@ -7822,6 +7831,109 @@ registry.registerPath({
 });
 
 const creditAmountMicro = z.string().regex(/^-?\d+$/).describe("Millionths of a credit, as a decimal string");
+
+const chatConversationParams = z.object({ companyId: z.string(), conversationId: z.string() });
+const chatConversationSummary = z.object({
+  id: z.string(), title: z.string(), createdAt: z.string(), lastMessageAt: z.string().nullable(),
+}).strict();
+const chatMessageView = z.object({
+  id: z.string(),
+  role: z.enum(["user", "assistant"]),
+  content: z.string(),
+  status: z.enum(["complete", "streaming", "failed", "stopped"]),
+  errorCode: z.string().nullable(),
+  credits: z.string().nullable().describe("Credits the reply cost, once known"),
+  createdAt: z.string(),
+  completedAt: z.string().nullable(),
+}).strict();
+
+registry.registerPath({
+  method: "get",
+  path: "/api/companies/{companyId}/chat/status",
+  tags: ["chat"],
+  summary: "Whether chat with the Designer can be used in this workspace",
+  description: "reason is disabled, no_model_key or no_model when it can't. ownKey is true when replies use the workspace's own OpenRouter key, which costs ownKeyReplyCredits per reply.",
+  request: { params: z.object({ companyId: z.string() }) },
+  responses: {
+    200: r.ok(z.object({
+      available: z.boolean(),
+      reason: z.enum(["disabled", "no_model_key", "no_model"]).nullable(),
+      ownKey: z.boolean(),
+      ownKeyReplyCredits: z.number(),
+    }).strict()),
+    401: r.unauthorized,
+    403: r.forbidden,
+  },
+});
+
+registry.registerPath({
+  method: "get",
+  path: "/api/companies/{companyId}/chat/conversations",
+  tags: ["chat"],
+  summary: "List your conversations with the Designer, newest first",
+  description: "A conversation is private to the person who started it, also in a team workspace.",
+  request: { params: z.object({ companyId: z.string() }) },
+  responses: { 200: r.ok(z.array(chatConversationSummary)), 401: r.unauthorized, 403: r.forbidden },
+});
+
+registry.registerPath({
+  method: "post",
+  path: "/api/companies/{companyId}/chat/conversations",
+  tags: ["chat"],
+  summary: "Start a conversation with the Designer",
+  description: "Titled from its first message unless a title is given.",
+  request: { params: z.object({ companyId: z.string() }), body: jsonBody(createDesignerConversationSchema) },
+  responses: { 201: r.ok(chatConversationSummary), 400: r.badRequest, 401: r.unauthorized, 403: r.forbidden },
+});
+
+registry.registerPath({
+  method: "get",
+  path: "/api/companies/{companyId}/chat/conversations/{conversationId}",
+  tags: ["chat"],
+  summary: "Get a conversation and its messages",
+  description: "A reply still streaming after ten minutes with nothing in flight is shown as failed with errorCode interrupted.",
+  request: { params: chatConversationParams },
+  responses: { 200: r.ok(chatConversationSummary.extend({ messages: z.array(chatMessageView) })), 401: r.unauthorized, 403: r.forbidden, 404: r.notFound },
+});
+
+registry.registerPath({
+  method: "patch",
+  path: "/api/companies/{companyId}/chat/conversations/{conversationId}",
+  tags: ["chat"],
+  summary: "Rename a conversation",
+  request: { params: chatConversationParams, body: jsonBody(renameDesignerConversationSchema) },
+  responses: { 200: r.ok(chatConversationSummary), 400: r.badRequest, 401: r.unauthorized, 403: r.forbidden, 404: r.notFound },
+});
+
+registry.registerPath({
+  method: "delete",
+  path: "/api/companies/{companyId}/chat/conversations/{conversationId}",
+  tags: ["chat"],
+  summary: "Delete a conversation",
+  description: "Hides it from the list and stops a reply that is still streaming.",
+  request: { params: chatConversationParams },
+  responses: { 204: { description: "Deleted" }, 401: r.unauthorized, 403: r.forbidden, 404: r.notFound },
+});
+
+registry.registerPath({
+  method: "post",
+  path: "/api/companies/{companyId}/chat/conversations/{conversationId}/messages",
+  tags: ["chat"],
+  summary: "Send a message and stream the Designer's reply",
+  description: "Answers with text/event-stream. Each event is one JSON object: message (your stored message), start (the empty reply), delta (text), then done (the finished reply, with credits) or error (code, message, reply). Refused before the stream opens with 402 credits_exhausted, 409 reply_in_progress or message_already_sent, or 503 when chat isn't set up. On Orqestra's key the reply's usage is charged in credits; on the workspace's own key it costs the chat reply fee. A closed connection does not stop the reply.",
+  request: { params: chatConversationParams, body: jsonBody(sendDesignerMessageSchema) },
+  responses: { 200: { description: "Server-Sent Events stream of the reply" }, 400: r.badRequest, 401: r.unauthorized, 402: { description: "Out of credits" }, 403: r.forbidden, 404: r.notFound, 409: r.conflict },
+});
+
+registry.registerPath({
+  method: "post",
+  path: "/api/companies/{companyId}/chat/conversations/{conversationId}/messages/{messageId}/stop",
+  tags: ["chat"],
+  summary: "Stop a reply that is still streaming",
+  description: "stopped is false when the reply already ended or is running on another server process.",
+  request: { params: chatConversationParams.extend({ messageId: z.string() }) },
+  responses: { 200: r.ok(z.object({ stopped: z.boolean() }).strict()), 401: r.unauthorized, 403: r.forbidden, 404: r.notFound },
+});
 
 registry.registerPath({
   method: "get",

@@ -2,6 +2,7 @@ import type { MissionSettingsOverride } from "../missions.js";
 import type { OpenRouterPricingSettingsOverride } from "../model-prices.js";
 import type { SignupSettingsOverride } from "../signup.js";
 import type { CreditsSettingsOverride } from "../credits.js";
+import type { ChatSettingsOverride } from "../designer-chat.js";
 import type { FeedbackDataSharingPreference } from "./feedback.js";
 
 export const DAILY_RETENTION_PRESETS = [3, 7, 14] as const;
@@ -49,6 +50,8 @@ export interface InstanceGeneralSettings {
   signup?: SignupSettingsOverride;
   /** Workspace credits; absent means off. */
   credits?: CreditsSettingsOverride;
+  /** Chat with the Designer; absent means on when credits are on. */
+  chat?: ChatSettingsOverride;
 }
 
 export interface InstanceExperimentalSettings {

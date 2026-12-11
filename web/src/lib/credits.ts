@@ -51,6 +51,7 @@ const SERVICE_USAGE_LABEL: Record<string, string> = {
   decision: "Decision",
   responsibility_summary: "Summary",
   prompt_injection: "Safety check",
+  chat: "Chat reply",
 };
 
 /** One history line: "Used on “Launch post”", "Quick reply on “Launch post”", "Credits added". */

@@ -1,6 +1,6 @@
 {
-  "id": "0e8a5c6d-3fc5-4c3e-9804-dbdfb47e60fb",
-  "prevId": "e4148938-8aa0-4316-b638-a23627609af9",
+  "id": "7c8d1d2a-809f-43d8-b275-235713d49f08",
+  "prevId": "38337296-3335-4135-a443-f4c3ae2bf00c",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -17508,6 +17508,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "team_creator_user_id": {
+          "name": "team_creator_user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp with time zone",
@@ -17550,6 +17556,21 @@
             }
           ],
           "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "companies_team_creator_user_id_idx": {
+          "name": "companies_team_creator_user_id_idx",
+          "columns": [
+            {
+              "expression": "team_creator_user_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -23987,6 +24008,13 @@
           "notNull": true,
           "default": "'unknown'"
         },
+        "paid_by": {
+          "name": "paid_by",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'unknown'"
+        },
         "cost_status": {
           "name": "cost_status",
           "type": "text",
@@ -24423,7 +24451,11 @@
       "checkConstraints": {
         "cost_events_usage_kind_check": {
           "name": "cost_events_usage_kind_check",
-          "value": "\"cost_events\".\"usage_kind\" in ('decision', 'fast_response', 'prompt_injection', 'responsibility_summary') or (\"cost_events\".\"usage_kind\" = 'agent' and \"cost_events\".\"agent_id\" is not null)"
+          "value": "\"cost_events\".\"usage_kind\" in ('decision', 'fast_response', 'prompt_injection', 'responsibility_summary', 'chat') or (\"cost_events\".\"usage_kind\" = 'agent' and \"cost_events\".\"agent_id\" is not null)"
+        },
+        "cost_events_paid_by_check": {
+          "name": "cost_events_paid_by_check",
+          "value": "\"cost_events\".\"paid_by\" in ('platform', 'workspace', 'subscription', 'unknown')"
         },
         "cost_events_nonnegative_amounts": {
           "name": "cost_events_nonnegative_amounts",
@@ -24533,8 +24565,8 @@
           "method": "btree",
           "with": {}
         },
-        "credit_ledger_entries_cost_event_uq": {
-          "name": "credit_ledger_entries_cost_event_uq",
+        "credit_ledger_entries_cost_event_usage_uq": {
+          "name": "credit_ledger_entries_cost_event_usage_uq",
           "columns": [
             {
               "expression": "cost_event_id",
@@ -24544,6 +24576,7 @@
             }
           ],
           "isUnique": true,
+          "where": "\"credit_ledger_entries\".\"kind\" = 'usage'",
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -24636,7 +24669,7 @@
       "checkConstraints": {
         "credit_ledger_entries_kind_check": {
           "name": "credit_ledger_entries_kind_check",
-          "value": "\"credit_ledger_entries\".\"kind\" in ('grant', 'usage', 'fee', 'adjustment', 'purchase', 'plan_refill', 'refund')"
+          "value": "\"credit_ledger_entries\".\"kind\" in ('grant', 'usage', 'fee', 'adjustment', 'purchase', 'plan_refill', 'refund', 'transfer_out', 'transfer_in')"
         }
       },
       "isRLSEnabled": false
@@ -27261,6 +27294,307 @@
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.designer_conversations": {
+      "name": "designer_conversations",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "company_id": {
+          "name": "company_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "user_id": {
+          "name": "user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "title": {
+          "name": "title",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "last_message_at": {
+          "name": "last_message_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "deleted_at": {
+          "name": "deleted_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {
+        "designer_conversations_owner_recent_idx": {
+          "name": "designer_conversations_owner_recent_idx",
+          "columns": [
+            {
+              "expression": "company_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "user_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "last_message_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"designer_conversations\".\"deleted_at\" is null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "designer_conversations_company_id_companies_id_fk": {
+          "name": "designer_conversations_company_id_companies_id_fk",
+          "tableFrom": "designer_conversations",
+          "tableTo": "companies",
+          "columnsFrom": [
+            "company_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "designer_conversations_user_id_user_id_fk": {
+          "name": "designer_conversations_user_id_user_id_fk",
+          "tableFrom": "designer_conversations",
+          "tableTo": "user",
+          "columnsFrom": [
+            "user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.designer_messages": {
+      "name": "designer_messages",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "company_id": {
+          "name": "company_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "conversation_id": {
+          "name": "conversation_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "role": {
+          "name": "role",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "content": {
+          "name": "content",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "''"
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "error_code": {
+          "name": "error_code",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "model": {
+          "name": "model",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "cost_event_id": {
+          "name": "cost_event_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "client_request_id": {
+          "name": "client_request_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "completed_at": {
+          "name": "completed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {
+        "designer_messages_conversation_created_idx": {
+          "name": "designer_messages_conversation_created_idx",
+          "columns": [
+            {
+              "expression": "conversation_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "designer_messages_client_request_uq": {
+          "name": "designer_messages_client_request_uq",
+          "columns": [
+            {
+              "expression": "conversation_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "client_request_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"designer_messages\".\"client_request_id\" is not null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "designer_messages_company_id_companies_id_fk": {
+          "name": "designer_messages_company_id_companies_id_fk",
+          "tableFrom": "designer_messages",
+          "tableTo": "companies",
+          "columnsFrom": [
+            "company_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "designer_messages_conversation_id_designer_conversations_id_fk": {
+          "name": "designer_messages_conversation_id_designer_conversations_id_fk",
+          "tableFrom": "designer_messages",
+          "tableTo": "designer_conversations",
+          "columnsFrom": [
+            "conversation_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "designer_messages_cost_event_id_cost_events_id_fk": {
+          "name": "designer_messages_cost_event_id_cost_events_id_fk",
+          "tableFrom": "designer_messages",
+          "tableTo": "cost_events",
+          "columnsFrom": [
+            "cost_event_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "designer_messages_role_check": {
+          "name": "designer_messages_role_check",
+          "value": "\"designer_messages\".\"role\" in ('user', 'assistant')"
+        },
+        "designer_messages_status_check": {
+          "name": "designer_messages_status_check",
+          "value": "\"designer_messages\".\"status\" in ('complete', 'streaming', 'failed', 'stopped')"
+        }
+      },
       "isRLSEnabled": false
     },
     "public.document_annotation_anchor_snapshots": {
@@ -52978,6 +53312,219 @@
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.platform_inference_calls": {
+      "name": "platform_inference_calls",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "company_id": {
+          "name": "company_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "run_id": {
+          "name": "run_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "agent_id": {
+          "name": "agent_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "model": {
+          "name": "model",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "provider_request_id": {
+          "name": "provider_request_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "input_tokens": {
+          "name": "input_tokens",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "cached_input_tokens": {
+          "name": "cached_input_tokens",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "output_tokens": {
+          "name": "output_tokens",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "cost_cents": {
+          "name": "cost_cents",
+          "type": "numeric(24, 7)",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "cost_status": {
+          "name": "cost_status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "pricing_provenance": {
+          "name": "pricing_provenance",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "cost_event_id": {
+          "name": "cost_event_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "platform_inference_calls_company_run_idx": {
+          "name": "platform_inference_calls_company_run_idx",
+          "columns": [
+            {
+              "expression": "company_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "run_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "platform_inference_calls_provider_request_uq": {
+          "name": "platform_inference_calls_provider_request_uq",
+          "columns": [
+            {
+              "expression": "run_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "provider_request_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "platform_inference_calls_company_id_companies_id_fk": {
+          "name": "platform_inference_calls_company_id_companies_id_fk",
+          "tableFrom": "platform_inference_calls",
+          "tableTo": "companies",
+          "columnsFrom": [
+            "company_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "platform_inference_calls_run_id_heartbeat_runs_id_fk": {
+          "name": "platform_inference_calls_run_id_heartbeat_runs_id_fk",
+          "tableFrom": "platform_inference_calls",
+          "tableTo": "heartbeat_runs",
+          "columnsFrom": [
+            "run_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "platform_inference_calls_agent_id_agents_id_fk": {
+          "name": "platform_inference_calls_agent_id_agents_id_fk",
+          "tableFrom": "platform_inference_calls",
+          "tableTo": "agents",
+          "columnsFrom": [
+            "agent_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "platform_inference_calls_cost_event_id_cost_events_id_fk": {
+          "name": "platform_inference_calls_cost_event_id_cost_events_id_fk",
+          "tableFrom": "platform_inference_calls",
+          "tableTo": "cost_events",
+          "columnsFrom": [
+            "cost_event_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "platform_inference_calls_cost_status_check": {
+          "name": "platform_inference_calls_cost_status_check",
+          "value": "\"platform_inference_calls\".\"cost_status\" in ('reported', 'estimated', 'unpriced')"
+        },
+        "platform_inference_calls_nonnegative": {
+          "name": "platform_inference_calls_nonnegative",
+          "value": "\"platform_inference_calls\".\"cost_cents\" >= 0 and \"platform_inference_calls\".\"input_tokens\" >= 0 and \"platform_inference_calls\".\"cached_input_tokens\" >= 0 and \"platform_inference_calls\".\"output_tokens\" >= 0"
+        }
+      },
       "isRLSEnabled": false
     },
     "public.plugin_company_settings": {
