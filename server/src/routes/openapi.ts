@@ -1545,6 +1545,10 @@ const BOARD_ONLY_OPERATIONS = new Set([
   "POST /api/companies/{companyId}/automations/{automationId}/pause",
   "POST /api/companies/{companyId}/automations/{automationId}/resume",
   "DELETE /api/companies/{companyId}/automations/{automationId}",
+  // Connected apps in the consumer app need a signed-in person (assertBoard in routes/tool-access.ts).
+  "GET /api/companies/{companyId}/apps",
+  "POST /api/companies/{companyId}/apps/{slug}/connect",
+  "DELETE /api/companies/{companyId}/apps/{slug}",
   // Mission writes need a board member (boardScope with write in routes/missions.ts).
   "PUT /api/companies/{companyId}/mission-settings",
   "POST /api/companies/{companyId}/missions",
@@ -8045,6 +8049,69 @@ registry.registerPath({
   description: "Archives its routine. Needs the automation's owner or a team owner or admin.",
   request: { params: automationParams },
   responses: { 200: r.ok(automationView), 401: r.unauthorized, 403: r.forbidden, 404: r.notFound },
+});
+
+const consumerConnectField = z.object({
+  key: z.string(), label: z.string(), secret: z.boolean(), required: z.boolean(),
+  helperMd: z.string().optional(), placeholder: z.string().optional(),
+}).strict();
+const consumerAppView = z.object({
+  slug: z.string(),
+  name: z.string(),
+  description: z.string(),
+  categories: z.array(z.string()),
+  logoUrl: z.string(),
+  darkLogoUrl: z.string().nullable(),
+  featured: z.boolean(),
+  method: z.object({
+    methodKey: z.string(),
+    kind: z.enum(["oauth", "api_key", "none"]),
+    fields: z.array(consumerConnectField),
+    linkRequired: z.boolean(),
+  }).strict().nullable().describe("Null: not available on this instance yet (it needs an OAuth app the operator has not configured)"),
+  connection: z.object({ id: z.string(), needsAttention: z.boolean(), connectedAt: z.string() }).strict().nullable()
+    .describe("The workspace's shared connection, if any"),
+}).strict();
+const consumerAppParams = z.object({ companyId: z.string(), slug: z.string() });
+
+registry.registerPath({
+  method: "get",
+  path: "/api/companies/{companyId}/apps",
+  tags: ["tools"],
+  summary: "List apps to connect from the consumer app",
+  description: "Every app with the one way the consumer app connects it, and the workspace's shared connection. canManage: whether you can connect and remove apps (team owners and admins).",
+  request: { params: z.object({ companyId: z.string() }) },
+  responses: { 200: r.ok(z.object({ canManage: z.boolean(), apps: z.array(consumerAppView) }).strict()), 401: r.unauthorized, 403: r.forbidden },
+});
+
+registry.registerPath({
+  method: "post",
+  path: "/api/companies/{companyId}/apps/{slug}/connect",
+  tags: ["tools"],
+  summary: "Connect an app as the workspace's shared account",
+  description: "Needs a team owner or admin. For a sign-in app, answers { status: authorize, authorizeUrl } to open in a popup; the callback posts the outcome back to the consumer app. For a key or URL app, connects at once and answers { status: connected, app }. Every agent is offered the app with its recommended defaults. Refused with 422 app_not_available or app_fields_missing, and 409 app_already_connected.",
+  request: {
+    params: consumerAppParams,
+    body: { content: { "application/json": { schema: z.object({
+      credentialValues: z.record(z.string(), z.string()).optional(),
+      link: z.string().optional(),
+    }).strict() } } },
+  },
+  responses: {
+    200: r.ok(z.object({ status: z.literal("authorize"), authorizeUrl: z.string(), connectionId: z.string() }).strict()),
+    201: r.ok(z.object({ status: z.literal("connected"), app: consumerAppView }).strict()),
+    401: r.unauthorized, 403: r.forbidden, 404: r.notFound, 409: r.conflict, 422: r.unprocessable,
+  },
+});
+
+registry.registerPath({
+  method: "delete",
+  path: "/api/companies/{companyId}/apps/{slug}",
+  tags: ["tools"],
+  summary: "Remove an app's shared connection",
+  description: "Needs a team owner or admin. Archives the connection; agents lose the app at once.",
+  request: { params: consumerAppParams },
+  responses: { 200: r.ok(consumerAppView), 401: r.unauthorized, 403: r.forbidden, 404: r.notFound },
 });
 
 const creditOrderView = z.object({

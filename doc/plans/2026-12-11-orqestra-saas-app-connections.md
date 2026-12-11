@@ -115,10 +115,16 @@ name, logo, category, `method` (`oauth` / `api_key` / `none` / `null`),
   - Both finish at once.
 - `DELETE /companies/:id/apps/:slug` (owner or admin): archives the
   connection.
-- The OAuth state carries `returnMode` and `returnOrigin`. The callback checks
-  the origin against the instance's own consumer origin. It then finishes with
-  the defaults (decision 5) and renders the existing `postMessage` page instead
-  of the admin redirect.
+- The OAuth state already stores `returnTo`, the server-derived origin of the
+  request that started sign-in. When its host is one of the consumer app's
+  configured host names (`PAPERCLIP_WEB_HOSTNAMES`), the direct, cloud
+  connector and Vercel callbacks answer with the existing `postMessage` page
+  (fallback `/settings/apps`) instead of the admin redirect, on success and on
+  failure. No schema change.
+- Before sign-in the connection gets a company-wide install. Without it the
+  callback deliberately leaves a remote MCP app with no agents; with it, the
+  callback finishes for every agent with the recommended defaults
+  (decision 5). A key or URL connection is finished the same way at once.
 - All three are logged to the activity log. Reconnecting uses the existing
   `reconnectConnectionId`.
 
@@ -196,8 +202,17 @@ explains how consumer connections are made.
   run's lifetime. It is already written to a private temporary directory and
   removed afterwards; the slice adds a test for the removal.
 - **Popup and origins.** Popups can be blocked, and the consumer and admin apps
-  may be on different hosts. The origin check must use the instance's
-  configured consumer origin, never one taken from the request.
+  may be on different hosts. The origin check uses the configured consumer
+  host names, never one taken from the request body.
+- **Which host the callback lands on.** With a public base URL configured
+  (`PAPERCLIP_AUTH_PUBLIC_BASE_URL`), every sign-in returns to that host, and
+  the callback needs the person's session there. A deployment where the
+  consumer and admin apps are on different hosts must set it to the consumer
+  host (or share the session cookie). Without one (as in local development),
+  the callback returns to the host that started sign-in.
+- **Ask-first tools.** The recommended defaults can mark risky tools "ask
+  first". An unattended automation calling one waits for an approval the
+  consumer app cannot show yet. Slice 4 checks how often this happens.
 - **Shared accounts.** Every automation in a team acts as the one shared
   account. That is the decision; per-person accounts can be added later through
   `user` grants without changing the stored data.
