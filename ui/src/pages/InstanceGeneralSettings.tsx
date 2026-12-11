@@ -17,6 +17,7 @@ import { ModeBadge } from "@/components/access/ModeBadge";
 import { OpenRouterPriceListSettings } from "@/components/OpenRouterPriceListSettings";
 import { CreditsSettingsSection } from "@/components/CreditsSettings";
 import { ChatSettingsSection } from "@/components/ChatSettings";
+import { AutomationsSettingsSection } from "@/components/AutomationsSettings";
 import { BillingSettingsSection } from "@/components/BillingSettings";
 import { Button } from "../components/ui/button";
 import { useBreadcrumbs } from "../context/BreadcrumbContext";
@@ -99,6 +100,7 @@ export function InstanceGeneralSettings({ embedded = false }: { embedded?: boole
   const showSignupWorkspace = !hiddenSettings.has("instance.general.signup");
   const showCredits = !hiddenSettings.has("instance.general.credits");
   const showChat = !hiddenSettings.has("instance.general.chat");
+  const showAutomations = !hiddenSettings.has("instance.general.automations");
   const personalWorkspaces = generalQuery.data?.signup?.workspace === "personal";
   const teamsOn = personalWorkspaces && generalQuery.data?.signup?.teams === true;
   // `signup` is saved whole, so each toggle keeps the other keys.
@@ -446,6 +448,15 @@ export function InstanceGeneralSettings({ embedded = false }: { embedded?: boole
           override={generalQuery.data?.chat}
           creditsEnabled={generalQuery.data?.credits?.enabled === true}
           onChange={(chat) => updateGeneralMutation.mutate({ chat })}
+          saving={updateGeneralMutation.isPending}
+          error={actionError}
+        />
+      )}
+
+      {showAutomations && (
+        <AutomationsSettingsSection
+          override={generalQuery.data?.automations}
+          onChange={(automations) => updateGeneralMutation.mutate({ automations })}
           saving={updateGeneralMutation.isPending}
           error={actionError}
         />
