@@ -22,7 +22,7 @@ Credits are off by default. An instance admin turns them on in the admin app, un
 | `minimumToStartCredits` | `5` | Credits that work needs before it starts, when it has no estimate of its own. |
 | `runCeilingCredits` | `2000` | The most one run may spend on Orqestra's key. It guards against a runaway loop. |
 | `ownKeyFee.runCredits` | `2` | The fee for each agent run on the workspace's own key. |
-| `ownKeyFee.chatReplyCredits` | `1` | Reserved for a later chat-reply fee. Not charged yet. |
+| `ownKeyFee.chatReplyCredits` | `1` | The fee for each chat reply on the workspace's own key. |
 | `platformModels` | `[]` | The models allowed on Orqestra's key, as `openrouter/<model>`. The first priced one is the default. |
 
 Orqestra's key is not a setting. The server reads it from
@@ -56,10 +56,36 @@ team, in either direction. A deleted team keeps its balance; nothing is refunded
   - Agent runs reach OpenRouter through a metered proxy on the server. The run gets a
     short-lived token, never the key. The proxy's record of the calls is the run's cost.
   - Quick replies on a personal workspace also use Orqestra's key.
+  - Chat replies (see below) write a cost row with `usage_kind = chat` and no agent.
 - **The workspace's own key.** Costs are recorded with `paid_by = workspace`, so the
   person sees what OpenRouter bills. No usage is charged. Each run that reached the
-  model is charged `ownKeyFee.runCredits` once.
+  model is charged `ownKeyFee.runCredits` once, and each chat reply
+  `ownKeyFee.chatReplyCredits` (ledger key `fee:chat:<messageId>`).
 - **Subscriptions and other connections** are never charged.
+
+## Chat with the Designer
+
+The consumer app's Chat page sends each message straight to the model and streams
+the reply back; it is not an agent run. Each conversation belongs to the person who
+started it (`designer_conversations`, `designer_messages`). The instance general
+setting `chat` controls it:
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `enabled` | absent | On or off. Absent: on whenever credits are on. |
+| `model` | absent | OpenRouter model id. Absent: the first priced model in `platformModels`. |
+| `maxReplyTokens` | `2000` | The longest reply. |
+| `historyMessages` | `40` | Earlier messages sent with each reply. |
+
+- **Which key.** The workspace's own key when it has one, otherwise Orqestra's key.
+  With neither, chat is unavailable (`chat_no_model_key`).
+- **The check before a reply.** On Orqestra's key, the reply's worst case (the input,
+  estimated at three characters a token, plus `maxReplyTokens`) must fit the balance
+  less held work. On the own key, the balance must cover the chat reply fee. Either
+  way, a refusal is `402 credits_exhausted` and nothing is stored.
+- **What is charged.** What the model reports using, whether the reply finished,
+  failed or was stopped. Replies running at the same time in different conversations
+  are not held against each other, so a balance can go slightly below zero.
 
 ## Which key a run uses
 
@@ -102,6 +128,11 @@ Until payments exist, people who run out are told to ask their administrator.
 | `POST /companies/:id/credits/adjustments` | instance admins | `{ amountCredits, note }`. |
 | `GET /companies/:id/model-key` | members | The workspace's own key, its state and the run fee. |
 | `GET /instance/workspaces` | instance admins | Every workspace: kind, owner, balance, request count. |
+| `GET /companies/:id/chat/status` | members | Whether chat can be used, and which key replies use. |
+| `GET/POST /companies/:id/chat/conversations` | members | Your conversations, newest first; start one. |
+| `GET/PATCH/DELETE /companies/:id/chat/conversations/:cid` | the person who started it | Messages with their credits; rename; delete. |
+| `POST /companies/:id/chat/conversations/:cid/messages` | the person who started it | `{ content, clientRequestId }`; answers with a Server-Sent Events stream. |
+| `POST /companies/:id/chat/conversations/:cid/messages/:mid/stop` | the person who started it | Stops a reply still streaming on this server process. |
 
 Adding and removing the own key use the AI connection routes:
 `POST /companies/:id/ai-connections` and `DELETE /tool-connections/:connectionId`.
