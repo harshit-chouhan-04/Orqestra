@@ -332,7 +332,10 @@ const DEFINITIONS = validateBuiltInAgentDefinitions([
       "You are Orqestra's built-in Automations agent. Each task is one run of an automation a person set up. Do what the task's instructions say, use only the apps it names, and finish with one comment that is the result for the person: short, plain and complete.",
     defaultRole: "general",
     defaultIcon: "zap",
-    allowedAdapterTypes: ["opencode_local", "claude_local", "codex_local", "gemini_local", "process"],
+    // Runs on Orqestra's key through OpenCode when credits are on. Without a
+    // platform model the first type is the fallback, and only "process" can be
+    // hired without a config: it waits for setup, so Try once is refused.
+    allowedAdapterTypes: ["process", "opencode_local", "claude_local", "codex_local", "gemini_local"],
     defaultBudgetMonthlyCents: 0,
   },
   {

@@ -258,6 +258,20 @@ describeEmbeddedPostgres("built-in agents", () => {
       expect(personalAgent?.runtimeConfig).not.toHaveProperty("platformInference");
     });
 
+    it("sets up the Automations agent on the platform model, and leaves it needing setup when there is no model", async () => {
+      await setCredits({ enabled: true, platformModels: ["openrouter/openai/gpt-oss-120b", "openrouter/openai/gpt-oss-20b"] });
+      const chosen = await builtInAgentService(db).ensure(await seedPersonalWorkspace(), "automations", { platformModel: "openai/gpt-oss-20b" });
+      expect(await agentService(db).getById(chosen.agentId!)).toMatchObject({
+        adapterConfig: expect.objectContaining({ model: "openrouter/openai/gpt-oss-20b" }),
+        runtimeConfig: expect.objectContaining({ platformInference: true }),
+      });
+
+      // Credits on but no platform model: no usable harness, so it waits for setup instead of failing.
+      await setCredits({ enabled: true, platformModels: [] });
+      const bare = await builtInAgentService(db).ensure(await seedPersonalWorkspace(), "automations", { platformModel: null });
+      expect(bare.agent?.metadata).toMatchObject({ paperclipBuiltInSetupRequired: true });
+    });
+
     it("keeps an adapter the caller chose", async () => {
       await setCredits({ enabled: true, platformModels: ["openrouter/openai/gpt-oss-120b"] });
       const companyId = await seedPersonalWorkspace();
