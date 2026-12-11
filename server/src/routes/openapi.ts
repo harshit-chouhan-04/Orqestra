@@ -1435,6 +1435,8 @@ const AGENT_SETUP_TOKEN_OPERATIONS = new Set([
 ]);
 
 const PUBLIC_OPERATIONS = new Set([
+  // The payment provider calls this; its signature over the raw body is the only proof (routes/billing.ts).
+  "POST /api/payments/webhooks/{provider}",
   // The sign-in pages ask which buttons to show; the answer names no secrets.
   "GET /api/auth/sign-in-options",
   "GET /api/agent-avatars/{version}/{palette}/{file}",
@@ -1517,6 +1519,14 @@ const BOARD_ONLY_OPERATIONS = new Set([
   "POST /api/me/workspaces/{companyId}/members/{memberId}/remove",
   "POST /api/me/workspaces/{companyId}/leave",
   "POST /api/me/workspaces/{companyId}/delete",
+  // Buying credits needs a signed-in person (signedInUserId in routes/billing.ts).
+  "GET /api/companies/{companyId}/credits/packs",
+  "GET /api/companies/{companyId}/credits/orders",
+  "POST /api/companies/{companyId}/credits/orders",
+  "GET /api/companies/{companyId}/credits/orders/{orderId}",
+  "POST /api/companies/{companyId}/credits/subscriptions",
+  "GET /api/companies/{companyId}/credits/subscriptions/{subscriptionId}",
+  "POST /api/companies/{companyId}/credits/subscriptions/{subscriptionId}/cancel",
   // Mission writes need a board member (boardScope with write in routes/missions.ts).
   "PUT /api/companies/{companyId}/mission-settings",
   "POST /api/companies/{companyId}/missions",
@@ -1708,6 +1718,12 @@ const BOARD_ONLY_OPERATIONS = new Set([
 ]);
 
 const INSTANCE_ADMIN_OPERATIONS = new Set([
+  // Payment provider status and orders across workspaces (assertInstanceAdmin in routes/billing.ts).
+  "GET /api/instance/billing",
+  "GET /api/instance/credit-orders",
+  "GET /api/instance/credit-subscriptions",
+  "POST /api/instance/credit-orders/{orderId}/refund",
+  "GET /api/instance/payment-events/flagged",
   // Adding or removing a workspace's credits (assertInstanceAdmin in routes/credits.ts).
   "POST /api/companies/{companyId}/credits/adjustments",
   // Every workspace, for the admin app's home (assertInstanceAdmin in routes/instance-workspaces.ts).
@@ -7822,6 +7838,197 @@ registry.registerPath({
 });
 
 const creditAmountMicro = z.string().regex(/^-?\d+$/).describe("Millionths of a credit, as a decimal string");
+
+const creditOrderView = z.object({
+  orderId: z.string(),
+  status: z.enum(["created", "paid", "failed", "refund_pending", "refunded", "partly_refunded"]),
+  packId: z.string(),
+  packName: z.string(),
+  credits: z.number(),
+  amountMinor: z.number(),
+  currency: z.enum(["INR"]),
+  createdAt: z.string(),
+  paidAt: z.string().nullable(),
+}).strict();
+const creditPack = z.object({ id: z.string(), name: z.string(), priceMinor: z.number(), credits: z.number() }).strict();
+const creditPlan = creditPack.extend({ providerPlanId: z.string() }).strict();
+const creditSubscriptionView = z.object({
+  subscriptionId: z.string(),
+  status: z.enum(["created", "active", "halted", "cancelled", "completed"]),
+  planId: z.string(),
+  planName: z.string(),
+  credits: z.number(),
+  amountMinor: z.number(),
+  currency: z.enum(["INR"]),
+  currentPeriodEnd: z.string().nullable(),
+  cancelAtPeriodEnd: z.boolean(),
+  createdAt: z.string(),
+}).strict();
+
+registry.registerPath({
+  method: "get",
+  path: "/api/companies/{companyId}/credits/packs",
+  tags: ["credits"],
+  summary: "List the credit packs and monthly plans this person may buy here",
+  description: "available is false when no payment provider is configured, credits are off or no packs or plans are set. canBuy is false for a team member who is not an owner or admin. subscription is the workspace's running monthly plan, or null. 404 for a workspace that is not the caller's personal workspace or team.",
+  request: { params: z.object({ companyId: z.string() }) },
+  responses: {
+    200: r.ok(z.object({
+      available: z.boolean(), canBuy: z.boolean(), currency: z.enum(["INR"]), packs: z.array(creditPack), plans: z.array(creditPlan),
+      subscription: creditSubscriptionView.nullable(),
+    }).strict()),
+    401: r.unauthorized, 403: r.forbidden, 404: r.notFound,
+  },
+});
+
+registry.registerPath({
+  method: "post",
+  path: "/api/companies/{companyId}/credits/orders",
+  tags: ["credits"],
+  summary: "Start buying a credit pack",
+  description: "Creates an order with the payment provider and returns what its checkout needs. Adds no credits: only the provider's signed webhook does. 403 team_role_required for a team member who is not an owner or admin; 503 payments_unavailable without a provider; 502 provider_error when the provider refuses. Logged as company.credits.order_created.",
+  request: { params: z.object({ companyId: z.string() }), body: jsonBody(z.object({ packId: z.string() }).strict()) },
+  responses: {
+    201: r.ok(z.object({
+      orderId: z.string(), provider: z.string(), providerOrderId: z.string(), publicKey: z.string(),
+      amountMinor: z.number(), currency: z.enum(["INR"]), credits: z.number(), packName: z.string(),
+    }).strict()),
+    400: r.badRequest, 401: r.unauthorized, 403: r.forbidden, 404: r.notFound, 502: r.badRequest, 503: r.badRequest,
+  },
+});
+
+registry.registerPath({
+  method: "get",
+  path: "/api/companies/{companyId}/credits/orders",
+  tags: ["credits"],
+  summary: "The workspace's recent credit orders",
+  request: { params: z.object({ companyId: z.string() }) },
+  responses: { 200: r.ok(z.object({ orders: z.array(creditOrderView) }).strict()), 401: r.unauthorized, 403: r.forbidden, 404: r.notFound },
+});
+
+registry.registerPath({
+  method: "get",
+  path: "/api/companies/{companyId}/credits/orders/{orderId}",
+  tags: ["credits"],
+  summary: "One credit order, for the page waiting on its payment",
+  request: { params: z.object({ companyId: z.string(), orderId: z.string() }) },
+  responses: { 200: r.ok(creditOrderView), 401: r.unauthorized, 403: r.forbidden, 404: r.notFound },
+});
+
+registry.registerPath({
+  method: "post",
+  path: "/api/companies/{companyId}/credits/subscriptions",
+  tags: ["credits"],
+  summary: "Start a monthly credit plan",
+  description: "Creates a subscription with the payment provider and returns what its checkout needs. Adds no credits: each monthly charge's signed webhook adds the plan's credits once. 403 team_role_required for a team member who is not an owner or admin; 409 plan_active when the workspace already has a running plan; 503 payments_unavailable without a provider; 502 provider_error when the provider refuses. Logged as company.credits.plan_started.",
+  request: { params: z.object({ companyId: z.string() }), body: jsonBody(z.object({ planId: z.string() }).strict()) },
+  responses: {
+    201: r.ok(z.object({
+      subscriptionId: z.string(), provider: z.string(), providerSubscriptionId: z.string(), publicKey: z.string(),
+      amountMinor: z.number(), currency: z.enum(["INR"]), credits: z.number(), planName: z.string(),
+    }).strict()),
+    400: r.badRequest, 401: r.unauthorized, 403: r.forbidden, 404: r.notFound, 409: r.conflict, 502: r.badRequest, 503: r.badRequest,
+  },
+});
+
+registry.registerPath({
+  method: "get",
+  path: "/api/companies/{companyId}/credits/subscriptions/{subscriptionId}",
+  tags: ["credits"],
+  summary: "One monthly plan, for the page waiting on its first charge",
+  request: { params: z.object({ companyId: z.string(), subscriptionId: z.string() }) },
+  responses: { 200: r.ok(creditSubscriptionView), 401: r.unauthorized, 403: r.forbidden, 404: r.notFound },
+});
+
+registry.registerPath({
+  method: "post",
+  path: "/api/companies/{companyId}/credits/subscriptions/{subscriptionId}/cancel",
+  tags: ["credits"],
+  summary: "Cancel a monthly plan at the end of the current month",
+  description: "The plan stops renewing; credits already added stay. Personal owner, or a team owner or admin. 409 plan_not_active for a plan that is not running. Logged as company.credits.plan_cancelled.",
+  request: { params: z.object({ companyId: z.string(), subscriptionId: z.string() }) },
+  responses: { 200: r.ok(creditSubscriptionView), 401: r.unauthorized, 403: r.forbidden, 404: r.notFound, 409: r.conflict, 502: r.badRequest, 503: r.badRequest },
+});
+
+registry.registerPath({
+  method: "post",
+  path: "/api/instance/credit-orders/{orderId}/refund",
+  tags: ["credits"],
+  summary: "Refund all or part of a paid credit order",
+  description: "Instance admins only. Asks the payment provider to refund amountMinor (default: what is left) and marks the order refund_pending. Changes no credits: the provider's signed refund webhook removes the refunded share. 409 refund_pending or not_paid; 400 refund_too_large; 502 provider_error. Logged as company.credits.refund_requested with the note.",
+  request: {
+    params: z.object({ orderId: z.string() }),
+    body: jsonBody(z.object({ amountMinor: z.number().int().positive().optional(), note: z.string() }).strict()),
+  },
+  responses: { 200: r.ok(creditOrderView), 400: r.badRequest, 401: r.unauthorized, 403: r.forbidden, 404: r.notFound, 409: r.conflict, 502: r.badRequest, 503: r.badRequest },
+});
+
+registry.registerPath({
+  method: "get",
+  path: "/api/instance/payment-events/flagged",
+  tags: ["credits"],
+  summary: "Payment events that need an admin",
+  description: "Instance admins only. The newest 100 provider events whose outcome is amount_mismatch, unmatched_refund or refund_failed.",
+  responses: {
+    200: r.ok(z.object({ events: z.array(z.object({
+      id: z.string(), provider: z.string(), providerEventId: z.string(), type: z.string(),
+      outcome: z.enum(["amount_mismatch", "unmatched_refund", "refund_failed"]),
+      companyId: z.string().nullable(), companyName: z.string().nullable(), orderId: z.string().nullable(),
+      subscriptionId: z.string().nullable(), receivedAt: z.string(),
+    }).strict()) }).strict()),
+    401: r.unauthorized, 403: r.forbidden,
+  },
+});
+
+registry.registerPath({
+  method: "get",
+  path: "/api/instance/credit-subscriptions",
+  tags: ["credits"],
+  summary: "Recent monthly plans across workspaces",
+  description: "Instance admins only. The newest 200 plans, with each one's workspace name and the buyer's email.",
+  responses: {
+    200: r.ok(z.object({ subscriptions: z.array(creditSubscriptionView.extend({
+      companyId: z.string(), companyName: z.string(), buyerEmail: z.string().nullable(),
+    }).strict()) }).strict()),
+    401: r.unauthorized, 403: r.forbidden,
+  },
+});
+
+registry.registerPath({
+  method: "get",
+  path: "/api/instance/billing",
+  tags: ["credits"],
+  summary: "Whether a payment provider is configured",
+  description: "Instance admins only. provider is the provider's name, or null when the deployment set none or its keys are missing.",
+  responses: { 200: r.ok(z.object({ provider: z.string().nullable() }).strict()), 401: r.unauthorized, 403: r.forbidden },
+});
+
+registry.registerPath({
+  method: "get",
+  path: "/api/instance/credit-orders",
+  tags: ["credits"],
+  summary: "Recent credit orders across workspaces",
+  description: "Instance admins only. The newest 200 orders, with each one's workspace name and the buyer's email.",
+  responses: {
+    200: r.ok(z.object({ orders: z.array(creditOrderView.extend({
+      companyId: z.string(), companyName: z.string(), buyerEmail: z.string().nullable(), refundedMinor: z.number(),
+    }).strict()) }).strict()),
+    401: r.unauthorized, 403: r.forbidden,
+  },
+});
+
+registry.registerPath({
+  method: "post",
+  path: "/api/payments/webhooks/{provider}",
+  tags: ["credits"],
+  summary: "Payment provider webhook",
+  description: "Called by the payment provider. 401 unless the provider's signature over the raw body is valid. Each event is stored once by the provider's event id; a payment adds the order's credits once (purchase), a refund removes the refunded share (refund). Answers 200 with the outcome for every verified event.",
+  request: { params: z.object({ provider: z.string() }), body: jsonBody(z.record(z.string(), z.unknown())) },
+  responses: {
+    200: r.ok(z.object({ received: z.literal(true), outcome: z.enum(["credited", "refunded", "failed", "ignored", "no_order", "amount_mismatch", "duplicate"]) }).strict()),
+    400: r.badRequest, 401: r.unauthorized, 404: r.notFound,
+  },
+});
 
 registry.registerPath({
   method: "get",

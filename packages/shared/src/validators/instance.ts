@@ -12,6 +12,7 @@ import { missionSettingsOverrideSchema } from "../missions.js";
 import { openRouterPricingSettingsOverrideSchema } from "../model-prices.js";
 import { signupSettingsOverrideSchema } from "../signup.js";
 import { creditsSettingsOverrideSchema } from "../credits.js";
+import { billingSettingsOverrideSchema } from "../billing.js";
 
 function presetSchema<T extends readonly number[]>(presets: T, label: string) {
   return z.number().refine(
@@ -43,6 +44,8 @@ export const instanceGeneralSettingsSchema = z.object({
   signup: signupSettingsOverrideSchema.optional(),
   // Workspace credits. Absent = off (today). See credits.ts.
   credits: creditsSettingsOverrideSchema.optional(),
+  // Credit packs people can buy. Absent = none. See billing.ts.
+  billing: billingSettingsOverrideSchema.optional(),
 }).strict();
 
 export const patchInstanceGeneralSettingsSchema = z

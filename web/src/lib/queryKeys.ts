@@ -14,6 +14,8 @@ export const queryKeys = {
     summary: (companyId: string) => ["credits", companyId, "summary"] as const,
     ledger: (companyId: string) => ["credits", companyId, "ledger"] as const,
     modelKey: (companyId: string) => ["credits", companyId, "model-key"] as const,
+    packs: (companyId: string) => ["credits", companyId, "packs"] as const,
+    order: (companyId: string, orderId: string) => ["credits", companyId, "order", orderId] as const,
   },
   instance: {
     experimentalSettings: ["instance", "experimental-settings"] as const,
