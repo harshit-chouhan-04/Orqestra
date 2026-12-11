@@ -1,15 +1,22 @@
 # Missions
 
-A mission turns one prompt into a plan the board approves (M1), and then runs it (M2):
+A mission turns one prompt into a plan the board approves (M1), runs it (M2),
+and changes course after launch (M3):
 
 prompt → brief → capability snapshot → workforce proposal → validated task graph → cost estimate → approval
 → launch → staffing → tasks → execution → report.
+
+In M3 a failed check sends its work back for rework, the board can ask a
+running or stopped mission for changes (the Strategist revises the plan, the
+board approves and applies it), and a completed mission can get follow-up
+rounds in the same project.
 
 Approving a plan spends nothing. Work starts only when the board launches the
 mission with an execution budget. Missions are an experimental feature behind
 `enableMissions` (Instance settings → Experimental). The code and its tests are
 the source of truth; see `doc/plans/2026-12-07-orqestra-missions-m1.md` and
-`doc/plans/2026-12-08-orqestra-missions-m2.md` for the decisions behind it.
+`doc/plans/2026-12-08-orqestra-missions-m2.md` and
+`doc/plans/2026-12-08-orqestra-missions-m3.md` for the decisions behind it.
 
 ## Where it lives
 
@@ -221,8 +228,9 @@ plan approval are answered inline through `AttentionInteractionResolver`), its
 project (files with Open and Download). Nothing here is new backend behavior:
 
 - A request cannot take attachments yet; the request box has no file control.
-- "Ask for changes" starts a new request with a constraint that names the
-  earlier one. Finished work is never reworked in place.
+- "Ask for changes" sends a change request while work runs or is stopped, and
+  starts a follow-up round of the request once it is done (see "Board pages for
+  M3"). Finished steps are never changed in place.
 - Drafts live in the browser (`localStorage`), and the UI says so.
 - The list API carries only the phase, so My Work reads each unfinished
   request (at most 30) for its status, progress and cost.
@@ -252,7 +260,17 @@ step task. It is validated against the schemas and the mission rules. A rejected
 proposal returns `422` with its `issues`. If the same run sends the same accepted
 proposal again, it gets the first answer back.
 
-## Not in M2
+## Not built yet
+
+M3 does not cover:
+
+- Rework of work whose downstream tasks already started; the mission stops for
+  a person (`rework_used_downstream`).
+- Stopping running work during a re-plan, or dropping a change request to go
+  back to the old plan; Retry revises again and Cancel ends the mission.
+- Changing a hired agent's model or adapter.
+
+Still not in M2 or M3:
 
 - Generic plan decomposition. `POST /issues/:id/accepted-plan-decompositions`
   refuses a mission root task with `409 mission_plan_decomposition_managed`; the

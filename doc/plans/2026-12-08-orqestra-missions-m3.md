@@ -3,7 +3,8 @@
 Status: decisions approved by the board on 2026-12-08. Phase 0 spikes done on
 2026-12-11 on branch `orqestra/missions-m3` (see "Phase 0 results"). Slices 2
 (rework), 3 (change requests and revisions), 4 (follow-up rounds), 5
-(Strategist protocol) and 6 (UI) are built; see "Implementation notes".
+(Strategist protocol), 6 (UI) and 7 (docs and e2e) are built; see
+"Implementation notes".
 Builds on M1 (`doc/plans/2026-12-07-orqestra-missions-m1.md`) and M2
 (`doc/plans/2026-12-08-orqestra-missions-m2.md`), both merged to `master`.
 
@@ -289,6 +290,12 @@ Found or decided while building M3. Each is covered by
   plan's estimate minus the running plan's (`revision.extraCents`) without a new
   column. It is null unless both estimates are complete. Launch suggests the
   current budget plus the extra high bound (`suggestedRevisionBudgetCents`).
+- **Slice 7: the e2e stubs the mission.** An e2e server cannot produce a
+  launched mission (that needs the Strategist's runs and a staffed team), and
+  its database is private to the server. `tests/e2e/missions-changes.spec.ts`
+  uses a real company and page and stubs the mission endpoints with a mission
+  stopped after its rework rounds; it checks the browser journey and the
+  request body. The server side is covered by `missions-m3.test.ts`.
 - **Slice 6: rework in the view.** A check's rework round is stored on the
   check node. The view also gives it to the steps the check verifies, because
   that is the work a person sees being redone.
