@@ -228,6 +228,12 @@ The Strategist works a step through its run-scoped agent token:
 2. `POST /api/missions/:id/brief-proposals` or `/plan-proposals`, sending
    `X-Paperclip-Run-Id`.
 
+A `replan` step submits the whole revised plan to `/plan-proposals`, not a
+diff. The Strategist's instructions
+(`server/src/built-ins/agents/strategist/AGENTS.md`) and the step task's text
+spell out the revision rules (keep frozen nodes and staffed roles) and how to
+build on a follow-up round's `parent` block.
+
 A proposal is accepted only from the Strategist, during a live run on the current
 step task. It is validated against the schemas and the mission rules. A rejected
 proposal returns `422` with its `issues`. If the same run sends the same accepted

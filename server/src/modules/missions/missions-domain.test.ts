@@ -14,6 +14,7 @@ import { describeEstimate, estimateMission } from "./domain/estimator.js";
 import { diffPlans, isFrozen, type PlanShape } from "./domain/revision.js";
 import { canRequestChanges, decideMission, MISSION_MAX_STEP_ATTEMPTS, MISSION_STAFFING_RECHECK_MS, type MissionExecutionFacts, type MissionFacts } from "./domain/state-machine.js";
 import { copyCredentialEnv, nodeIssueDescription, orderNodes, renderMissionReport, roleInstructions } from "./domain/execution.js";
+import { stepIssueDescription } from "./domain/step-instructions.js";
 import { isModelPriced, priceResolvedModel } from "./adapters/pricing.js";
 import { resetOpenRouterPricesForTests, setOpenRouterPricesForTests } from "../../services/openrouter-prices.js";
 import { canonicalJson, extractMissionData, renderBriefDocument, renderPlanDocument } from "./domain/render.js";
@@ -779,5 +780,23 @@ describe("document rendering", () => {
     expect(body).toContain("Nothing is hired or executed");
     expect(body).toContain("Partial estimate (priced portion only)");
     expect(extractMissionData(body)?.kind).toBe("plan");
+  });
+});
+
+describe("Strategist step instructions (M3)", () => {
+  it("tells a replan step to keep frozen work and staffed roles, and to submit a whole plan", () => {
+    const text = stepIssueDescription({ missionId: "m1", step: "replan", stepSequence: 4 });
+    expect(text).toContain("/api/missions/m1/plan-proposals");
+    expect(text).toContain("\"stepSequence\": 4");
+    expect(text).toMatch(/`frozen` node exactly as it is/);
+    expect(text).toContain("staffedRoleKeys");
+    expect(text).toContain("graph schema");
+  });
+
+  it("leaves the revision rules out of a first plan step, and points every step at a follow-up's parent", () => {
+    const plan = stepIssueDescription({ missionId: "m1", step: "plan", stepSequence: 2 });
+    expect(plan).not.toContain("staffedRoleKeys");
+    expect(plan).toContain("`parent` block");
+    expect(stepIssueDescription({ missionId: "m1", step: "brief", stepSequence: 1 })).toContain("/api/missions/m1/brief-proposals");
   });
 });
