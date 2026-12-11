@@ -1,6 +1,8 @@
 # Orqestra Missions M3: iterate on results
 
-Status: decisions approved by the board on 2026-12-08. No code yet.
+Status: decisions approved by the board on 2026-12-08. Phase 0 spikes done on
+2026-12-11 on branch `orqestra/missions-m3` (see "Phase 0 results"); no mission
+behavior yet.
 Builds on M1 (`doc/plans/2026-12-07-orqestra-missions-m1.md`) and M2
 (`doc/plans/2026-12-08-orqestra-missions-m2.md`), both merged to `master`.
 
@@ -170,6 +172,47 @@ embedded Postgres. A failed spike changes the decision before any code.
 | S12 change blockers on an open task | Does `issueService.update` with `blockedByIssueIds` replace the edges, refuse cycles, and keep the dependency wake? | 11 |
 | S13 a second budget on one project | Does a second raise of the lifetime project policy pause and resume correctly, and does a spend baseline give per-round spend? | 15 |
 | S14 frozen nodes under load | While a revision is planned, can a node start between the validator and apply? Measure that the apply check (decision 10) catches it. | 10 |
+
+## Phase 0 results
+
+All five spikes pass (`server/src/__tests__/missions-m3-spikes.test.ts`). No
+decision changes. One decision gets a stricter rule.
+
+- **S10 holds decision 1.** `issueService.update` sets a `done` task back to
+  `todo` and clears `completedAt`. It keeps `startedAt`. The mission's existing
+  wake path (`queueIssueAssignmentWakeup`) sets no idempotency key, so each
+  round wakes the assignee. While the work is open, the check stays `blocked`
+  and is not woken. When the work is `done` again, the check is wakeable again,
+  and the dependency backstop wakes it in each round.
+- **S11 holds decision 1.** The port `verificationFailureNote` reads the
+  latest comment by the check's assignee with `origin = comment`, not deleted,
+  created at or after the check's `startedAt`. It ignores older notes and other
+  authors. Each checkout sets `startedAt` again, so a later round reads its own
+  reason.
+- **S12 holds decision 11.** `issueService.update` with `blockedByIssueIds`
+  replaces the edges and refuses a cycle. The task then wakes for its new
+  blockers only, and only when all of them are `done`. Title, description,
+  assignee and blockers change in one update.
+- **S13 holds decision 15.** A second and a third raise of the project's
+  lifetime hard stop (`upsertPolicy`) each resume the project, and the project
+  stops again at the new cap. The baseline is `computeObservedSpend(...).totalExact`
+  at create time. Round spend is the observed spend minus the baseline.
+- **S14 makes decision 10 stricter.** A node that is checked out after the
+  revision was planned has `startedAt` set, so the frozen set computed again
+  sees it. A check before the apply transaction is not enough: a checkout can
+  start between the check and the write. **Apply locks the issues of every node
+  that the revision changes or removes (`SELECT … FOR UPDATE`) inside its
+  transaction, and computes the frozen set again under that lock.** A checkout
+  that arrives during apply waits for the lock, then gets a 409 when apply
+  retired the node.
+
+Open items:
+
+- The backstop was tested with a fake `enqueueWakeup`. Its de-duplication
+  against wake requests stored by a real heartbeat is not covered; slice 2
+  covers it with the heartbeat's own queue.
+- The live end-to-end run ("Before Phase 0") is still to do. It needs a model
+  key. It runs before slice 2 changes the execution path.
 
 ## Slices
 
