@@ -169,6 +169,7 @@ function bindPorts(db: Db, publications: ActivityPublication[] | undefined): Mis
     acceptedProposal: (missionId, seq) => store.acceptedProposal(missionId, seq) as never,
     latestAcceptedProposal: (missionId, step) => store.latestAccepted(missionId, step) as never,
     latestRejectedProposal: (missionId, seq) => store.latestRejection(missionId, seq) as never,
+    proposalForRevision: (missionId, revisionId) => store.proposalForRevision(missionId, revisionId) as never,
     companySettings: (companyId) => store.companySettings(companyId) as Promise<{ settings: MissionSettingsOverride; version: number }>,
     putCompanySettings: (companyId, settings, version, userId, now) => store.putCompanySettings(companyId, settings as Record<string, unknown>, version, userId, now),
     dueMissions: (now, limit) => store.due(now, limit),
@@ -443,6 +444,25 @@ function bindPorts(db: Db, publications: ActivityPublication[] | undefined): Mis
     insertMissionRoles: (rows) => store.insertRoles(rows),
     updateMissionRole: (id, fromStatus, patch, now, updatedBefore) => store.updateRole(id, fromStatus, patch, now, updatedBefore),
     insertMissionNodes: (rows) => store.insertNodes(rows),
+    addRevisionNodes: (rows) => store.addRevisionNodes(rows),
+    reviseNode: (nodeId, patch) => store.reviseNode(nodeId, patch),
+    retireNode: (nodeId, now) => store.retireNode(nodeId, now),
+    async lockNodeIssues(companyId, issueIds) {
+      if (!issueIds.length) return [];
+      return db.select({ id: issues.id, status: issues.status, startedAt: issues.startedAt }).from(issues)
+        .where(and(eq(issues.companyId, companyId), inArray(issues.id, issueIds)))
+        .orderBy(issues.id).for("update");
+    },
+    async updateNodeIssue(companyId, issueId, revision) {
+      await issueService(db).update(issueId, {
+        title: revision.title,
+        description: revision.description,
+        assigneeAgentId: revision.assigneeAgentId,
+        blockedByIssueIds: revision.blockedByIssueIds,
+        ...(revision.status ? { status: revision.status } : {}),
+        companyGuard: companyId,
+      } as never, db);
+    },
     setNodeIssue: (nodeId, issueId) => store.setNodeIssue(nodeId, issueId),
     startReworkRound: (nodeId, round, now) => store.startReworkRound(nodeId, round, now),
     async verificationFailureNote(companyId, issueId) {
@@ -480,12 +500,12 @@ function bindPorts(db: Db, publications: ActivityPublication[] | undefined): Mis
       const rows = await db.select({
         id: missionNodes.id, nodeKey: missionNodes.nodeKey, kind: missionNodes.kind, roleKey: missionNodes.roleKey,
         position: missionNodes.position, issueId: missionNodes.issueId, reworkRound: missionNodes.reworkRound,
-        reworkRequestedAt: missionNodes.reworkRequestedAt,
+        reworkRequestedAt: missionNodes.reworkRequestedAt, addedInRevisionId: missionNodes.addedInRevisionId,
         title: issues.title, identifier: issues.identifier, status: issues.status, assigneeAgentId: issues.assigneeAgentId,
         startedAt: issues.startedAt, updatedAt: issues.updatedAt, openBlockers: blockers,
       }).from(missionNodes)
         .leftJoin(issues, and(eq(issues.id, missionNodes.issueId), eq(issues.companyId, missionNodes.companyId)))
-        .where(and(eq(missionNodes.companyId, companyId), eq(missionNodes.missionId, missionId)))
+        .where(and(eq(missionNodes.companyId, companyId), eq(missionNodes.missionId, missionId), isNull(missionNodes.retiredAt)))
         .orderBy(missionNodes.position);
       return rows.map((row) => ({ ...row, openBlockers: Number(row.openBlockers ?? 0) })) as MissionNodeState[];
     },

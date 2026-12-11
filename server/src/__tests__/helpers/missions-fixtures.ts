@@ -105,6 +105,8 @@ export function missionFixtures(db: Db) {
     }
     await db.update(missions).set({
       phase: "approved",
+      // The brief and plan proposals above were steps 1 and 2.
+      stepSequence: 2,
       planRevisionId: revisionId,
       approvedAt: new Date(),
       approvedByUserId: "local-board",

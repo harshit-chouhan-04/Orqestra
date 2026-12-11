@@ -24,6 +24,8 @@ export const MISSION_PHASES = [
   "approved",
   "staffing",
   "executing",
+  // M3: the Strategist revises the plan of a launched mission after a change request.
+  "replanning",
   "completed",
   "blocked",
   "paused",
@@ -43,6 +45,7 @@ export const MISSION_RESUME_PHASES = [
   "awaiting_approval",
   "staffing",
   "executing",
+  "replanning",
 ] as const satisfies readonly MissionPhase[];
 export type MissionResumePhase = (typeof MISSION_RESUME_PHASES)[number];
 
@@ -64,7 +67,8 @@ export const FEATURE_GATED_BUILT_IN_AGENT_KEYS: Readonly<Record<string, "enableM
   [MISSION_STRATEGIST_BUILT_IN_KEY]: "enableMissions",
 };
 
-export const MISSION_STEPS = ["brief", "plan"] as const;
+/** `replan` (M3) revises the plan of a launched mission; it records a plan proposal. */
+export const MISSION_STEPS = ["brief", "plan", "replan"] as const;
 export type MissionStep = (typeof MISSION_STEPS)[number];
 
 /** Why the Strategist cannot run a step yet. Each maps to one UI action. */
@@ -114,6 +118,8 @@ export const MISSION_STOP_CODES = [
   // M3: rework after a failed check.
   "rework_limit_reached",
   "rework_used_downstream",
+  // M3: a stale revision would go back to replanning, but the mission used its revisions.
+  "replan_limit",
 ] as const;
 export type MissionStopCode = (typeof MISSION_STOP_CODES)[number];
 
@@ -323,6 +329,7 @@ export const missionSettingsOverrideSchema = z.object({
   executionRunReservationCents: cents(1_000_000).optional(),
   stallTimeoutHours: z.number().int().min(1).max(24 * 60).optional(),
   maxReworkRounds: z.number().int().min(0).max(10).optional(),
+  maxReplans: z.number().int().min(0).max(20).optional(),
   requirePricedModelsForRoles: z.boolean().optional(),
   modelPreferences: missionModelPreferencesSchema.optional(),
 }).strict();
@@ -347,6 +354,8 @@ export interface MissionSettings {
   stallTimeoutHours: number;
   /** Times a failed check sends its work back before the mission stops; 0 turns rework off. */
   maxReworkRounds: number;
+  /** Plan revisions (change requests and stale applies) a launched mission may have; 0 turns change requests off. */
+  maxReplans: number;
   requirePricedModelsForRoles: boolean;
   modelPreferences: Required<{ [K in MissionModelTier]: MissionModelPreference[] }>;
 }
@@ -367,6 +376,7 @@ export const MISSION_SETTINGS_DEFAULTS: MissionSettings = {
   executionRunReservationCents: 150,
   stallTimeoutHours: 72,
   maxReworkRounds: 2,
+  maxReplans: 3,
   requirePricedModelsForRoles: false,
   modelPreferences: { frontier: [], strong: [], fast: [] },
 };
@@ -434,6 +444,14 @@ export const launchMissionSchema = z.object({
   acknowledgeUnpricedWork: z.boolean().default(false),
 }).strict();
 export type LaunchMission = z.infer<typeof launchMissionSchema>;
+
+/** M3: the board asks a launched mission for changes; the Strategist revises the plan. */
+export const MISSION_CHANGE_REQUEST_MAX_LENGTH = 5_000;
+export const missionChangeRequestSchema = z.object({
+  expectedPhaseVersion: z.number().int().min(0),
+  text: z.string().trim().min(1).max(MISSION_CHANGE_REQUEST_MAX_LENGTH),
+}).strict();
+export type MissionChangeRequest = z.infer<typeof missionChangeRequestSchema>;
 
 export const cancelMissionSchema = z.object({
   expectedPhaseVersion: z.number().int().min(0),
@@ -592,6 +610,12 @@ export interface MissionView extends MissionSummary {
   report: { documentKey: "report"; issueId: string } | null;
   /** Why Launch is not available, or null when it is. */
   launchBlockers: string[];
+  /** M3: the open change request, while the plan is being revised. */
+  changeRequest: string | null;
+  /** M3: plan revisions so far, and the limit. */
+  replans: { count: number; max: number };
+  /** M3: an approved revision waits to be applied with Launch. */
+  revisionPending: boolean;
 }
 
 export interface MissionContext {
@@ -606,4 +630,24 @@ export interface MissionContext {
   previousErrors: MissionValidationIssue[];
   executionBudgetCapCents: number | null;
   capabilitySnapshot: unknown;
+  /** M3: present on a `replan` step. */
+  revision: MissionRevisionContext | null;
+}
+
+/** M3 decision 6: what the Strategist sees when it revises a running plan. */
+export interface MissionRevisionContext {
+  changeRequest: string;
+  /** The plan the mission runs now. */
+  currentPlan: { workforce: MissionWorkforceProposal; graph: MissionGraph };
+  /** Every current node, and whether a revision must keep it unchanged. */
+  nodes: Array<{
+    nodeKey: string;
+    status: string | null;
+    /** Its task is done or was started: the revision keeps this node unchanged. */
+    frozen: boolean;
+    reworkRound: number;
+  }>;
+  /** Roles already staffed: a revision keeps their kind and staffing. */
+  staffedRoleKeys: string[];
+  execution: { budgetCents: number; spentCents: string };
 }

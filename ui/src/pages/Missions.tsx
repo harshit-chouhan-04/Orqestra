@@ -41,6 +41,7 @@ const PHASE_STATUS: Record<MissionPhase, string> = {
   approved: "pending",
   staffing: "running",
   executing: "running",
+  replanning: "running",
   completed: "completed",
   blocked: "error",
   paused: "paused",
@@ -58,6 +59,7 @@ const PHASE_LABEL: Record<MissionPhase, string> = {
   approved: "Plan approved, ready to launch",
   staffing: "Staffing the team",
   executing: "Working",
+  replanning: "Revising the plan",
   completed: "Completed",
   blocked: "Stopped",
   paused: "Paused",
@@ -107,6 +109,7 @@ const STOP_COPY: Record<MissionStopCode, string> = {
   stalled: "No mission task changed for too long. Check the tasks, then retry.",
   rework_limit_reached: "A verifier still did not accept the work after the allowed rework rounds. Review its task, then retry.",
   rework_used_downstream: "A verifier rejected work that later tasks already used. Review those tasks, then retry.",
+  replan_limit: "Tasks started while a revision waited, and the mission used its plan revisions. Retry to revise the plan once more.",
 };
 
 const ROLE_STATUS_LABEL: Record<MissionRoleStaffingStatus, string> = {

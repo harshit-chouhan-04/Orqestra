@@ -87,6 +87,12 @@ export const missions = pgTable(
     launchSpendBaselineCents: text("launch_spend_baseline_cents"),
     launchedAt: timestamp("launched_at", { withTimezone: true }),
     launchedByUserId: text("launched_by_user_id"),
+    /** M3: the plan revision the mission runs; a newer approved revision waits for Launch to apply it. Null means planRevisionId (M2 rows). */
+    appliedPlanRevisionId: uuid("applied_plan_revision_id"),
+    /** M3: the board's open change request while the plan is revised. */
+    changeRequest: text("change_request"),
+    /** M3: plan revisions so far (change requests and stale applies). */
+    replanCount: integer("replan_count").notNull().default(0),
     completedAt: timestamp("completed_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
@@ -217,6 +223,10 @@ export const missionNodes = pgTable(
     reworkRound: integer("rework_round").notNull().default(0),
     /** M3: when the latest rework round was requested; the check failed again only if it started after this. */
     reworkRequestedAt: timestamp("rework_requested_at", { withTimezone: true }),
+    /** M3: a revision removed this node; its task was cancelled and the mission no longer follows it. */
+    retiredAt: timestamp("retired_at", { withTimezone: true }),
+    /** M3: the plan revision that added (or brought back) this node; part of its task's idempotency key. */
+    addedInRevisionId: uuid("added_in_revision_id"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => ({

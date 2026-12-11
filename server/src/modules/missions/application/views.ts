@@ -55,6 +55,9 @@ export async function missionView(ports: MissionPorts, mission: MissionRecord): 
       : null;
   const terminal = mission.phase === "completed" || mission.phase === "cancelled" || mission.phase === "failed";
   const plan = mission.phase === "approved" || mission.launchedAt ? await approvedPlan(ports, mission) : null;
+  // Launch starts (or, once launched, applies) the current plan revision.
+  const launchPlan = mission.phase === "approved" ? await approvedPlan(ports, mission, "proposed") : plan;
+  const settings = missionSettingsOf(mission);
   const launched = await executionView(ports, mission, stored?.planRoles ?? [], plan?.workforce.roles.map((role) => ({ roleKey: role.roleKey, title: role.title })) ?? []);
   return {
     ...missionSummary(mission),
@@ -105,7 +108,10 @@ export async function missionView(ports: MissionPorts, mission: MissionRecord): 
     terminalAt: terminal ? (mission.completedAt ?? mission.cancelledAt ?? mission.phaseEnteredAt).toISOString() : null,
     ...launched,
     report: mission.phase === "completed" ? { documentKey: "report", issueId: mission.rootIssueId } : null,
-    launchBlockers: launchBlockers(mission, plan, missionSettingsOf(mission)),
+    launchBlockers: launchBlockers(mission, launchPlan, settings),
+    changeRequest: mission.changeRequest,
+    replans: { count: mission.replanCount, max: settings.maxReplans },
+    revisionPending: mission.phase === "approved" && mission.launchedAt !== null,
   };
 }
 

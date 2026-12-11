@@ -33,6 +33,7 @@ const PHASE_STATUS: Record<MissionPhase, RequestStatus> = {
   approved: "needs_you",
   staffing: "working",
   executing: "working",
+  replanning: "planning",
   completed: "done",
   blocked: "needs_you",
   paused: "needs_you",
@@ -97,6 +98,7 @@ export const PHASE_HEADLINE: Record<MissionPhase, string> = {
   approved: "Plan approved. Nothing is spent until you start work.",
   staffing: "Bringing your team together.",
   executing: "Your team is working.",
+  replanning: "Updating the plan with your changes. Your team keeps working.",
   completed: "Your results are ready.",
   blocked: "Work stopped and needs you.",
   paused: "Work is paused.",
@@ -132,6 +134,7 @@ export const STOP_COPY: Record<MissionStopCode, string> = {
   stalled: "Nothing moved for a long time. Check the steps, then try again.",
   rework_limit_reached: "A check still found problems after the work was redone. Review that step, then try again.",
   rework_used_downstream: "A check found a problem in work that later steps already used. Review those steps, then try again.",
+  replan_limit: "Some steps started while your changes waited, and this request can't be revised again. Try again to update the plan once more.",
 };
 
 /** What the Planner still needs before planning can start. */
@@ -251,6 +254,7 @@ const PHASE_STAGE: Partial<Record<MissionPhase, number>> = {
   approved: 2,
   staffing: 3,
   executing: 3,
+  replanning: 1,
   completed: 4,
 };
 

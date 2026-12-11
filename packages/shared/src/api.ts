@@ -71,6 +71,7 @@ export const API = {
   missionCancel: `${API_PREFIX}/companies/:companyId/missions/:missionId/cancel`,
   missionRetry: `${API_PREFIX}/companies/:companyId/missions/:missionId/retry`,
   missionResume: `${API_PREFIX}/companies/:companyId/missions/:missionId/resume`,
+  missionChanges: `${API_PREFIX}/companies/:companyId/missions/:missionId/changes`,
   missionSettings: `${API_PREFIX}/companies/:companyId/mission-settings`,
   missionContext: `${API_PREFIX}/missions/:missionId/context`,
   missionBriefProposals: `${API_PREFIX}/missions/:missionId/brief-proposals`,

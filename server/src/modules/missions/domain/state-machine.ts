@@ -55,7 +55,7 @@ export interface MissionExecutionFacts {
 export const MISSION_CREDITS_RECHECK_MS = 5 * 60_000;
 
 /** Phases a credits refusal pauses, and that resume once credits are back. */
-const CREDITS_PAUSABLE_PHASES = ["awaiting_strategist", "understanding", "planning", "executing"] as const;
+const CREDITS_PAUSABLE_PHASES = ["awaiting_strategist", "understanding", "planning", "executing", "replanning"] as const;
 
 /** What the reconciler read from the database, under the mission row lock. */
 export interface MissionFacts {
@@ -146,20 +146,28 @@ function workingPhase(facts: MissionFacts): "understanding" | "planning" {
   return facts.hasBrief ? "planning" : "understanding";
 }
 
-/** Start a step for `phase` unless the planning budget cannot cover one more run. */
+type StepPhase = "understanding" | "planning" | "replanning";
+const PHASE_STEP: Record<StepPhase, MissionStep> = { understanding: "brief", planning: "plan", replanning: "replan" };
+
+/**
+ * Start a step for `phase` unless the planning budget cannot cover one more
+ * run. A revision of a launched mission (M3) is not held to the planning
+ * budget: once launched, project spend includes the work, and the Strategist's
+ * revision runs spend from the execution budget, bounded by the project hard stop.
+ */
 function startStep(
   facts: MissionFacts,
   now: Date,
-  phase: "understanding" | "planning",
+  phase: StepPhase,
   retry: boolean,
   extra: Partial<MissionDecision> = {},
 ): MissionDecision {
   const { spentCents, reservationCents, planningBudgetCents } = facts.budget;
-  if (spentCents + reservationCents > planningBudgetCents) {
+  if (phase !== "replanning" && spentCents + reservationCents > planningBudgetCents) {
     return { ...stop(facts, "paused", "planning_budget_exhausted", phase), effects: facts.step ? [{ kind: "close_step" }] : [] };
   }
   const effects: MissionEffect[] = facts.step ? [{ kind: "close_step" }] : [];
-  effects.push({ kind: "start_step", step: phase === "understanding" ? "brief" : "plan", retry });
+  effects.push({ kind: "start_step", step: PHASE_STEP[phase], retry });
   return {
     to: phase,
     code: extra.code ?? (retry ? "step_retry" : null),
@@ -217,6 +225,7 @@ export function decideMission(facts: MissionFacts, now: Date): MissionDecision {
       return decideStrategistGate(facts, now);
     case "understanding":
     case "planning":
+    case "replanning":
       return decideWorkingStep(facts, now);
     case "clarifying":
       return decideClarifying(facts, now);
@@ -318,7 +327,7 @@ function decideStrategistGate(facts: MissionFacts, now: Date): MissionDecision {
 }
 
 function decideWorkingStep(facts: MissionFacts, now: Date): MissionDecision {
-  const phase = facts.phase as "understanding" | "planning";
+  const phase = facts.phase as StepPhase;
   if (facts.budget.hardStop) return stop(facts, "paused", "budget_hard_stop", phase);
   const step = facts.step;
 
@@ -335,8 +344,8 @@ function decideWorkingStep(facts: MissionFacts, now: Date): MissionDecision {
       return startStep(facts, now, "planning", false);
     }
     if (facts.planIsOverCap) {
-      if (facts.overCapReplans >= MISSION_MAX_OVER_CAP_REPLANS) return stop(facts, "blocked", "estimate_over_cap", "planning");
-      return startStep(facts, now, "planning", false, { code: "estimate_over_cap", counters: { overCapReplans: facts.overCapReplans + 1 } });
+      if (facts.overCapReplans >= MISSION_MAX_OVER_CAP_REPLANS) return stop(facts, "blocked", "estimate_over_cap", phase);
+      return startStep(facts, now, phase, false, { code: "estimate_over_cap", counters: { overCapReplans: facts.overCapReplans + 1 } });
     }
     return { to: "awaiting_approval", code: null, resumePhase: null,
       effects: [{ kind: "close_step" }, { kind: "open_approval" }], counters: {}, nextCheckAt: null };
@@ -351,8 +360,7 @@ function decideWorkingStep(facts: MissionFacts, now: Date): MissionDecision {
     return stop(facts, "blocked", phase === "understanding" ? "brief_invalid" : "plan_invalid", phase);
   }
 
-  const expected: MissionStep = phase === "understanding" ? "brief" : "plan";
-  if (!step || step.name !== expected) return startStep(facts, now, phase, false);
+  if (!step || step.name !== PHASE_STEP[phase]) return startStep(facts, now, phase, false);
 
   const deadline = new Date(step.startedAt.getTime() + facts.stepTimeoutMs);
   // A run still active past the deadline is bounded by its own timeout; never
@@ -386,11 +394,13 @@ function decideApproval(facts: MissionFacts, now: Date): MissionDecision {
     return { to: "approved", code: null, resumePhase: null, effects: [], counters: {}, nextCheckAt: null };
   }
   if (interaction.status === "rejected") {
+    // A rejected revision of a launched mission is revised again; the work keeps running.
+    const phase = facts.execution ? "replanning" : "planning";
     const rejections = facts.planRejections + 1;
     if (rejections >= MISSION_MAX_PLAN_REJECTIONS) {
-      return { ...stop({ ...facts, step: null }, "blocked", "plan_rejection_limit", "planning"), counters: { planRejections: rejections } };
+      return { ...stop({ ...facts, step: null }, "blocked", "plan_rejection_limit", phase), counters: { planRejections: rejections } };
     }
-    return startStep({ ...facts, step: null }, now, "planning", false, { code: "plan_rejected", counters: { planRejections: rejections } });
+    return startStep({ ...facts, step: null }, now, phase, false, { code: "plan_rejected", counters: { planRejections: rejections } });
   }
   if (interaction.status === "pending" && interaction.targetsCurrentPlan) return stay(facts);
   return { to: "awaiting_approval", code: "approval_reissued", resumePhase: null, effects: [{ kind: "open_approval" }], counters: {}, nextCheckAt: null };
@@ -405,9 +415,14 @@ export function resumeTarget(phase: MissionPhase, resumePhase: MissionResumePhas
   return phase === "paused" ? resumePhase ?? "understanding" : null;
 }
 
-/** Launch applies only to an approved plan. */
+/** Launch applies only to an approved plan; for a launched mission (M3) it applies the approved revision. */
 export function canLaunch(phase: MissionPhase): boolean {
   return phase === "approved";
+}
+
+/** M3 decision 5: the board may ask for changes while the work runs or is stopped. */
+export function canRequestChanges(phase: MissionPhase, launched: boolean): boolean {
+  return launched && (phase === "executing" || phase === "blocked" || phase === "paused");
 }
 
 export function canCancel(phase: MissionPhase): boolean {

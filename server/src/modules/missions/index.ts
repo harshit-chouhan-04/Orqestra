@@ -3,7 +3,7 @@ import type { CreateMission, MissionSettingsOverride } from "@paperclipai/shared
 import type { createDeliveryWorkCoordinator } from "../../services/delivery-work-coordinator.js";
 import { createMissionUnitOfWork } from "./adapters/platform.js";
 import { registerMissionWork } from "./adapters/worker.js";
-import { cancelMission, resumeMission, retryMission } from "./application/commands.js";
+import { cancelMission, requestChanges, resumeMission, retryMission } from "./application/commands.js";
 import { createMission } from "./application/create-mission.js";
 import { launchMission } from "./application/launch.js";
 import { MissionError } from "./application/ports.js";
@@ -48,6 +48,9 @@ export function createMissions(db: Db) {
     },
     async launch(input: { companyId: string; missionId: string; expectedPhaseVersion: number; executionBudgetCents: number; acknowledgeUnpricedWork: boolean; userId: string | null; canManageBudgets: boolean }) {
       return missionView(uow.root, await launchMission(uow, { ...input, now: now() }));
+    },
+    async requestChanges(input: { companyId: string; missionId: string; expectedPhaseVersion: number; text: string; userId: string | null }) {
+      return missionView(uow.root, await requestChanges(uow, { ...input, now: now() }));
     },
     async resume(input: { companyId: string; missionId: string; expectedPhaseVersion: number; userId: string | null; planningBudgetCents?: number; canManageBudgets: boolean }) {
       return missionView(uow.root, await resumeMission(uow, { ...input, now: now() }));

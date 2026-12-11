@@ -128,6 +128,46 @@ Retry restarts from the stop's phase. In staffing, it hires or checks the failed
 roles again. **Cancel** cancels the open tasks and withdraws open hire approvals.
 Hired agents stay and are idle; they run only when work wakes them.
 
+## Change requests (M3)
+
+`POST /companies/:id/missions/:id/changes` (`text`, `expectedPhaseVersion`) asks a
+launched mission for changes while it is `executing`, `blocked` or `paused`. The
+mission moves to `replanning`, and the Strategist runs a `replan` step. The work
+keeps running meanwhile. Each request counts against `maxReplans` (default 3; 0
+turns change requests off). Past it, the request is refused with
+`409 mission_replan_limit`.
+
+- **Frozen nodes.** A node whose task is `done` or was started is frozen. A
+  revision keeps it unchanged: same key, kind, role, dependencies, checked nodes,
+  title and description (validator rule `F1`). A role that is already staffed
+  keeps its kind and staffing (`F2`). A revision may change or remove open nodes
+  that did not start, add nodes and roles, and drop roles that own no work.
+- **Approval.** A recorded revision goes through the same approval as a plan. A
+  rejected revision is revised again in `replanning`. An approved revision moves
+  the mission to `approved` with `revisionPending: true`. Approving spends
+  nothing and changes no task.
+- **Apply.** Launch applies the approved revision. `executionBudgetCents` is the
+  new execution total, and the project hard stop becomes the spend before the
+  first launch plus that total. Apply locks the tasks of changed and removed
+  nodes. If one of them started after the revision was planned, nothing is
+  applied: the launch returns `409 mission_revision_stale` and the mission goes
+  back to `replanning` (one more revision). With no revisions left, it stops as
+  `replan_limit`. Otherwise, in one pass:
+  - removed nodes: open tasks are cancelled, and the node row is retired
+    (`retired_at`), so the mission no longer follows it;
+  - changed nodes: the task gets the new title, description, assignee and
+    blockers;
+  - new nodes: rows are added; their tasks are created like M2 tasks once every
+    role is ready;
+  - new roles: staffed through the M2 hire path (`staffing`). Kept tasks keep
+    running. Roles the revision dropped keep their agents, idle.
+- **Running plan.** `missions.applied_plan_revision_id` is the plan the mission
+  runs; `plan_revision_id` is the newest approved or proposed revision.
+- **Spend.** A launched mission is not held to the planning budget. The
+  Strategist's revision runs work in the mission project, so they spend from the
+  execution budget, under the project hard stop. Resume refuses to change the
+  planning budget of a launched mission.
+
 ## Orqestra pages (consumer UI)
 
 Behind `enableOrqestraHome` (which also needs `enableMissions`), `/orqestra`
@@ -157,7 +197,9 @@ project (files with Open and Download). Nothing here is new backend behavior:
 The Strategist works a step through its run-scoped agent token:
 
 1. `GET /api/missions/:id/context`: the prompt, constraints, brief, earlier
-   errors, and the capability snapshot.
+   errors, and the capability snapshot. On a `replan` step (M3), `revision` adds
+   the change request, the running plan, each node's status and whether it is
+   frozen, the staffed roles, and execution spend so far.
 2. `POST /api/missions/:id/brief-proposals` or `/plan-proposals`, sending
    `X-Paperclip-Run-Id`.
 
@@ -173,8 +215,7 @@ proposal again, it gets the first answer back.
   mission creates its own tasks.
 - Exporting missions. Company export skips mission root, step and node tasks with a warning.
 - Launching a mission attached to an existing project.
-- Re-planning after launch, automatic rework, changing roles during execution, a
-  batch hire approval, skills for hired agents, and publishing deliverables
+- A batch hire approval, skills for hired agents, and publishing deliverables
   outside Paperclip.
 - Checking billing after a run, model choice through AI connection bindings, and a
   mission-planning skill in the skills catalog.

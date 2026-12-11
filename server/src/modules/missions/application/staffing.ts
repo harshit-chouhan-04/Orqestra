@@ -23,13 +23,23 @@ export interface ApprovedPlan {
   roleViews: MissionPlanRoleView[];
 }
 
-/** The plan the board approved: the accepted plan proposal of the current plan revision. */
-export async function approvedPlan(ports: MissionPorts, mission: MissionRecord): Promise<ApprovedPlan | null> {
+/** The plan revision the mission runs (M3): a newer approved revision runs only once Launch applies it. */
+export function appliedRevisionId(mission: Pick<MissionRecord, "appliedPlanRevisionId" | "planRevisionId">): string | null {
+  return mission.appliedPlanRevisionId ?? mission.planRevisionId;
+}
+
+/**
+ * A plan the board approved: by default the one the mission runs; `proposed`
+ * reads the current plan revision, which Launch starts or (M3) applies.
+ */
+export async function approvedPlan(ports: MissionPorts, mission: MissionRecord, which: "applied" | "proposed" = "applied"): Promise<ApprovedPlan | null> {
+  const revisionId = which === "applied" ? appliedRevisionId(mission) : mission.planRevisionId;
+  if (!revisionId) return null;
   const [planProposal, briefProposal] = await Promise.all([
-    ports.latestAcceptedProposal(mission.id, "plan"),
+    ports.proposalForRevision(mission.id, revisionId),
     ports.latestAcceptedProposal(mission.id, "brief"),
   ]);
-  if (!planProposal || planProposal.documentRevisionId !== mission.planRevisionId) return null;
+  if (!planProposal) return null;
   const workforce = missionWorkforceProposalSchema.safeParse(planProposal.payload?.workforce);
   const graph = missionGraphSchema.safeParse(planProposal.payload?.graph);
   if (!workforce.success || !graph.success) return null;
@@ -71,10 +81,8 @@ export async function advanceStaffing(ports: MissionPorts, mission: MissionRecor
   const byKey = new Map(plan.workforce.roles.map((role) => [role.roleKey, role]));
   for (const row of roles) {
     const role = byKey.get(row.roleKey);
-    if (!role) {
-      await ports.updateMissionRole(row.id, row.status, { status: "failed", failureCode: "role_hire_failed" }, now);
-      continue;
-    }
+    // M3: a role the running plan no longer uses (a revision dropped it) gets no work and is left as it is.
+    if (!role) continue;
     if (row.mode === "reuse") await checkReusedRole(ports, mission, row, settings, now);
     else await advanceHiredRole(ports, mission, row, role, plan, settings, now);
   }

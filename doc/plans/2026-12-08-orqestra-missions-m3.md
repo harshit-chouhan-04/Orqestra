@@ -1,8 +1,9 @@
 # Orqestra Missions M3: iterate on results
 
 Status: decisions approved by the board on 2026-12-08. Phase 0 spikes done on
-2026-12-11 on branch `orqestra/missions-m3` (see "Phase 0 results"); no mission
-behavior yet.
+2026-12-11 on branch `orqestra/missions-m3` (see "Phase 0 results"). Slice 2
+(rework) and slice 3 (change requests and revisions) are built; see
+"Implementation notes".
 Builds on M1 (`doc/plans/2026-12-07-orqestra-missions-m1.md`) and M2
 (`doc/plans/2026-12-08-orqestra-missions-m2.md`), both merged to `master`.
 
@@ -234,6 +235,38 @@ Found or decided while building M3. Each is covered by
   new node tasks. A crash between the commit and the wake leaves a reopened
   task without a wake, the same gap M2 has for new tasks; the stall timeout
   then stops the mission for a person.
+
+- **Slice 3: the running plan has its own column (amends decision 12).** A
+  revision proposal replaces `plan_revision_id`, but the mission keeps running
+  the old plan until the revision is applied. `missions.applied_plan_revision_id`
+  records the running plan. Launch sets it, and a change request pins it for a
+  mission launched before M3. Execution, staffing, tasks and the report read the
+  running plan; Launch and the approval read the newest revision.
+- **Slice 3: no planning budget once launched (amends decision 8).**
+  `planningSpend` is the project's whole spend, so after launch it includes the
+  work, and the planning-budget check would pause every revision at once.
+  `replanning` skips it. The Strategist's revision runs spend from the
+  execution budget under the project hard stop, like rework (decision 4).
+  Resume refuses `planningBudgetCents` on a launched mission, because the
+  project hard stop holds the execution budget.
+- **Slice 3: the Strategist is not gated in `replanning`.** A launched mission
+  does not recheck the Strategist's setup. If it cannot run, the step times out
+  and the mission stops as `step_attempts_exhausted`.
+- **Slice 3: dropped roles are left alone.** Staffing no longer fails a role row
+  that the running plan does not list. Execution facts count only the running
+  plan's roles.
+- **Slice 3: tasks of revised nodes.** A node that a revision adds back after
+  removing it gets a new task; the task's idempotency key includes the revision
+  (`added_in_revision_id`). A changed task that waits for a new node is set to
+  `blocked` at apply and gets the new task as a blocker when it is created. A
+  changed task whose role is new gets its agent once staffing finishes.
+- **Slice 3: the stale check and the counter.** A stale apply goes back to
+  `replanning` with `replan_count` + 1, keeping the change request. At the limit
+  it stops as `replan_limit` (resume phase `replanning`).
+- **Open: no way back to the old plan.** A mission whose revision keeps being
+  rejected stops as `plan_rejection_limit`. Retry revises again. There is no
+  action that drops the change request and returns to `executing` on the old
+  plan; only Cancel ends it. Slice 6 should decide whether the board needs one.
 
 ## Slices
 

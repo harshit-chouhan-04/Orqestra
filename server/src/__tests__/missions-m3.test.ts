@@ -1,13 +1,15 @@
+import { randomUUID } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { and, eq, sql } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { activityLog, agents, createDb, issueComments, issues, missionNodes, type Db } from "@paperclipai/db";
+import { activityLog, agents, budgetPolicies, createDb, heartbeatRuns, issueComments, issues, missionNodes, missions, type Db } from "@paperclipai/db";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { instanceSettingsService } from "../services/instance-settings.js";
 import { issueService } from "../services/issues.js";
-import { missionFixtures, node, type PlanNode } from "./helpers/missions-fixtures.js";
+import { issueThreadInteractionService } from "../services/issue-thread-interactions.js";
+import { missionFixtures, node, role, type PlanNode } from "./helpers/missions-fixtures.js";
 
 // Wakeups would start a real agent run; these tests assert the wake request only.
 const wakeups = vi.hoisted(() => ({ calls: [] as Array<{ issueId: string; agentId: string | null }> }));
@@ -170,5 +172,141 @@ const support = await getEmbeddedPostgresTestSupport();
     expect(await missionsModule.get(companyId, mission.id)).toMatchObject({ phase: "blocked", stop: { code: "rework_used_downstream" } });
     expect((await issueRow(ids.build!)).status).toBe("done");
     expect(await reworkRound(mission.id, "check")).toBe(0);
+  });
+
+  describe("change requests (M3 slice 3)", () => {
+    // plan -> build -> extra, check(build): a revision may keep, change, remove and add nodes.
+    const GRAPH = () => [
+      node("plan", "lead", { kind: "coordination" }),
+      node("build", "dev", { dependsOn: ["plan"], producesDeliverableKeys: ["site"], acceptanceCriteriaKeys: ["works"] }),
+      node("extra", "dev", { dependsOn: ["plan"], producesDeliverableKeys: ["site"] }),
+      node("check", "qa", { kind: "verification", dependsOn: ["build"], verifiesNodeKeys: ["build"], acceptanceCriteriaKeys: ["works"] }),
+    ];
+    const workforce = (leadId: string, extra: ReturnType<typeof role>[] = []) => ({ version: 1, roles: [
+      role("lead", "lead", null, { mode: "reuse", agentId: leadId, rationale: "Already here" }),
+      role("dev", "producer", "lead", { mode: "hire", rationale: "Builds the page" }),
+      role("qa", "verifier", "lead", { mode: "hire", rationale: "Checks the page" }),
+      ...extra,
+    ] });
+
+    async function viewOf(setup: Pick<Awaited<ReturnType<typeof executingMission>>, "companyId" | "missionsModule" | "mission">) {
+      return setup.missionsModule.get(setup.companyId, setup.mission.id);
+    }
+
+    /** Asks for changes and lets the Strategist's replan run submit `graph`. */
+    async function revise(setup: Awaited<ReturnType<typeof executingMission>>, graph: PlanNode[], roles: ReturnType<typeof workforce>) {
+      await setup.missionsModule.reconcile(setup.mission.id);
+      const view = await viewOf(setup);
+      expect(view).toMatchObject({ phase: "replanning", step: { name: "replan" } });
+      const runId = randomUUID();
+      await db.insert(heartbeatRuns).values({ id: runId, companyId: setup.companyId, agentId: view.strategist.agentId!, invocationSource: "assignment",
+        status: "running", issueId: view.step.issueId!, contextSnapshot: { issueId: view.step.issueId! } });
+      const actor = { companyId: setup.companyId, agentId: view.strategist.agentId!, runId, source: "agent_jwt" };
+      return { actor, view, submit: () => setup.missionsModule.submitPlan(actor, setup.mission.id, { stepSequence: view.step.sequence, workforce: roles, graph: { version: 1, nodes: graph } }) };
+    }
+
+    async function approveRevision(setup: Awaited<ReturnType<typeof executingMission>>) {
+      await setup.missionsModule.reconcile(setup.mission.id);
+      const waiting = await viewOf(setup);
+      expect(waiting).toMatchObject({ phase: "awaiting_approval", openInteraction: { kind: "request_confirmation" } });
+      const [root] = await db.select().from(issues).where(eq(issues.id, waiting.rootIssueId));
+      await issueThreadInteractionService(db).acceptInteraction(root as never, waiting.openInteraction!.id, {}, { userId: "local-board" });
+      await setup.missionsModule.reconcile(setup.mission.id);
+      return viewOf(setup);
+    }
+
+    it("revises a running plan: keeps done work, changes and removes open work, adds a step and hires its role", async () => {
+      const setup = await executingMission(GRAPH());
+      const { companyId, missionsModule, mission, ids, leadId } = setup;
+      const svc = issueService(db);
+      await svc.update(ids.plan!, { status: "done" });
+      const executing = await viewOf(setup);
+      const buildStatus = (await issueRow(ids.build!)).status;
+      // Not before launch, and not with a stale version.
+      await expect(missionsModule.requestChanges({ companyId, missionId: mission.id, expectedPhaseVersion: executing.phaseVersion - 1, text: "x", userId: "local-board" }))
+        .rejects.toMatchObject({ code: "mission_version_conflict" });
+
+      const asked = await missionsModule.requestChanges({ companyId, missionId: mission.id, expectedPhaseVersion: executing.phaseVersion,
+        text: "Add a docs page and drop the extra step", userId: "local-board" });
+      expect(asked).toMatchObject({ phase: "replanning", changeRequest: "Add a docs page and drop the extra step", replans: { count: 1, max: 3 } });
+      // Running work is not stopped.
+      expect((await issueRow(ids.build!)).status).toBe(buildStatus);
+
+      const next = GRAPH().filter((entry) => entry.key !== "extra");
+      next[1] = { ...next[1]!, description: "Build the page with a waitlist" };
+      next.splice(2, 0, node("docs", "writer", { dependsOn: ["build"], producesDeliverableKeys: ["site"] }));
+      const roles = workforce(leadId, [role("writer", "producer", "lead", { mode: "hire", rationale: "Writes the docs" })]);
+      const { actor, submit } = await revise(setup, next, roles);
+
+      const context = await missionsModule.context(actor, mission.id);
+      expect(context.revision).toMatchObject({ changeRequest: "Add a docs page and drop the extra step", staffedRoleKeys: expect.arrayContaining(["lead", "dev", "qa"]) });
+      expect(context.revision!.nodes).toEqual(expect.arrayContaining([
+        expect.objectContaining({ nodeKey: "plan", frozen: true }), expect.objectContaining({ nodeKey: "build", frozen: false }),
+      ]));
+
+      // A revision that changes done work is refused (F1).
+      const changedFrozen = next.map((entry) => entry.key === "plan" ? { ...entry, title: "Plan it again" } : entry);
+      await expect(missionsModule.submitPlan(actor, mission.id, { stepSequence: context.stepSequence, workforce: roles, graph: { version: 1, nodes: changedFrozen } }))
+        .resolves.toMatchObject({ status: "rejected", issues: [expect.objectContaining({ code: "F1" })] });
+      expect(await submit()).toMatchObject({ status: "accepted" });
+
+      const approved = await approveRevision(setup);
+      expect(approved).toMatchObject({ phase: "approved", revisionPending: true, launchBlockers: [] });
+      // Approving spends nothing and changes no task.
+      expect((await issueRow(ids.extra!)).status).not.toBe("cancelled");
+
+      const applied = await missionsModule.launch(fixtures.launchInput(companyId, approved, { executionBudgetCents: 3_000 }));
+      expect(applied).toMatchObject({ phase: "staffing", revisionPending: false, changeRequest: null });
+      expect((await issueRow(ids.extra!)).status).toBe("cancelled");
+      expect((await issueRow(ids.build!)).description).toContain("Build the page with a waitlist");
+      const rows = await db.select().from(missionNodes).where(eq(missionNodes.missionId, mission.id));
+      expect(rows.find((row) => row.nodeKey === "extra")!.retiredAt).not.toBeNull();
+      expect(rows.find((row) => row.nodeKey === "docs")).toMatchObject({ issueId: null, retiredAt: null });
+      const [policy] = await db.select().from(budgetPolicies).where(eq(budgetPolicies.scopeId, mission.projectId));
+      const [stored] = await db.select().from(missions).where(eq(missions.id, mission.id));
+      expect(policy!.amount).toBe(Math.ceil(Number(stored!.launchSpendBaselineCents ?? "0")) + 3_000);
+      const [activity] = await db.select().from(activityLog).where(and(eq(activityLog.entityId, mission.id), eq(activityLog.action, "mission.revision_applied")));
+      expect(activity!.details).toMatchObject({ kept: ["plan", "check"], changed: ["build"], removed: ["extra"], added: ["docs"], newRoles: ["writer"] });
+
+      // The new role is hired, then the new step's task is created behind the work it needs.
+      await missionsModule.reconcile(mission.id);
+      for (const agent of await db.select().from(agents).where(sql`${agents.metadata} ->> 'missionRoleKey' = 'writer'`)) await fixtures.makeReady(agent.id);
+      await missionsModule.reconcile(mission.id);
+      await missionsModule.reconcile(mission.id);
+      const working = await missionsModule.get(companyId, mission.id);
+      expect(working.phase).toBe("executing");
+      const docs = (await fixtures.nodeIssues(mission.id)).find((row) => row.nodeKey === "docs")!;
+      expect(docs).toMatchObject({ status: "blocked", issueId: expect.any(String) });
+      expect(working.nodes.map((entry) => entry.nodeKey)).not.toContain("extra");
+    });
+
+    it("goes back to replanning when a step the revision changes started before it was applied", async () => {
+      const setup = await executingMission(GRAPH());
+      const { companyId, missionsModule, mission, ids, leadId } = setup;
+      await issueService(db).update(ids.plan!, { status: "done" });
+      await missionsModule.requestChanges({ companyId, missionId: mission.id, expectedPhaseVersion: (await viewOf(setup)).phaseVersion,
+        text: "Mention the waitlist", userId: "local-board" });
+      const next = GRAPH();
+      next[1] = { ...next[1]!, description: "Build the page with a waitlist" };
+      expect(await (await revise(setup, next, workforce(leadId))).submit()).toMatchObject({ status: "accepted" });
+      const approved = await approveRevision(setup);
+
+      // The build agent checks its task out while the revision waits.
+      await db.update(issues).set({ status: "in_progress", startedAt: new Date() }).where(eq(issues.id, ids.build!));
+      await expect(missionsModule.launch(fixtures.launchInput(companyId, approved)))
+        .rejects.toMatchObject({ kind: "conflict", code: "mission_revision_stale", details: expect.objectContaining({ nodeKeys: ["build"] }) });
+      expect(await missionsModule.get(companyId, mission.id)).toMatchObject({ phase: "replanning", replans: { count: 2 }, changeRequest: "Mention the waitlist" });
+      expect((await issueRow(ids.build!)).description).not.toContain("waitlist");
+    });
+
+    it("refuses a change request before launch, and past the revision limit", async () => {
+      const setup = await fixtures.approvedMission({ requireHireApproval: false, settings: { maxReplans: 0 } });
+      await expect(setup.missionsModule.requestChanges({ companyId: setup.companyId, missionId: setup.mission.id,
+        expectedPhaseVersion: setup.mission.phaseVersion, text: "More", userId: "local-board" })).rejects.toMatchObject({ code: "mission_changes_unavailable" });
+      const launched = await setup.missionsModule.launch(fixtures.launchInput(setup.companyId, setup.mission));
+      await db.update(missions).set({ phase: "executing" }).where(eq(missions.id, setup.mission.id));
+      await expect(setup.missionsModule.requestChanges({ companyId: setup.companyId, missionId: setup.mission.id,
+        expectedPhaseVersion: launched.phaseVersion, text: "More", userId: "local-board" })).rejects.toMatchObject({ code: "mission_replan_limit" });
+    });
   });
 });

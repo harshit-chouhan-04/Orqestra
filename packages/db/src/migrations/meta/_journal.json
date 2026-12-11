@@ -3746,6 +3746,13 @@
       "when": 1796999376814,
       "tag": "0536_lonely_madrox",
       "breakpoints": true
+    },
+    {
+      "idx": 537,
+      "version": "7",
+      "when": 1797001399310,
+      "tag": "0537_gorgeous_black_widow",
+      "breakpoints": true
     }
   ]
 }

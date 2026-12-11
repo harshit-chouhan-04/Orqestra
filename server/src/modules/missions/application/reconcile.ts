@@ -97,9 +97,12 @@ async function gatherFacts(ports: MissionPorts, mission: MissionRecord, settings
       approvedPlan(ports, mission),
     ]);
     const planNodes = new Map((plan?.graph.nodes ?? []).map((node) => [node.key, node]));
+    // M3: roles a revision dropped no longer count for staffing.
+    const planRoles = new Set((plan?.workforce.roles ?? []).map((role) => role.roleKey));
     const changes = nodes.flatMap((node) => node.updatedAt ? [node.updatedAt.getTime()] : []);
     execution = {
-      roles: roles.map((role) => ({ roleKey: role.roleKey, status: role.status, failureCode: role.failureCode })),
+      roles: roles.filter((role) => !plan || planRoles.has(role.roleKey))
+        .map((role) => ({ roleKey: role.roleKey, status: role.status, failureCode: role.failureCode })),
       nodes: nodes.map((node) => ({
         nodeKey: node.nodeKey,
         kind: node.kind,
@@ -264,7 +267,7 @@ export async function reconcileMission(uow: MissionUnitOfWork, missionId: string
       patch.completedAt = now;
     }
     const start = decision.effects.find((effect) => effect.kind === "start_step");
-    if (start?.step === "plan") {
+    if (start?.step === "plan" || start?.step === "replan") {
       patch.capabilitySnapshot = await tx.capabilitySnapshot(locked.companyId, locked.strategistAgentId ?? snapshot.agent?.id ?? null, now) as unknown as Record<string, unknown>;
     }
     const changed = (Object.keys(patch) as Array<keyof MissionPatch>)
@@ -359,6 +362,10 @@ async function storeInteraction(uow: MissionUnitOfWork, mission: MissionRecord, 
  * each blocker exists first. Idempotent: each task has a deterministic
  * idempotency key, and the node row records it. Returns the tasks that can
  * start now (no blockers), whose assignees are woken after commit.
+ *
+ * After a revision (M3) it also finishes the open tasks the revision changed:
+ * a task that now waits for a new node gets it as a blocker, and a task whose
+ * new role was staffed after the revision gets its agent.
  */
 async function createNodeIssues(ports: MissionPorts, mission: MissionRecord): Promise<string[]> {
   const plan = await approvedPlan(ports, mission);
@@ -369,6 +376,7 @@ async function createNodeIssues(ports: MissionPorts, mission: MissionRecord): Pr
   const graphNodes = new Map(plan.graph.nodes.map((node) => [node.key, node]));
   const issueByKey = new Map(nodes.flatMap((node) => node.issueId ? [[node.nodeKey, node.issueId] as const] : []));
   const ready: string[] = [];
+  const created = new Set<string>();
   for (const row of [...nodes].sort((left, right) => left.position - right.position)) {
     if (row.issueId) continue;
     const node = graphNodes.get(row.nodeKey);
@@ -386,11 +394,28 @@ async function createNodeIssues(ports: MissionPorts, mission: MissionRecord): Pr
       originKind: MISSION_NODE_ORIGIN_KIND,
       originId: mission.id,
       createdByUserId: mission.launchedByUserId,
-      idempotencyKey: `mission:${mission.id}:node:${node.key}`,
+      // A node a revision added (or brought back) gets a fresh task, not the retired one.
+      idempotencyKey: `mission:${mission.id}:node:${node.key}${row.addedInRevisionId ? `:${row.addedInRevisionId}` : ""}`,
     });
     await ports.setNodeIssue(row.id, issue.id);
     issueByKey.set(row.nodeKey, issue.id);
+    created.add(row.nodeKey);
     if (!blockedBy.length) ready.push(issue.id);
+  }
+  for (const row of nodes) {
+    const node = graphNodes.get(row.nodeKey);
+    if (!node || !row.issueId || created.has(row.nodeKey) || row.status === "done" || row.status === "cancelled" || row.startedAt) continue;
+    const agentId = agentByRole.get(node.ownerRoleKey) ?? null;
+    const waitsForNew = nodeBlockerKeys(node).some((key) => created.has(key));
+    if (!waitsForNew && (row.assigneeAgentId || !agentId)) continue;
+    await ports.updateNodeIssue(mission.companyId, row.issueId, {
+      title: nodeIssueTitle(node),
+      description: nodeIssueDescription({ missionTitle: mission.title, node, brief: plan.brief, role: roleByKey.get(node.ownerRoleKey) ?? null }),
+      assigneeAgentId: agentId,
+      blockedByIssueIds: nodeBlockerKeys(node).map((key) => issueByKey.get(key)).filter((id): id is string => Boolean(id)),
+      ...(waitsForNew ? { status: "blocked" as const } : {}),
+    });
+    if (!waitsForNew && row.status === "todo") ready.push(row.issueId);
   }
   return ready;
 }

@@ -11,7 +11,8 @@ import { predictSpendingClass, observedBillingContradicts } from "./domain/spend
 import { applyStrategistGuards, missingGuardKeys, strategistRequirements, type StrategistGuardInput } from "./domain/strategist-guards.js";
 import { resolveModelForRole, type ModelCandidate } from "./domain/model-resolver.js";
 import { describeEstimate, estimateMission } from "./domain/estimator.js";
-import { decideMission, MISSION_MAX_STEP_ATTEMPTS, MISSION_STAFFING_RECHECK_MS, type MissionExecutionFacts, type MissionFacts } from "./domain/state-machine.js";
+import { diffPlans, isFrozen, type PlanShape } from "./domain/revision.js";
+import { canRequestChanges, decideMission, MISSION_MAX_STEP_ATTEMPTS, MISSION_STAFFING_RECHECK_MS, type MissionExecutionFacts, type MissionFacts } from "./domain/state-machine.js";
 import { copyCredentialEnv, nodeIssueDescription, orderNodes, renderMissionReport, roleInstructions } from "./domain/execution.js";
 import { isModelPriced, priceResolvedModel } from "./adapters/pricing.js";
 import { resetOpenRouterPricesForTests, setOpenRouterPricesForTests } from "../../services/openrouter-prices.js";
@@ -594,6 +595,110 @@ describe("mission state machine", () => {
       // Credits back: planning starts over with fresh attempts; execution wakes its tasks.
       expect(paused("planning", true)).toMatchObject({ to: "planning", code: null, counters: { stepAttempts: 0 }, nextCheckAt: T0 });
       expect(paused("executing", true)).toMatchObject({ to: "executing", effects: [{ kind: "wake_nodes" }] });
+    });
+
+    describe("revisions (M3)", () => {
+      const launched = (overrides: Partial<MissionFacts> = {}) => facts({ hasBrief: true, execution: executing(), ...overrides });
+
+      it("starts a replan step, and is not held to the planning budget once launched", () => {
+        const spent = { spentCents: 5_000, reservationCents: 150, planningBudgetCents: 300, hardStop: false };
+        expect(decideMission(launched({ phase: "replanning", budget: spent }), T0)).toMatchObject({
+          to: "replanning", effects: [{ kind: "start_step", step: "replan", retry: false }], counters: { stepAttempts: 1 }, nextCheckAt: at(30),
+        });
+        // The project hard stop still pauses it, and Resume returns to replanning.
+        expect(decideMission(launched({ phase: "replanning", step: step({ name: "replan" }), budget: { ...spent, hardStop: true } }), T0))
+          .toMatchObject({ to: "paused", code: "budget_hard_stop", resumePhase: "replanning" });
+      });
+
+      it("sends a recorded revision to the existing approval, or plans again when it is over the cap", () => {
+        const recorded = launched({ phase: "replanning", step: step({ name: "replan", recorded: true }) });
+        expect(decideMission(recorded, T0)).toMatchObject({ to: "awaiting_approval", effects: [{ kind: "close_step" }, { kind: "open_approval" }] });
+        expect(decideMission({ ...recorded, planIsOverCap: true }, T0)).toMatchObject({
+          to: "replanning", code: "estimate_over_cap", effects: [{ kind: "close_step" }, { kind: "start_step", step: "replan" }],
+        });
+        expect(decideMission({ ...recorded, planIsOverCap: true, overCapReplans: 1 }, T0))
+          .toMatchObject({ to: "blocked", code: "estimate_over_cap", resumePhase: "replanning" });
+      });
+
+      it("retries a failed replan step and blocks after rejected proposals, resuming in replanning", () => {
+        const failed = launched({ phase: "replanning", stepAttempts: 1, step: step({ name: "replan", runActive: false, settledAt: T0 }) });
+        expect(decideMission(failed, at(1))).toMatchObject({ to: "replanning", effects: [{ kind: "close_step" }, { kind: "start_step", step: "replan", retry: true }] });
+        expect(decideMission(launched({ phase: "replanning", proposalRejections: 3, step: step({ name: "replan" }) }), T0))
+          .toMatchObject({ to: "blocked", code: "plan_invalid", resumePhase: "replanning" });
+      });
+
+      it("revises a rejected revision again instead of planning from scratch", () => {
+        const rejected = (planRejections: number) => decideMission(launched({ phase: "awaiting_approval", planRejections,
+          interaction: { kind: "approval", status: "rejected", targetsCurrentPlan: true } }), T0);
+        expect(rejected(0)).toMatchObject({ to: "replanning", code: "plan_rejected", effects: [{ kind: "start_step", step: "replan" }] });
+        expect(rejected(2)).toMatchObject({ to: "blocked", code: "plan_rejection_limit", resumePhase: "replanning" });
+      });
+
+      it("keeps an approved revision waiting for Launch to apply it", () => {
+        expect(decideMission(launched({ phase: "approved" }), at(10_000))).toMatchObject({ to: "approved", effects: [] });
+      });
+
+      it("allows a change request only while launched work runs or is stopped", () => {
+        expect(canRequestChanges("executing", true)).toBe(true);
+        expect(canRequestChanges("blocked", true)).toBe(true);
+        expect(canRequestChanges("paused", true)).toBe(true);
+        expect(canRequestChanges("blocked", false)).toBe(false);
+        for (const phase of ["staffing", "replanning", "awaiting_approval", "approved", "completed"] as const) {
+          expect(canRequestChanges(phase, true)).toBe(false);
+        }
+      });
+    });
+  });
+});
+
+describe("plan revisions (M3)", () => {
+  const running = () => validPlan() as unknown as PlanShape;
+  const nodesOf = (plan: PlanShape) => new Map(plan.graph.nodes.map((entry) => [entry.key, entry]));
+
+  it("freezes a node whose task is done or was started", () => {
+    expect(isFrozen({ status: "done", startedAt: null })).toBe(true);
+    expect(isFrozen({ status: "todo", startedAt: new Date() })).toBe(true);
+    expect(isFrozen({ status: "blocked", startedAt: null })).toBe(false);
+  });
+
+  it("accepts a revision that keeps frozen nodes and changes, removes and adds open ones", () => {
+    const plan = running();
+    const frozen = [nodesOf(plan).get("plan")!];
+    const next = validPlan();
+    next.graph.nodes[1] = { ...next.graph.nodes[1]!, description: "Build it with a waitlist" };
+    next.graph.nodes.push(node("docs", "dev", { dependsOn: ["build"], producesDeliverableKeys: ["site"] }));
+    const result = validateMissionPlan(next.workforce, next.graph, { ...planContext(), revision: { frozenNodes: frozen, staffedRoles: plan.workforce.roles } });
+    expect(result).toMatchObject({ ok: true });
+  });
+
+  it("rejects a revision that changes or drops a frozen node (F1)", () => {
+    const plan = running();
+    const frozen = [nodesOf(plan).get("plan")!, nodesOf(plan).get("build")!];
+    const next = validPlan();
+    next.graph.nodes[0] = { ...next.graph.nodes[0]!, title: "Plan it differently" };
+    const changed = validateMissionPlan(next.workforce, next.graph, { ...planContext(), revision: { frozenNodes: frozen, staffedRoles: [] } });
+    expect(changed.ok ? [] : changed.issues).toEqual([expect.objectContaining({ code: "F1", path: "graph.nodes[0]" })]);
+    const dropped = validateMissionPlan(next.workforce, next.graph, { ...planContext(), revision: { frozenNodes: [{ ...frozen[0]!, key: "gone" }], staffedRoles: [] } });
+    expect(dropped.ok ? [] : dropped.issues).toEqual([expect.objectContaining({ code: "F1", path: "graph.nodes" })]);
+  });
+
+  it("rejects a revision that changes a staffed role's kind or staffing (F2)", () => {
+    const plan = running();
+    const next = validPlan();
+    next.workforce.roles[1] = role("dev", "producer", "lead", { mode: "reuse", agentId: REUSED, rationale: "Here already" });
+    const result = validateMissionPlan(next.workforce, next.graph, { ...planContext(), revision: { frozenNodes: [], staffedRoles: plan.workforce.roles } });
+    expect(result.ok ? [] : result.issues).toEqual([expect.objectContaining({ code: "F2", path: "workforce.roles[1]" })]);
+  });
+
+  it("lists kept, changed, removed and added nodes, and new and dropped roles", () => {
+    const plan = running();
+    const next = validPlan();
+    next.workforce.roles.push(role("writer", "producer", "lead"));
+    next.graph.nodes[1] = { ...next.graph.nodes[1]!, dependsOn: [] };
+    next.graph.nodes.splice(0, 1);
+    next.graph.nodes.push(node("docs", "writer", { dependsOn: ["build"] }));
+    expect(diffPlans(plan, next as unknown as PlanShape)).toEqual({
+      kept: ["check"], changed: ["build"], removed: ["plan"], added: ["docs"], newRoles: ["writer"], droppedRoles: [],
     });
   });
 });
