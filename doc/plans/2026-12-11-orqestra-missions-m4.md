@@ -1,7 +1,8 @@
 # Orqestra Missions M4: fewer clicks, better inputs
 
 Status: decisions approved by the board on 2026-12-11, all five as
-recommended. Nothing is built.
+recommended. Phase 0 spikes done on 2026-12-11 (see "Phase 0 results"); they
+amend decisions 1, 5 and 7. Nothing else is built.
 Builds on M1, M2 and M3 (`doc/plans/2026-12-08-orqestra-missions-m3.md`, open
 as harshit-chouhan-04/Orqestra#12). M4 starts after M3 is merged.
 
@@ -47,6 +48,9 @@ a model. Record the result in "Implementation notes" of the M3 plan.
    declines every agent in one transaction, with the same effects as
    `hire_agent` for each one (activate, set the agent budget). The decision
    code lives in `server/src/modules/agent-lifecycle`, next to `hire_agent`.
+   (Amended by S15: today's per-agent decision opens its own transaction, so
+   its body moves into a function that runs inside a given transaction, and
+   both `hire_agent` and `hire_agents` call it.)
 2. **Missions ask once per staffing pass.** When staffing finds roles to hire
    (at launch, and when a revision is applied), it creates every agent as
    `pending_approval` and one `hire_agents` approval, in one transaction. Each
@@ -64,16 +68,20 @@ a model. Record the result in "Implementation notes" of the M3 plan.
 
 5. **Launch adds to the project budget, never replaces it.** For an attached
    project, launch raises the project's lifetime hard stop by the mission's
-   execution budget: new amount = (current amount, or whole-cent spend when the
-   project has no policy) + execution budget. Today launch overwrites the
+   execution budget: new amount = max(current amount, whole-cent project
+   spend) + execution budget, or spend + budget when the project has no policy.
+   (Amended by S17: current + budget leaves an overspent project paused.) Today launch overwrites the
    amount, which is why M2 blocked attach. The change is logged as a budget
    change on the project and names the mission.
 6. **Only someone who may change the project budget can launch into it.** Launch
    checks the same permission as a project budget edit. Without it, the blocker
    `mission_launch_attached_project` stays, with a clearer reason.
 7. **A mission measures its own spend in an attached project.** Spend is the sum
-   of cost events whose `issueId` is the mission's root issue or one of its
-   descendants (`cost_events.issue_id` exists). This replaces whole-project
+   of cost events whose `issueId` is in the mission's task tree
+   (`cost_events.issue_id` exists). The tree is the root task, its descendants,
+   and any task whose `originIssueId` is in the tree, recursively. (Amended by
+   S16: agents may nest only two levels, so a sub-task an agent asks for under a
+   mission task is placed at the top level, with its origin kept.) This replaces whole-project
    spend for attached missions, for planning and execution. Created and
    continued projects keep project spend (they hold only the mission's work).
 8. **The mission stops itself at its budget.** The project hard stop is shared
@@ -153,6 +161,51 @@ embedded Postgres. A failed spike changes the decision before any code.
 | S18 the Strategist reads root files | Can the Strategist's run token list and download attachments on the mission's root issue? | 10, 12 |
 | S19 the planning hold | With `attachmentsPending`, does the reconciler leave the brief step unstarted, and does `inputs_ready` (or the timeout) start it? | 11 |
 | S20 list digest cost | For 100 missions, is the number of queries fixed, and how long does the list take? | 13 |
+
+## Phase 0 results
+
+Run on 2026-12-11 on branch `orqestra/missions-m4-plan`:
+`server/src/__tests__/missions-m4-spikes.test.ts`, 11 tests, all pass.
+
+- **S15, one approval for several hires: holds, with an amendment to
+  decision 1.** A `hire_agents` approval is stored, since `approvals.type` is
+  free text. Deciding it today resolves the approval and activates no agent:
+  `approvalService.decide` sends only `hire_agent` to the lifecycle. Approving
+  or declining each agent through the lifecycle works. Each call takes its own
+  company-locked transaction, so a team decision needs the per-agent body to run
+  inside one shared transaction (decision 1, amended).
+- **S16, spend by task tree: holds, with an amendment to decision 7.**
+  - A run's cost takes its task from the run's context
+    (`resolveLedgerScopeForRun`).
+  - `costService.issueTreeSummary` over the root task sums the mission's step
+    and node tasks, and leaves out other work in the same project and project
+    costs with no task.
+  - **The finding:** an agent may nest tasks only two levels deep
+    (`MAX_AGENT_TASK_HIERARCHY_DEPTH`). A sub-task requested under a mission
+    task, with no `expectedParentId`, is placed at the top level (parent
+    `null`), outside the tree. Such tasks keep the run's task as
+    `originIssueId`, so the mission's tree also follows origins (decision 7,
+    amended). Slice 5 tests this with a task created during a real run.
+- **S17, adding to a project budget: holds, with an amendment to decision 5.**
+  - Raising the amount above spend resumes a paused project. Spending past the
+    new amount pauses it again.
+  - **The finding:** for an overspent project (100 cap, 200 spent), current +
+    budget (150) leaves it paused, so the mission could not start. The new
+    amount is max(current, spend) + budget (decision 5, amended).
+  - `upsertPolicy` records `updatedByUserId` but writes no activity entry, so
+    launch logs the change itself.
+- **S18, the Strategist reads the root task: holds.** The access service allows
+  the mission's Strategist `issue:read` on the root task. The attachment
+  download route uses the same decision; slice 6 tests the download over HTTP.
+- **S19, when planning starts: holds, and decision 11 is needed.** Create queues
+  the mission's work (`tx.notify`), and the first reconcile starts the brief
+  step at once. Files uploaded after create would miss the first step without
+  the hold.
+- **S20, the cost of the list: holds.** For 10 missions, 10 full views took
+  132 ms; the four grouped digest queries took 2 ms. The missions were still
+  planning, with no tasks or team, so the full views are a lower bound. Each
+  company has at most 10 active missions (`mission_limit_reached`); the list
+  also returns finished ones, so paging still matters.
 
 ## Slices
 
