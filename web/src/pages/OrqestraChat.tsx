@@ -31,6 +31,8 @@ import {
 } from "@paperclipai/ui-kit/dropdown-menu";
 import { ApiError } from "../api/client";
 import { chatApi } from "../api/chat";
+import { automationsApi } from "../api/automations";
+import { DraftCard, RunResultItem } from "../components/Automation";
 import { OutOfCreditsNotice } from "../components/CreditBalance";
 import { EmptyState } from "../components/EmptyState";
 import { OrqestraFrame } from "../components/OrqestraFrame";
@@ -63,6 +65,8 @@ function creditsText(credits: string | null): string | null {
   return `${credits} ${credits === "1" ? "credit" : "credits"}`;
 }
 
+const isRunning = (status: string | undefined) => status === "issue_created" || status === "received";
+
 const newRequestId = () => (globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}`);
 
 interface PendingTurn {
@@ -70,6 +74,8 @@ interface PendingTurn {
   user: DesignerMessageView | null;
   reply: DesignerMessageView | null;
   text: string;
+  /** Drafts the Designer proposed in this reply, as they arrive. */
+  drafts: DesignerMessageView[];
 }
 
 /** Your conversations with the Designer: a list beside the open one. */
@@ -156,7 +162,7 @@ function NewChat({ available, ownKeyReplyCredits }: { available: boolean; ownKey
       <div className="space-y-2 pt-6">
         <h1 className="orq-display text-3xl font-semibold text-orq-ink">Chat with the Designer</h1>
         <p className="orq-reading max-w-prose text-base text-orq-ink-muted">
-          Think a task through before you start it. The Designer can help you shape a request, but it can't run work or use your apps.
+          Think a task through before you start it. The Designer can help you shape a request, or set up work that repeats as an automation you approve.
           {ownKeyReplyCredits !== null ? ` Each reply uses your OpenRouter key and costs ${creditsText(String(ownKeyReplyCredits))}.` : " Each reply costs credits for what it uses."}
         </p>
       </div>
@@ -179,11 +185,13 @@ function ChatThread({ conversationId, available }: { conversationId: string; ava
   const [pending, setPending] = useState<PendingTurn | null>(null);
   const [sendError, setSendError] = useState<unknown>(null);
   const [draft, setDraft] = useState("");
+  /** A run from this chat just ended and its result message isn't here yet. */
+  const awaitingResult = useRef(false);
   const detail = useQuery({
     queryKey: detailKey,
     queryFn: () => chatApi.get(companyId, conversationId),
     // A reply still writing elsewhere (another tab, a reload) is followed until it ends.
-    refetchInterval: (query) => (!pending && query.state.data?.messages.some((m) => m.status === "streaming") ? 2_000 : false),
+    refetchInterval: (query) => (!pending && (query.state.data?.messages.some((m) => m.status === "streaming") || awaitingResult.current) ? 2_000 : false),
   });
   const view = useQueryView(detail);
   const bottomRef = useRef<HTMLDivElement>(null);
@@ -191,13 +199,14 @@ function ChatThread({ conversationId, available }: { conversationId: string; ava
 
   async function send(content: string) {
     setSendError(null);
-    setPending({ content, user: null, reply: null, text: "" });
+    setPending({ content, user: null, reply: null, text: "", drafts: [] });
     const onEvent = (event: DesignerStreamEvent) => {
       setPending((turn) => {
         if (!turn) return turn;
         if (event.type === "message") return { ...turn, user: event.message };
         if (event.type === "start") return { ...turn, reply: event.message };
         if (event.type === "delta") return { ...turn, text: turn.text + event.text };
+        if (event.type === "draft") return { ...turn, drafts: [...turn.drafts, event.message] };
         const final = event.type === "done" ? event.message : event.reply;
         return final ? { ...turn, reply: final, text: final.content } : turn;
       });
@@ -232,16 +241,44 @@ function ChatThread({ conversationId, available }: { conversationId: string; ava
   }, []);
 
   const messages = detail.data?.messages ?? [];
+  const pendingIds = new Set([pending?.user?.id, pending?.reply?.id, ...(pending?.drafts.map((d) => d.id) ?? [])]);
+  // A new draft replaces every older one in the conversation.
+  const older = pending?.drafts.length
+    ? messages.map((m) => (m.draft && m.draft.state === "current" ? { ...m, draft: { ...m.draft, state: "replaced" as const } } : m))
+    : messages;
   const shown: DesignerMessageView[] = pending
     ? [
-      ...messages.filter((m) => m.id !== pending.user?.id && m.id !== pending.reply?.id),
-      pending.user ?? { id: "pending-user", role: "user", content: pending.content, status: "complete", errorCode: null, credits: null, createdAt: "", completedAt: null },
+      ...older.filter((m) => !pendingIds.has(m.id)),
+      pending.user ?? { id: "pending-user", role: "user", kind: "text", content: pending.content, status: "complete", errorCode: null, credits: null, createdAt: "", completedAt: null, draft: null, runResult: null },
       ...(pending.reply ? [{ ...pending.reply, content: pending.text }] : []),
+      ...pending.drafts,
     ]
     : messages;
+  const hasAutomationMessages = shown.some((m) => m.kind !== "text");
+  const automations = useQuery({
+    queryKey: queryKeys.automations.list(companyId),
+    queryFn: () => automationsApi.list(companyId),
+    enabled: hasAutomationMessages,
+    // A run from this chat is in progress: check again until it ends.
+    refetchInterval: (query) => (query.state.data?.some((a) => a.conversationId === conversationId && isRunning(a.lastRun?.status)) ? 5_000 : false),
+  });
+  // When a run from this chat ends, its result message is new: fetch the messages again.
+  const runsKey = (automations.data ?? []).filter((a) => a.conversationId === conversationId)
+    .map((a) => `${a.lastRun?.id ?? ""}:${a.lastRun?.status ?? ""}`).join("|");
+  const reported = new Set(messages.map((m) => m.runResult?.routineRunId).filter(Boolean));
+  awaitingResult.current = (automations.data ?? []).some((a) => a.conversationId === conversationId && a.lastRun?.completedAt
+    && !reported.has(a.lastRun.id) && Date.now() - new Date(a.lastRun.completedAt).getTime() < 120_000);
+  const seenRuns = useRef<string | null>(null);
+  useEffect(() => {
+    if (seenRuns.current !== null && seenRuns.current !== runsKey) void queryClient.invalidateQueries({ queryKey: detailKey });
+    seenRuns.current = runsKey;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [runsKey]);
+  const automationFor = (pick: (a: NonNullable<typeof automations.data>[number]) => boolean) => automations.data?.find(pick) ?? null;
   const streaming = shown.find((m) => m.role === "assistant" && m.status === "streaming") ?? null;
+  const lastText = [...shown].reverse().find((m) => m.kind === "text");
   const waiting = pending !== null && !pending.reply;
-  const last = shown.at(-1);
+  const last = lastText;
   const retryContent = last && last.role === "assistant" && last.status === "failed"
     ? [...shown].reverse().find((m) => m.role === "user")?.content ?? null
     : null;
@@ -267,10 +304,19 @@ function ChatThread({ conversationId, available }: { conversationId: string; ava
       </header>
 
       <ol aria-label="Messages" aria-busy={pending !== null || undefined} className="flex-1 space-y-6">
-        {shown.map((message) => <MessageItem key={message.id} message={message} />)}
+        {shown.map((message) => {
+          if (message.kind === "draft" && message.draft) {
+            return <DraftCard key={message.id} message={message} conversationId={conversationId} automation={automationFor((a) => a.draftMessageId === message.id)} />;
+          }
+          if (message.kind === "run_result") {
+            return <RunResultItem key={message.id} message={message} automation={automationFor((a) => a.id === message.runResult?.automationId)} />;
+          }
+          return <MessageItem key={message.id} message={message} />;
+        })}
         {waiting ? <li className="text-sm text-orq-ink-muted" aria-live="polite">The Designer is thinking…</li> : null}
       </ol>
-      <div ref={bottomRef} />
+      {/* Scrolls past the sticky composer so the newest message isn't under it. */}
+      <div ref={bottomRef} className="scroll-mb-40" />
 
       {retryContent && !pending ? (
         <div>

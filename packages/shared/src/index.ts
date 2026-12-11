@@ -3082,6 +3082,8 @@ export * from "./model-prices.js";
 export * from "./signup.js";
 export * from "./credits.js";
 export * from "./designer-chat.js";
+export * from "./designer-automation.js";
+export * from "./consumer-apps.js";
 export * from "./billing.js";
 export * from "./ai-connection-router.js";
 export * from "./ai-connection-usage.js";

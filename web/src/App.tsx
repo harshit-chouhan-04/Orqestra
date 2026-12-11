@@ -12,6 +12,8 @@ const OrqestraDiscover = lazy(() => import("./pages/OrqestraDiscover").then((mod
 const OrqestraTeam = lazy(() => import("./pages/OrqestraTeam").then((module) => ({ default: module.OrqestraTeam })));
 const JoinTeam = lazy(() => import("./pages/JoinTeam").then((module) => ({ default: module.JoinTeam })));
 const OrqestraChat = lazy(() => import("./pages/OrqestraChat").then((module) => ({ default: module.OrqestraChat })));
+const OrqestraApps = lazy(() => import("./pages/OrqestraApps").then((module) => ({ default: module.OrqestraApps })));
+const OrqestraAutomations = lazy(() => import("./pages/OrqestraAutomations").then((module) => ({ default: module.OrqestraAutomations })));
 const OrqestraSettings = lazy(() => import("./pages/OrqestraSettings").then((module) => ({ default: module.OrqestraSettings })));
 
 function Signed({ children }: { children: ReactNode }) {
@@ -36,11 +38,14 @@ export function AppRoutes() {
       <Route path="/" element={<Signed><OrqestraHome /></Signed>} />
       <Route path="/chat" element={<Signed><OrqestraChat /></Signed>} />
       <Route path="/chat/:conversationId" element={<Signed><OrqestraChat /></Signed>} />
+      <Route path="/automations" element={<Signed><OrqestraAutomations /></Signed>} />
+      <Route path="/automations/:automationId" element={<Signed><OrqestraAutomations /></Signed>} />
       <Route path="/work" element={<Signed><OrqestraWork /></Signed>} />
       <Route path="/work/:missionId" element={<Signed><OrqestraRequest /></Signed>} />
       <Route path="/discover" element={<Signed><OrqestraDiscover /></Signed>} />
       <Route path="/team" element={<Signed><OrqestraTeam /></Signed>} />
       <Route path="/settings" element={<Signed><OrqestraSettings /></Signed>} />
+      <Route path="/settings/apps" element={<Signed><OrqestraApps /></Signed>} />
       <Route path="/join/:token" element={<Signed><JoinTeam /></Signed>} />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>

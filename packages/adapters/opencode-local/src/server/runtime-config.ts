@@ -3,6 +3,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { asBoolean } from "@paperclipai/adapter-utils/server-utils";
+import type { AdapterRuntimeMcpServer } from "@paperclipai/adapter-utils";
 import { installSandboxToolMemoryPreference } from "./sandbox-tool-memory.js";
 
 type PreparedOpenCodeRuntimeConfig = {
@@ -132,6 +133,36 @@ export function applyOpenCodeProviderEnvAliases(
   return env;
 }
 
+/**
+ * The run's connected apps (`ctx.runtimeMcp`) as OpenCode remote MCP servers.
+ * Names are made unique the way the Claude adapter does it, and limited to
+ * characters OpenCode can use in tool names. `oauth: false` stops OpenCode
+ * starting its own sign-in: the server already gives each a run-scoped token.
+ */
+export function openCodeMcpServers(servers: AdapterRuntimeMcpServer[]): Record<string, unknown> {
+  const used = new Set<string>();
+  const out: Record<string, unknown> = {};
+  for (const server of servers) {
+    const base = server.name.trim().replace(/[^A-Za-z0-9_-]+/g, "_") || "app";
+    let name = base;
+    if (used.has(name)) name = `${base}-${server.connectionId.slice(0, 8)}`;
+    let suffix = 2;
+    while (used.has(name)) {
+      name = `${base}-${server.connectionId.slice(0, 8)}-${suffix}`;
+      suffix += 1;
+    }
+    used.add(name);
+    out[name] = {
+      type: "remote",
+      url: server.url,
+      headers: { Authorization: `Bearer ${server.token}` },
+      enabled: true,
+      oauth: false,
+    };
+  }
+  return out;
+}
+
 export async function prepareOpenCodeRuntimeConfig(input: {
   env: Record<string, string>;
   config: Record<string, unknown>;
@@ -142,6 +173,8 @@ export async function prepareOpenCodeRuntimeConfig(input: {
    */
   useSourceGlobalPaths?: boolean;
   sandboxToolOomPreference?: boolean;
+  /** The run's connected apps, mounted as MCP servers in the per-run config. */
+  runtimeMcpServers?: AdapterRuntimeMcpServer[];
 }): Promise<PreparedOpenCodeRuntimeConfig> {
   const skipPermissions = asBoolean(input.config.dangerouslySkipPermissions, true);
   const aliasedEnv = applyOpenCodeProviderEnvAliases(input.env);
@@ -286,7 +319,15 @@ export async function prepareOpenCodeRuntimeConfig(input: {
     notes.push(`Pinned OpenCode small_model to the run's model, ${pinnedSmallModel}.`);
   }
   const inlineSmallModel = smallModel || pinnedSmallModel;
-  await fs.writeFile(runtimeConfigPath, `${JSON.stringify(nextConfig, null, 2)}\n`, "utf8");
+  const mountedApps = openCodeMcpServers(input.runtimeMcpServers ?? []);
+  const mountedCount = Object.keys(mountedApps).length;
+  if (mountedCount > 0) {
+    nextConfig.mcp = { ...(isPlainObject(existingConfig.mcp) ? existingConfig.mcp : {}), ...mountedApps };
+    notes.push(`Mounted ${mountedCount} connected app(s) as MCP servers.`);
+  }
+  // Owner-only: with connected apps the file holds run-scoped bearer tokens.
+  await fs.writeFile(runtimeConfigPath, `${JSON.stringify(nextConfig, null, 2)}\n`, { encoding: "utf8", mode: 0o600 });
+  await fs.chmod(runtimeConfigPath, 0o600);
   if (input.sandboxToolOomPreference) {
     try {
       await installSandboxToolMemoryPreference(runtimeConfigDir);

@@ -86,6 +86,76 @@ setting `chat` controls it:
 - **What is charged.** What the model reports using, whether the reply finished,
   failed or was stopped. Replies running at the same time in different conversations
   are not held against each other, so a balance can go slightly below zero.
+- **Tool calls.** When the Designer proposes an automation draft (below), the tool
+  call is part of the same reply and its usage is charged with it, once.
+
+## Automations from chat
+
+When a person asks for work that repeats, the Designer can call its
+`propose_automation` tool. The draft is stored as a chat message of kind `draft`
+and shown as a card with an estimate. Nothing runs until the person chooses:
+
+- **Try once** makes a paused routine and runs it once.
+- **Approve** makes the routine active, so it runs on its schedule.
+
+The routine is assigned to the workspace's built-in **Automations** agent, set up the
+first time either is used (`designer_automations` links the routine to its chat).
+Each run is an ordinary agent run: it is checked for credits when it is queued and
+charged for what it uses, as any run. When it ends, the agent's last comment is
+posted back to the chat as a `run_result` message, free of charge.
+
+The instance general setting `automations` controls it:
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `enabled` | absent | On or off. Absent: on wherever chat is. |
+| `model` | absent | OpenRouter model id for the Automations agent and the estimate. Absent: the first model in `platformModels`. Used when a workspace's agent is first set up. |
+| `minIntervalMinutes` | `60` | The shortest time between two scheduled runs (60 to 10,080). |
+
+- **The estimate.** Each step is priced like a mission node of the same effort
+  (small, medium, large) on the runner's model, shown as a range (×0.6 to ×1.8) in
+  whole credits. On the workspace's own key it shows the run fee instead. It is a
+  guide, not a promise.
+- **When it can't run.** Try once and Approve are refused with
+  `automations_unavailable` while the agent has no usable model (credits off and no
+  own key, or no platform model), and with `apps_not_connected` while an app a step
+  needs is not connected or needs signing in again.
+- **Out of credits.** A run refused for credits pauses its automation
+  (`pausedReason: credits_exhausted`) and posts one message in its chat. The owner
+  resumes it after adding credits.
+- **Who can change one.** The person who set it up, or a team owner or admin.
+
+## Apps for automations
+
+A workspace connects an app once, as its shared account, in **Settings → Apps** in
+the consumer app or from a draft card. Team owners and admins connect and remove
+apps; in a personal workspace the person is the owner. Every agent of the
+workspace may use a connected app, with the app's recommended tool settings.
+
+- **Which apps.** Apps an agent calls as tools over remote MCP
+  (`consumerConnectMethod` in `packages/shared/src/consumer-apps.ts`). An app
+  connects with its own sign-in in a popup, a key or a pasted address, or with
+  nothing to fill in. Apps that need setup on the server first (an OAuth client,
+  a tenant address) are listed as not available until an operator sets them up
+  in the admin app.
+- **API.** `GET /api/companies/:companyId/apps`,
+  `POST /api/companies/:companyId/apps/:slug/connect` (`credentialValues` or
+  `link`; answers `authorize` with an address to open, or `connected`) and
+  `DELETE /api/companies/:companyId/apps/:slug`.
+- **The sign-in popup.** The OAuth callback posts its outcome to the consumer
+  app's window when sign-in started on a host in `PAPERCLIP_WEB_HOSTNAMES`.
+  Where the consumer and admin apps are on different hosts,
+  `PAPERCLIP_AUTH_PUBLIC_BASE_URL` must be the consumer host, so the callback
+  has the person's session.
+- **The Designer.** Its prompt lists the apps the workspace has connected and
+  the ones it can connect. A draft naming an app Orqestra doesn't have, or one
+  that isn't available here, is refused, and the Designer is told to drop it or
+  say so.
+- **Needs signing in again.** A connection whose health check failed counts as
+  not connected: Try once and Approve are refused with `apps_not_connected`, and
+  the Apps page offers Reconnect.
+- **Runs.** OpenCode agents get the run's connected apps as remote MCP servers
+  in their per-run config. App calls cost no credits; the run's model use does.
 
 ## Which key a run uses
 
@@ -170,6 +240,11 @@ personal workspace buys for it; a team's owners and admins buy for the team.
 | `GET/PATCH/DELETE /companies/:id/chat/conversations/:cid` | the person who started it | Messages with their credits; rename; delete. |
 | `POST /companies/:id/chat/conversations/:cid/messages` | the person who started it | `{ content, clientRequestId }`; answers with a Server-Sent Events stream. |
 | `POST /companies/:id/chat/conversations/:cid/messages/:mid/stop` | the person who started it | Stops a reply still streaming on this server process. |
+| `POST /companies/:id/chat/conversations/:cid/drafts/:mid/try` | the person who started it | Makes the automation (paused) if needed and runs it once. |
+| `POST /companies/:id/chat/conversations/:cid/drafts/:mid/approve` | the person who started it | Makes the automation, or turns on the one Try once made. |
+| `GET /companies/:id/automations[/:aid]` | members | Chat-made automations, or one with its last 20 runs. |
+| `POST /companies/:id/automations/:aid/run\|pause\|resume` | its owner; team owners and admins | Runs it now, pauses or resumes it. |
+| `DELETE /companies/:id/automations/:aid` | its owner; team owners and admins | Archives its routine. |
 | `GET /companies/:id/credits/packs` | members | The packs, `available`, and whether this person `canBuy`. |
 | `POST /companies/:id/credits/orders` | personal owner; team owners and admins | `{ packId }`: starts checkout; adds no credits. |
 | `GET /companies/:id/credits/orders[/:orderId]` | members | Recent orders, or one order's status. |

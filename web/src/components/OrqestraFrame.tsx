@@ -2,7 +2,7 @@ import { CreditBalance } from "./CreditBalance";
 import { WorkspaceSwitcher } from "./WorkspaceSwitcher";
 import { useEffect, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Compass, FolderOpen, Home, LogOut, MessageSquare, Settings, Sparkles, Users } from "lucide-react";
+import { Compass, FolderOpen, Home, LogOut, MessageSquare, Settings, Sparkles, Users, Zap } from "lucide-react";
 import { NavLink, useNavigate } from "react-router-dom";
 import { Button } from "@paperclipai/ui-kit/button";
 import { authApi } from "../api/auth";
@@ -17,6 +17,7 @@ export const ORQESTRA_NAV = [
   { to: "/", label: "Home", icon: Home, end: true },
   { to: "/chat", label: "Chat", icon: MessageSquare, end: false },
   { to: "/work", label: "My Work", icon: FolderOpen, end: false },
+  { to: "/automations", label: "Automations", icon: Zap, end: false },
   { to: "/discover", label: "Discover", icon: Compass, end: false },
   { to: "/team", label: "Team", icon: Users, end: false },
   { to: "/settings", label: "Settings", icon: Settings, end: false },

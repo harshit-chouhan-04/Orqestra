@@ -2,6 +2,7 @@ import { notifyRoutineExecutionStatus, type RoutineExecutionStatusScope } from "
 import { and, eq, inArray, or, sql } from "drizzle-orm";
 import type { Db } from "@paperclipai/db";
 import { issues, routineRuns, routines } from "@paperclipai/db";
+import { logger } from "../middleware/logger.js";
 
 const EXECUTION_ISSUE_TRANSIENT_FAILURE_CODE = "execution_issue_status";
 const EXECUTION_ISSUE_TRANSIENT_FAILURE_STATUSES = ["blocked", "cancelled"] as const;
@@ -50,8 +51,57 @@ export async function finalizeRoutineRun(executor: Db, runId: string, patch: Par
     .then((rows) => rows[0] ?? null);
 }
 
+/** What a listener hears when a routine run ends. */
+export interface RoutineRunSettled {
+  companyId: string;
+  routineId: string;
+  runId: string;
+  status: "completed" | "failed";
+  failureReason: string | null;
+  linkedIssueId: string | null;
+}
+export type RoutineRunSettledListener = (event: RoutineRunSettled) => Promise<void> | void;
+
+const settledListeners = new Set<RoutineRunSettledListener>();
+
+/**
+ * Other modules hear when a routine run moves to completed or failed here
+ * (doc/plans/2026-12-11-orqestra-saas-automations.md). The routines module
+ * owns when a run ends; a listener only reacts. Listeners run on the next
+ * tick, after the caller's own work, and their errors are logged, never
+ * thrown back. Some callers settle the run inside a larger transaction, so
+ * that transaction may not have committed yet: a listener that reads should
+ * first wait until the run row shows the status. Returns a function that
+ * removes the listener.
+ */
+export function onRoutineRunSettled(listener: RoutineRunSettledListener): () => void {
+  settledListeners.add(listener);
+  return () => settledListeners.delete(listener);
+}
+
+function emitRoutineRunSettled(row: typeof routineRuns.$inferSelect | null) {
+  if (!row || settledListeners.size === 0 || (row.status !== "completed" && row.status !== "failed")) return;
+  const event: RoutineRunSettled = {
+    companyId: row.companyId,
+    routineId: row.routineId,
+    runId: row.id,
+    status: row.status,
+    failureReason: row.failureReason ?? null,
+    linkedIssueId: row.linkedIssueId ?? null,
+  };
+  setImmediate(() => {
+    for (const listener of settledListeners) {
+      Promise.resolve()
+        .then(() => listener(event))
+        .catch((error) => logger.warn({ err: error, routineRunId: event.runId }, "routine run settled listener failed"));
+    }
+  });
+}
+
 export async function syncRoutineRunStatusForIssue(executor: Db, issueId: string) {
-  return executor.transaction(tx => syncLockedRoutineRunStatusForIssue(tx as unknown as Db, issueId));
+  const row = await executor.transaction(tx => syncLockedRoutineRunStatusForIssue(tx as unknown as Db, issueId));
+  emitRoutineRunSettled(row);
+  return row;
 }
 
 async function syncLockedRoutineRunStatusForIssue(executor: Db, issueId: string) {

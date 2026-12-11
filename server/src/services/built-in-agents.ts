@@ -76,6 +76,8 @@ export interface BuiltInAgentProvisionInput {
   adapterType?: string;
   adapterConfig?: Record<string, unknown>;
   budgetMonthlyCents?: number;
+  /** On Orqestra's key: the platform model to run on, in place of the first allowed one. Used only when first provisioned. */
+  platformModel?: string | null;
 }
 
 export interface BuiltInAgentProvisionActor {
@@ -321,6 +323,21 @@ const SUMMARIZER_SKILL = readBuiltInTextWithFallback(
 );
 
 const DEFINITIONS = validateBuiltInAgentDefinitions([
+  {
+    key: "automations",
+    displayName: "Automations",
+    featureKeys: ["automations"],
+    shortPurpose: "Runs the automations people set up in chat with the Designer.",
+    defaultInstructions:
+      "You are Orqestra's built-in Automations agent. Each task is one run of an automation a person set up. Do what the task's instructions say, use only the apps it names, and finish with one comment that is the result for the person: short, plain and complete.",
+    defaultRole: "general",
+    defaultIcon: "zap",
+    // Runs on Orqestra's key through OpenCode when credits are on. Without a
+    // platform model the first type is the fallback, and only "process" can be
+    // hired without a config: it waits for setup, so Try once is refused.
+    allowedAdapterTypes: ["process", "opencode_local", "claude_local", "codex_local", "gemini_local"],
+    defaultBudgetMonthlyCents: 0,
+  },
   {
     key: "briefs",
     displayName: "Briefs Agent",
@@ -944,10 +961,12 @@ export function builtInAgentService(db: Db) {
     if (!isConsumerWorkspaceRow(company)) return null;
     const settings = await loadCreditsSettings(db);
     if (!settings.enabled) return null;
-    const modelId = settings.platformModels.map((model) => openRouterModelId(model)).find(Boolean);
+    const { platformModel, ...rest } = input;
+    const modelId = (platformModel ? openRouterModelId(platformModel) : null)
+      ?? settings.platformModels.map((model) => openRouterModelId(model)).find(Boolean);
     if (!modelId) return null;
     return {
-      ...input,
+      ...rest,
       adapterType: "opencode_local",
       adapterConfig: { model: `openrouter/${modelId}` },
       [PLATFORM_DEFAULT]: true,
@@ -962,6 +981,10 @@ export function builtInAgentService(db: Db) {
     if (input.adapterType || input.adapterConfig) return input;
     const platform = await platformProvisionInput(companyId, definition, input);
     if (platform) return platform;
+    if (input.platformModel !== undefined) {
+      const { platformModel: _unused, ...rest } = input;
+      input = rest;
+    }
     if (definition.defaultAdapterType || definition.defaultAdapterConfig) {
       return {
         ...input,

@@ -185,6 +185,7 @@ import { agentChatMessageRoutes } from "./routes/agent-chat-messages.js";
 import { meWorkspaceRoutes } from "./routes/me-workspace.js";
 import { creditRoutes } from "./routes/credits.js";
 import { designerChatRoutes } from "./routes/designer-chat.js";
+import { designerAutomationRoutes } from "./routes/designer-automations.js";
 import { billingRoutes } from "./routes/billing.js";
 import { instanceWorkspaceRoutes } from "./routes/instance-workspaces.js";
 import { activityRoutes } from "./routes/activity.js";
@@ -828,6 +829,7 @@ export async function createApp(
   api.use(meWorkspaceRoutes(db));
   api.use(creditRoutes(db));
   api.use(designerChatRoutes(db));
+  api.use(designerAutomationRoutes(db));
   api.use(billingRoutes(db));
   api.use(instanceWorkspaceRoutes(db));
   api.use(builtInAgentRoutes(db));
@@ -1076,6 +1078,7 @@ export async function createApp(
       trustedLocalStdioRuntimeHost,
       toolGateway,
       connectionIntentHeartbeat,
+      consumerHostnames: opts.uiApps?.web ?? [],
     }),
   );
   api.use(connectionIntentBoardRoutes(db, connectionIntentHeartbeat));
