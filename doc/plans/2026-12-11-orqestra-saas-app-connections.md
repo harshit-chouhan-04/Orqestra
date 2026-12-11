@@ -132,14 +132,16 @@ In `packages/adapters/opencode-local/src/server/runtime-config.ts`, merge
   "headers": { "Authorization": "Bearer <token>" }, "enabled": true } } }
 ```
 
-The token stays in the per-run temporary config, which is already removed
-after the run. Then:
+`oauth: false` stops OpenCode starting its own sign-in. The token stays in
+the per-run temporary config, written owner-only and removed after the run.
+Server names are made unique as the Claude adapter does, limited to
+characters safe in tool names.
 
-- Set `runtimeToolDelivery` for OpenCode to `native_mcp`, so the server
-  prepares the servers for it.
-- Keep the discovery tools.
-- Tests: the config holds one entry per server; no `mcp` block when there are
-  none; the cleanup removes the file.
+The server already hands `runtimeMcp` to every adapter, whatever its
+`runtimeToolDelivery`, so that setting stays `environment` and the discovery
+tools are unchanged. Tests: one entry per server; no `mcp` block when there
+are none; the file is owner-only and removed by the cleanup; `execute` passes
+the run's servers through.
 
 ### Automations
 
@@ -174,7 +176,9 @@ explains how consumer connections are made.
 ## Slices
 
 1. **OpenCode mounts connected apps.** Adapter change and tests. On its own it
-   lets any OpenCode agent use apps connected in the admin app.
+   lets any OpenCode agent use apps connected in the admin app. The format
+   matches the shipped OpenCode (1.18.34) config schema; a real run with a
+   model key is still to be checked.
 2. **Consumer connect API.** The apps list, connect, remove, the post-message
    callback mode and the origin check, with route tests (owner/admin, member,
    viewer, other company).

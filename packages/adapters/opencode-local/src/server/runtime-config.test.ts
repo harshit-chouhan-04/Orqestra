@@ -243,6 +243,40 @@ describe("prepareOpenCodeRuntimeConfig", () => {
     await prepared.cleanup();
   });
 
+  it("mounts the run's connected apps as remote MCP servers, owner-only, and removes them afterwards", async () => {
+    const configHome = await makeConfigHome({ mcp: { local: { type: "local", command: ["x"] } } });
+    const prepared = await prepareOpenCodeRuntimeConfig({
+      env: { XDG_CONFIG_HOME: configHome },
+      config: {},
+      runtimeMcpServers: [
+        { name: "Slack", url: "https://api.example/mcp/slack", token: "tok-1", connectionId: "11111111-aaaa" },
+        { name: "Slack", url: "https://api.example/mcp/slack2", token: "tok-2", connectionId: "22222222-bbbb" },
+        { name: "Paperclip projects", url: "https://api.example/mcp/projects", token: "tok-3", connectionId: "paperclip-project-tools" },
+      ],
+    });
+    cleanupPaths.add(prepared.env.XDG_CONFIG_HOME);
+    const file = path.join(prepared.env.XDG_CONFIG_HOME, "opencode", "opencode.json");
+    const written = JSON.parse(await fs.readFile(file, "utf8"));
+    expect(written.mcp).toEqual({
+      local: { type: "local", command: ["x"] },
+      Slack: { type: "remote", url: "https://api.example/mcp/slack", headers: { Authorization: "Bearer tok-1" }, enabled: true, oauth: false },
+      "Slack-22222222": { type: "remote", url: "https://api.example/mcp/slack2", headers: { Authorization: "Bearer tok-2" }, enabled: true, oauth: false },
+      Paperclip_projects: { type: "remote", url: "https://api.example/mcp/projects", headers: { Authorization: "Bearer tok-3" }, enabled: true, oauth: false },
+    });
+    if (process.platform !== "win32") expect((await fs.stat(file)).mode & 0o777).toBe(0o600);
+    expect(prepared.notes).toContain("Mounted 3 connected app(s) as MCP servers.");
+    await prepared.cleanup();
+    await expect(fs.stat(file)).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
+  it("writes no MCP block when the run has no connected apps", async () => {
+    const configHome = await makeConfigHome({ theme: "system" });
+    const prepared = await prepareOpenCodeRuntimeConfig({ env: { XDG_CONFIG_HOME: configHome }, config: {}, runtimeMcpServers: [] });
+    cleanupPaths.add(prepared.env.XDG_CONFIG_HOME);
+    const written = JSON.parse(await fs.readFile(path.join(prepared.env.XDG_CONFIG_HOME, "opencode", "opencode.json"), "utf8"));
+    expect(written.mcp).toBeUndefined();
+  });
+
   it("allows all tools and connected tools by default", async () => {
     const configHome = await makeConfigHome({
       permission: {

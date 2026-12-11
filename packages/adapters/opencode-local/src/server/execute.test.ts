@@ -82,6 +82,31 @@ describe("OpenCode local skill injection", () => {
     expect(prompt).not.toContain("Create child issues");
   });
 
+  it("gives OpenCode the run's connected apps as MCP servers", async () => {
+    const commandPath = path.join(configHome, "fake-opencode-mcp");
+    await fs.writeFile(commandPath, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    let mounted: unknown;
+    runProcessMock.mockReset();
+    runProcessMock.mockImplementation(async (_runId, _target, _command, _args, options) => {
+      const home = (options as { env: Record<string, string> }).env.XDG_CONFIG_HOME;
+      mounted = JSON.parse(await fs.readFile(path.join(home, "opencode", "opencode.json"), "utf8")).mcp;
+      return probeResult({ stdout: JSON.stringify({ type: "text", sessionID: "mcp-session", part: { text: "Done" } }) });
+    });
+    const result = await execute({
+      runId: "mcp-run",
+      agent: { id: "agent-1", companyId: "company-1", name: "OpenCode", adapterType: "opencode_local", adapterConfig: {} },
+      runtime: { sessionId: null, sessionParams: null, sessionDisplayId: null, taskKey: null },
+      config: { command: commandPath, cwd: configHome, model: "openai/gpt-5", env: { OPENCODE_ALLOW_ALL_MODELS: "1" } },
+      context: {},
+      runtimeMcp: { getServers: () => [{ name: "linear", url: "https://api.example/mcp/linear", token: "run-token", connectionId: "conn-1" }] },
+      onLog: async () => {},
+    });
+    expect(result.exitCode).toBe(0);
+    expect(mounted).toEqual({
+      linear: { type: "remote", url: "https://api.example/mcp/linear", headers: { Authorization: "Bearer run-token" }, enabled: true, oauth: false },
+    });
+  });
+
   it("marks the completed final reply in resultJson only when the run succeeds", async () => {
     const commandPath = path.join(configHome, "fake-opencode-final");
     await fs.writeFile(commandPath, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
