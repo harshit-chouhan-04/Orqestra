@@ -65,6 +65,33 @@ export async function missionContext(uow: MissionUnitOfWork, actor: StepActor, m
     executionBudgetCapCents: mission.executionBudgetCapCents,
     capabilitySnapshot: mission.capabilitySnapshot,
     revision: mission.currentStep === "replan" ? await revisionContext(ports, mission) : null,
+    parent: mission.parentMissionId ? await parentContext(ports, mission.companyId, mission.parentMissionId) : null,
+  };
+}
+
+/** M3 decision 16: the earlier round's brief, final plan, report, produced documents and agents. */
+async function parentContext(ports: MissionPorts, companyId: string, parentId: string): Promise<MissionContext["parent"]> {
+  const parent = await ports.getMission(companyId, parentId);
+  if (!parent) return null;
+  const [briefProposal, plan, report, nodes, roles] = await Promise.all([
+    ports.latestAcceptedProposal(parent.id, "brief"),
+    approvedPlan(ports, parent),
+    ports.rootDocumentBody(companyId, parent.rootIssueId, "report"),
+    ports.listMissionNodes(companyId, parent.id),
+    ports.missionRoles(parent.id),
+  ]);
+  const documents = await ports.issueDocuments(companyId, nodes.flatMap((node) => node.issueId ? [node.issueId] : []));
+  return {
+    missionId: parent.id,
+    round: parent.round,
+    prompt: parent.prompt,
+    brief: briefOf(briefProposal?.payload),
+    plan: plan ? { workforce: plan.workforce, graph: plan.graph } : null,
+    report,
+    documents: nodes.flatMap((node) => node.issueId
+      ? (documents.get(node.issueId) ?? []).map((document) => ({ nodeKey: node.nodeKey, issueId: node.issueId!, identifier: node.identifier, key: document.key, title: document.title }))
+      : []),
+    agents: roles.flatMap((role) => role.agentId ? [{ roleKey: role.roleKey, agentId: role.agentId }] : []),
   };
 }
 

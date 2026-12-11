@@ -69,6 +69,11 @@ export interface MissionRecord {
   /** M3: the board's open change request while the plan is revised. */
   changeRequest: string | null;
   replanCount: number;
+  /** M3: the completed mission this one follows up, and this round's number. */
+  parentMissionId: string | null;
+  round: number;
+  /** M3: project spend when a follow-up round was created; its planning spend counts from here. */
+  planningSpendBaselineCents: string | null;
   completedAt: Date | null;
   createdAt: Date;
   updatedAt: Date;
@@ -151,7 +156,8 @@ export type MissionHireResult =
 
 export type NewMission = Pick<MissionRecord, "id" | "companyId" | "goalId" | "projectId" | "projectMode" | "rootIssueId" | "title"
   | "prompt" | "constraints" | "strategistAgentId" | "strategistApprovalId" | "planningBudgetCents" | "executionBudgetCapCents"
-  | "settingsSnapshot" | "idempotencyKey" | "requestFingerprint" | "createdByUserId" | "nextCheckAt">;
+  | "settingsSnapshot" | "idempotencyKey" | "requestFingerprint" | "createdByUserId" | "nextCheckAt">
+  & Partial<Pick<MissionRecord, "parentMissionId" | "round" | "planningSpendBaselineCents">>;
 
 export type MissionPatch = Partial<Omit<MissionRecord, "id" | "companyId" | "createdAt" | "phaseVersion" | "updatedAt">>;
 
@@ -287,6 +293,8 @@ export interface MissionPorts {
   lockMission(id: string): Promise<MissionRecord | null>;
   listMissions(companyId: string, limit: number): Promise<MissionRecord[]>;
   countActiveMissions(companyId: string): Promise<number>;
+  /** M3: the follow-up rounds of a mission, oldest first. */
+  followUps(companyId: string, parentMissionId: string): Promise<MissionRecord[]>;
   compareAndSet(id: string, expectedVersion: number, patch: MissionPatch, now: Date): Promise<MissionRecord | null>;
   insertProposal(values: NewProposal): Promise<{ proposal: ProposalRecord; replayed: boolean }>;
   acceptedProposal(missionId: string, stepSequence: number): Promise<ProposalRecord | null>;
@@ -317,6 +325,8 @@ export interface MissionPorts {
   // Issues, documents and interactions.
   createIssue(companyId: string, draft: IssueDraft): Promise<{ id: string }>;
   getIssueStatus(companyId: string, id: string): Promise<string | null>;
+  /** M3: the body of a document on the root task, or null. */
+  rootDocumentBody(companyId: string, issueId: string, key: "report"): Promise<string | null>;
   /** The documents on each issue (key and title only). */
   issueDocuments(companyId: string, issueIds: string[]): Promise<Map<string, Array<{ key: string; title: string | null }>>>;
   setIssueStatus(companyId: string, id: string, status: "done" | "cancelled"): Promise<void>;

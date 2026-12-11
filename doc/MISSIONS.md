@@ -168,6 +168,30 @@ turns change requests off). Past it, the request is refused with
   execution budget, under the project hard stop. Resume refuses to change the
   planning budget of a launched mission.
 
+## Follow-up rounds (M3)
+
+A completed mission stays `completed`. To build on its results, the board
+creates a follow-up round: `POST /companies/:id/missions` with `parentMissionId`
+instead of `project`. The parent must be `completed`, in the same company, with
+no other follow-up still open (`409 mission_parent_not_completed`,
+`mission_followup_open`).
+
+- **Project.** The round uses the parent's goal and project, with project mode
+  `continued` (or `attached` when the parent's project was attached). Launch
+  accepts `continued`, because an earlier round created that project.
+- **Budgets.** Create raises the project hard stop to the project's spend so far
+  plus this round's planning budget, and records
+  `planning_spend_baseline_cents`. The round's planning spend is project spend
+  from that baseline up to its launch; its execution spend counts from its own
+  launch, as in M2.
+- **Strategist.** The step context gains `parent`: the parent's prompt, brief,
+  final plan, report, the documents on its tasks, and the agents it staffed.
+  Those agents are in the capability snapshot, so the plan can `reuse` them; a
+  reused agent keeps its history.
+- **Rounds.** `round` is 1 for a new mission and the parent's + 1 for a
+  follow-up. The API returns `parentMissionId`, `round`, and `rounds`: every
+  round of the request, oldest first.
+
 ## Orqestra pages (consumer UI)
 
 Behind `enableOrqestraHome` (which also needs `enableMissions`), `/orqestra`
@@ -199,7 +223,8 @@ The Strategist works a step through its run-scoped agent token:
 1. `GET /api/missions/:id/context`: the prompt, constraints, brief, earlier
    errors, and the capability snapshot. On a `replan` step (M3), `revision` adds
    the change request, the running plan, each node's status and whether it is
-   frozen, the staffed roles, and execution spend so far.
+   frozen, the staffed roles, and execution spend so far. For a follow-up round,
+   `parent` adds the earlier round's results.
 2. `POST /api/missions/:id/brief-proposals` or `/plan-proposals`, sending
    `X-Paperclip-Run-Id`.
 

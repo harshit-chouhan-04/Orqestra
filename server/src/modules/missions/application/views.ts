@@ -16,7 +16,7 @@ import type {
 } from "@paperclipai/shared";
 import type { MissionGraphStats } from "../domain/plan-validator.js";
 import type { MissionPorts, MissionRecord } from "./ports.js";
-import { briefOf, executionSpentCents, missionSettingsOf } from "./reconcile.js";
+import { briefOf, executionSpentCents, missionSettingsOf, planningSpentCents } from "./reconcile.js";
 import { launchBlockers } from "./launch.js";
 import { approvedPlan } from "./staffing.js";
 
@@ -25,6 +25,8 @@ export function missionSummary(mission: MissionRecord): MissionSummary {
     id: mission.id,
     companyId: mission.companyId,
     title: mission.title,
+    parentMissionId: mission.parentMissionId,
+    round: mission.round,
     phase: mission.phase as MissionPhase,
     phaseVersion: mission.phaseVersion,
     rootIssueId: mission.rootIssueId,
@@ -64,7 +66,8 @@ export async function missionView(ports: MissionPorts, mission: MissionRecord): 
     prompt: mission.prompt,
     creditsUsedMicro: creditsUsed === null ? null : creditsUsed.toString(),
     goalId: mission.goalId,
-    projectMode: mission.projectMode === "attached" ? "attached" : "created",
+    projectMode: mission.projectMode === "attached" || mission.projectMode === "continued" ? mission.projectMode : "created",
+    rounds: await missionRounds(ports, mission),
     resumePhase: mission.resumePhase as MissionResumePhase | null,
     stop: mission.stopCode ? { code: mission.stopCode as MissionStopCode, detail: null } : null,
     requirements: (mission.requirementCodes as MissionRequirementCode[]).map((code) => ({
@@ -96,7 +99,8 @@ export async function missionView(ports: MissionPorts, mission: MissionRecord): 
     planning: {
       currency: "USD",
       budgetCents: mission.planningBudgetCents,
-      spentCents: spend.spentCents,
+      // This round's planning: project spend from its baseline (M3) up to launch, or up to now before launch.
+      spentCents: planningSpentCents(mission, mission.launchSpendBaselineCents ?? spend.spentCents),
       includesUnpricedUsage: spend.includesUnpricedUsage,
       accountingPending: spend.accountingPending,
       softCap: mission.projectMode === "attached",
@@ -169,4 +173,27 @@ async function executionView(
       completedAt: mission.completedAt?.toISOString() ?? null,
     },
   };
+}
+
+/**
+ * M3 decision 17: the rounds of a request, oldest first: this round's
+ * ancestors, this round, then its latest follow-ups. A completed round can
+ * have several follow-ups when earlier ones were cancelled; the latest one is
+ * the one that continues.
+ */
+async function missionRounds(ports: MissionPorts, mission: MissionRecord): Promise<MissionView["rounds"]> {
+  const entry = (record: MissionRecord) => ({ id: record.id, round: record.round, phase: record.phase as MissionPhase, title: record.title });
+  const earlier: MissionView["rounds"] = [];
+  for (let parentId = mission.parentMissionId; parentId && earlier.length < 100;) {
+    const parent = await ports.getMission(mission.companyId, parentId);
+    if (!parent) break;
+    earlier.unshift(entry(parent));
+    parentId = parent.parentMissionId;
+  }
+  const rounds = [...earlier, entry(mission)];
+  for (let current = (await ports.followUps(mission.companyId, mission.id)).at(-1); current && rounds.length < 200;) {
+    rounds.push(entry(current));
+    current = (await ports.followUps(mission.companyId, current.id)).at(-1);
+  }
+  return rounds;
 }

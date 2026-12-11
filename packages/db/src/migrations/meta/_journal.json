@@ -3753,6 +3753,13 @@
       "when": 1797001399310,
       "tag": "0537_gorgeous_black_widow",
       "breakpoints": true
+    },
+    {
+      "idx": 538,
+      "version": "7",
+      "when": 1797006781450,
+      "tag": "0538_illegal_franklin_storm",
+      "breakpoints": true
     }
   ]
 }

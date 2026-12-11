@@ -1,9 +1,9 @@
 # Orqestra Missions M3: iterate on results
 
 Status: decisions approved by the board on 2026-12-08. Phase 0 spikes done on
-2026-12-11 on branch `orqestra/missions-m3` (see "Phase 0 results"). Slice 2
-(rework) and slice 3 (change requests and revisions) are built; see
-"Implementation notes".
+2026-12-11 on branch `orqestra/missions-m3` (see "Phase 0 results"). Slices 2
+(rework), 3 (change requests and revisions) and 4 (follow-up rounds) are built;
+see "Implementation notes".
 Builds on M1 (`doc/plans/2026-12-07-orqestra-missions-m1.md`) and M2
 (`doc/plans/2026-12-08-orqestra-missions-m2.md`), both merged to `master`.
 
@@ -263,6 +263,23 @@ Found or decided while building M3. Each is covered by
 - **Slice 3: the stale check and the counter.** A stale apply goes back to
   `replanning` with `replan_count` + 1, keeping the change request. At the limit
   it stops as `replan_limit` (resume phase `replanning`).
+- **Slice 4: `project` or `parentMissionId`.** Create takes exactly one of
+  them. A follow-up of a mission in an attached project is `attached` too, so
+  Launch still refuses it; only a project a mission created can be continued.
+- **Slice 4: the hard stop at create.** Create sets the project hard stop to
+  the project's spend so far plus the planning budget, not "the current limit
+  plus the budget": headroom left over from the parent's execution budget is
+  not carried into the new round. Resume raises it to the baseline plus the new
+  planning budget.
+- **Slice 4: planning spend in the view.** A round's planning spend is project
+  spend from its baseline up to its launch. This also fixes M2's view, which
+  kept counting execution spend as planning spend after launch.
+- **Slice 4: rounds list.** `rounds` is the round's own ancestry, then its
+  latest follow-ups. A cancelled follow-up drops out of the list once a newer
+  follow-up of the same parent exists, unless it is the round being viewed.
+- **Open: credits per round.** `creditsUsedMicro` counts credits for the whole
+  project, so a follow-up round shows the earlier rounds' credits too. Slice 6
+  should decide whether the request page wants per-round or per-request credits.
 - **Open: no way back to the old plan.** A mission whose revision keeps being
   rejected stops as `plan_rejection_limit`. Retry revises again. There is no
   action that drops the change request and returns to `executing` on the old

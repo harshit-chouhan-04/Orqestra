@@ -69,23 +69,37 @@ export function missionFixtures(db: Db) {
     if (options.requireHireApproval) {
       await db.update(companies).set({ requireBoardApprovalForNewAgents: true }).where(eq(companies.id, companyId));
     }
+    const approved = await approvePlan({ companyId, missionId: mission.id, rootIssueId: mission.rootIssueId, leadId,
+      nodes: options.nodes, settings: options.settings, completeness: options.completeness });
+    return { companyId, leadId, missionsModule, mission: approved };
+  }
 
+  /**
+   * Records an accepted brief and plan for a mission and approves it: a reused
+   * lead, and a producer and a verifier that are hired unless `reuse` names
+   * their agents (a follow-up round reusing its parent's agents).
+   */
+  async function approvePlan(input: { companyId: string; missionId: string; rootIssueId: string; leadId: string; nodes?: PlanNode[];
+    settings?: Record<string, unknown>; completeness?: "complete" | "partial"; reuse?: Partial<Record<"dev" | "qa", string>> }) {
+    const { companyId, leadId } = input;
+    const staffing = (roleKey: "dev" | "qa", rationale: string) => input.reuse?.[roleKey]
+      ? { mode: "reuse", agentId: input.reuse[roleKey], rationale } : { mode: "hire", rationale };
     const workforce = { version: 1, roles: [
       role("lead", "lead", null, { mode: "reuse", agentId: leadId, rationale: "Already here" }),
-      role("dev", "producer", "lead", { mode: "hire", rationale: "Builds the page" }),
-      role("qa", "verifier", "lead", { mode: "hire", rationale: "Checks the page" }),
+      role("dev", "producer", "lead", staffing("dev", "Builds the page")),
+      role("qa", "verifier", "lead", staffing("qa", "Checks the page")),
     ] };
-    const graph = { version: 1, nodes: options.nodes ?? [
+    const graph = { version: 1, nodes: input.nodes ?? [
       node("check", "qa", { kind: "verification", dependsOn: ["build"], verifiesNodeKeys: ["build"], acceptanceCriteriaKeys: ["works"] }),
       node("plan", "lead", { kind: "coordination" }),
       node("build", "dev", { dependsOn: ["plan"], producesDeliverableKeys: ["site"], acceptanceCriteriaKeys: ["works"] }),
     ] };
     const plan = await documentService(db).upsertIssueDocument({
-      issueId: mission.rootIssueId, key: "plan", title: "Mission plan", format: "markdown", body: "# Plan", createdByUserId: null,
+      issueId: input.rootIssueId, key: "plan", title: "Mission plan", format: "markdown", body: "# Plan", createdByUserId: null,
     } as never);
     const revisionId = plan.document.latestRevisionId!;
     const proposal = (step: string, stepSequence: number, payload: Record<string, unknown>, documentRevisionId: string | null) => ({
-      companyId, missionId: mission.id, step, stepSequence, runId: randomUUID(), agentId: randomUUID(), status: "accepted",
+      companyId, missionId: input.missionId, step, stepSequence, runId: randomUUID(), agentId: randomUUID(), status: "accepted",
       payloadSha256: randomUUID(), payload, validationIssues: [], documentRevisionId,
     });
     await db.insert(missionProposals).values([
@@ -93,15 +107,15 @@ export function missionFixtures(db: Db) {
       proposal("plan", 2, { workforce, graph, narrativeMarkdown: "" }, revisionId),
     ]);
     const resolved = { adapterType: "claude_local", model: MODEL, spendingClass: "subscription" };
-    const planRole = (roleKey: string, staffing: "reuse" | "hire") => ({
-      roleKey, title: `Mission ${roleKey}`, kind: "producer", staffing, agentId: staffing === "reuse" ? leadId : null,
+    const planRole = (roleKey: string, agentId: string | null) => ({
+      roleKey, title: `Mission ${roleKey}`, kind: "producer", staffing: agentId ? "reuse" : "hire", agentId,
       modelTier: "strong", resolvedModel: resolved, unresolvedReason: null, nodeCount: 1,
     });
-    const completeness = options.completeness ?? "partial";
-    if (options.settings) {
-      const [row] = await db.select({ settingsSnapshot: missions.settingsSnapshot }).from(missions).where(eq(missions.id, mission.id));
-      await db.update(missions).set({ settingsSnapshot: { ...(row!.settingsSnapshot as Record<string, unknown>), ...options.settings } })
-        .where(eq(missions.id, mission.id));
+    const completeness = input.completeness ?? "partial";
+    if (input.settings) {
+      const [row] = await db.select({ settingsSnapshot: missions.settingsSnapshot }).from(missions).where(eq(missions.id, input.missionId));
+      await db.update(missions).set({ settingsSnapshot: { ...(row!.settingsSnapshot as Record<string, unknown>), ...input.settings } })
+        .where(eq(missions.id, input.missionId));
     }
     await db.update(missions).set({
       phase: "approved",
@@ -118,13 +132,13 @@ export function missionFixtures(db: Db) {
         currency: "USD", estimatorVersion: "token-profile-1", completeness, pricedNodeCount: completeness === "complete" ? 3 : 0, totalNodeCount: 3,
         pricedPortion: completeness === "complete" ? { lowCents: 100, expectedCents: 200, highCents: 400 } : null,
         exclusions: [], capCheck: null,
-        planRoles: [planRole("lead", "reuse"), planRole("dev", "hire"), planRole("qa", "hire")],
+        planRoles: [planRole("lead", leadId), planRole("dev", input.reuse?.dev ?? null), planRole("qa", input.reuse?.qa ?? null)],
         planStats: { nodeCount: 3, depth: 3, criticalPathEffort: 9, maxParallel: 1, nodesPerRole: { lead: 1, dev: 1, qa: 1 } },
       },
-    }).where(eq(missions.id, mission.id));
-    const approved = await missionsModule.get(companyId, mission.id);
+    }).where(eq(missions.id, input.missionId));
+    const approved = await createMissions(db).get(companyId, input.missionId);
     expect(approved).toMatchObject({ phase: "approved", launchBlockers: [] });
-    return { companyId, leadId, missionsModule, mission: approved };
+    return approved;
   }
 
   const launchInput = (companyId: string, mission: { id: string; phaseVersion: number }, extra: Record<string, unknown> = {}) => ({
@@ -140,5 +154,5 @@ export function missionFixtures(db: Db) {
       .where(eq(missionNodes.missionId, missionId)).orderBy(missionNodes.position);
   }
 
-  return { makeReady, approvedMission, launchInput, nodeIssues };
+  return { makeReady, approvedMission, approvePlan, launchInput, nodeIssues };
 }

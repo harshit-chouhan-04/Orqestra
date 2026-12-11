@@ -13,8 +13,9 @@ import { approvedPlan, type ApprovedPlan } from "./staffing.js";
 export function launchBlockers(mission: MissionRecord, plan: ApprovedPlan | null, settings: MissionSettings): string[] {
   if (!canLaunch(mission.phase as MissionPhase)) return [];
   const blockers: string[] = [];
-  // An attached project's budget belongs to its owner; M2 does not raise it.
-  if (mission.projectMode !== "created") blockers.push("mission_launch_attached_project");
+  // An attached project's budget belongs to its owner; M2 does not raise it. A follow-up round (M3)
+  // continues a project an earlier round created, so it may.
+  if (mission.projectMode !== "created" && mission.projectMode !== "continued") blockers.push("mission_launch_attached_project");
   if (!plan) return [...blockers, "mission_plan_missing"];
   const estimate = mission.estimate as MissionEstimate | null;
   if (estimate?.capCheck?.withinCap === false) blockers.push("estimate_over_cap");

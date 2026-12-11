@@ -161,6 +161,7 @@ function bindPorts(db: Db, publications: ActivityPublication[] | undefined): Mis
     lockMission: (id) => store.lock(id),
     listMissions: (companyId, limit) => store.list(companyId, limit),
     countActiveMissions: (companyId) => store.countActive(companyId),
+    followUps: (companyId, parentMissionId) => store.followUps(companyId, parentMissionId) as never,
     compareAndSet: (id, expectedVersion, patch, now) => store.compareAndSet(id, expectedVersion, patch, now),
     async insertProposal(values) {
       const { row, replayed } = await store.insertProposal(values);
@@ -250,6 +251,12 @@ function bindPorts(db: Db, publications: ActivityPublication[] | undefined): Mis
     async getIssueStatus(companyId, id) {
       const [row] = await db.select({ status: issues.status }).from(issues).where(and(eq(issues.companyId, companyId), eq(issues.id, id)));
       return row?.status ?? null;
+    },
+    async rootDocumentBody(companyId, issueId, key) {
+      const [row] = await db.select({ body: documents.latestBody }).from(issueDocuments)
+        .innerJoin(documents, and(eq(documents.id, issueDocuments.documentId), eq(documents.companyId, companyId)))
+        .where(and(eq(issueDocuments.companyId, companyId), eq(issueDocuments.issueId, issueId), eq(issueDocuments.key, key)));
+      return row?.body ?? null;
     },
     async issueDocuments(companyId, issueIds) {
       const result = new Map<string, Array<{ key: string; title: string | null }>>();

@@ -49,6 +49,12 @@ export function missionStore(db: Client) {
         .orderBy(desc(missions.createdAt)).limit(limit);
     },
 
+    async followUps(companyId: string, parentMissionId: string): Promise<MissionRow[]> {
+      return db.select().from(missions)
+        .where(and(eq(missions.companyId, companyId), eq(missions.parentMissionId, parentMissionId)))
+        .orderBy(asc(missions.createdAt));
+    },
+
     async countActive(companyId: string): Promise<number> {
       const [row] = await db.select({ count: sql<number>`count(*)::integer` }).from(missions)
         .where(and(eq(missions.companyId, companyId), notInArray(missions.phase, terminal)));

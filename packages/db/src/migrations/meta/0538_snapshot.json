@@ -1,6 +1,6 @@
 {
-  "id": "231f0f4a-84c9-401a-a681-971637c8d15b",
-  "prevId": "3f858cea-e053-4fe4-b7b1-e69871155c3e",
+  "id": "d707d90d-1701-4538-94a7-5c70144deabd",
+  "prevId": "b73b7ff2-6b47-4e2e-bcf3-926f204b87cd",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -27612,6 +27612,219 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
+    "public.designer_automations": {
+      "name": "designer_automations",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "company_id": {
+          "name": "company_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "conversation_id": {
+          "name": "conversation_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "draft_message_id": {
+          "name": "draft_message_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "routine_id": {
+          "name": "routine_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "owner_user_id": {
+          "name": "owner_user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "spec": {
+          "name": "spec",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "paused_reason": {
+          "name": "paused_reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "approved_at": {
+          "name": "approved_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "deleted_at": {
+          "name": "deleted_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "designer_automations_routine_uq": {
+          "name": "designer_automations_routine_uq",
+          "columns": [
+            {
+              "expression": "routine_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "designer_automations_draft_uq": {
+          "name": "designer_automations_draft_uq",
+          "columns": [
+            {
+              "expression": "draft_message_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"designer_automations\".\"draft_message_id\" is not null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "designer_automations_company_idx": {
+          "name": "designer_automations_company_idx",
+          "columns": [
+            {
+              "expression": "company_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"designer_automations\".\"deleted_at\" is null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "designer_automations_company_id_companies_id_fk": {
+          "name": "designer_automations_company_id_companies_id_fk",
+          "tableFrom": "designer_automations",
+          "tableTo": "companies",
+          "columnsFrom": [
+            "company_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "designer_automations_conversation_id_designer_conversations_id_fk": {
+          "name": "designer_automations_conversation_id_designer_conversations_id_fk",
+          "tableFrom": "designer_automations",
+          "tableTo": "designer_conversations",
+          "columnsFrom": [
+            "conversation_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        },
+        "designer_automations_draft_message_id_designer_messages_id_fk": {
+          "name": "designer_automations_draft_message_id_designer_messages_id_fk",
+          "tableFrom": "designer_automations",
+          "tableTo": "designer_messages",
+          "columnsFrom": [
+            "draft_message_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        },
+        "designer_automations_routine_id_routines_id_fk": {
+          "name": "designer_automations_routine_id_routines_id_fk",
+          "tableFrom": "designer_automations",
+          "tableTo": "routines",
+          "columnsFrom": [
+            "routine_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "designer_automations_owner_user_id_user_id_fk": {
+          "name": "designer_automations_owner_user_id_user_id_fk",
+          "tableFrom": "designer_automations",
+          "tableTo": "user",
+          "columnsFrom": [
+            "owner_user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "designer_automations_paused_reason_check": {
+          "name": "designer_automations_paused_reason_check",
+          "value": "\"designer_automations\".\"paused_reason\" is null or \"designer_automations\".\"paused_reason\" in ('credits_exhausted')"
+        }
+      },
+      "isRLSEnabled": false
+    },
     "public.designer_conversations": {
       "name": "designer_conversations",
       "schema": "",
@@ -27761,12 +27974,25 @@
           "primaryKey": false,
           "notNull": true
         },
+        "kind": {
+          "name": "kind",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'text'"
+        },
         "content": {
           "name": "content",
           "type": "text",
           "primaryKey": false,
           "notNull": true,
           "default": "''"
+        },
+        "payload": {
+          "name": "payload",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
         },
         "status": {
           "name": "status",
@@ -27905,6 +28131,10 @@
         "designer_messages_role_check": {
           "name": "designer_messages_role_check",
           "value": "\"designer_messages\".\"role\" in ('user', 'assistant')"
+        },
+        "designer_messages_kind_check": {
+          "name": "designer_messages_kind_check",
+          "value": "\"designer_messages\".\"kind\" in ('text', 'draft', 'run_result')"
         },
         "designer_messages_status_check": {
           "name": "designer_messages_status_check",
@@ -49325,6 +49555,31 @@
           "primaryKey": false,
           "notNull": false
         },
+        "rework_round": {
+          "name": "rework_round",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "rework_requested_at": {
+          "name": "rework_requested_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "retired_at": {
+          "name": "retired_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "added_in_revision_id": {
+          "name": "added_in_revision_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp with time zone",
@@ -50095,6 +50350,44 @@
           "primaryKey": false,
           "notNull": false
         },
+        "applied_plan_revision_id": {
+          "name": "applied_plan_revision_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "parent_mission_id": {
+          "name": "parent_mission_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "round": {
+          "name": "round",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 1
+        },
+        "planning_spend_baseline_cents": {
+          "name": "planning_spend_baseline_cents",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "change_request": {
+          "name": "change_request",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "replan_count": {
+          "name": "replan_count",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
         "completed_at": {
           "name": "completed_at",
           "type": "timestamp with time zone",
@@ -50211,6 +50504,28 @@
           "concurrently": false,
           "method": "btree",
           "with": {}
+        },
+        "missions_parent_mission_idx": {
+          "name": "missions_parent_mission_idx",
+          "columns": [
+            {
+              "expression": "company_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "parent_mission_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"missions\".\"parent_mission_id\" is not null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         }
       },
       "foreignKeys": {
@@ -50235,6 +50550,21 @@
             "goal_id"
           ],
           "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "missions_parent_company_fk": {
+          "name": "missions_parent_company_fk",
+          "tableFrom": "missions",
+          "tableTo": "missions",
+          "columnsFrom": [
+            "company_id",
+            "parent_mission_id"
+          ],
+          "columnsTo": [
+            "company_id",
             "id"
           ],
           "onDelete": "no action",

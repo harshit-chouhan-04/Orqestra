@@ -150,7 +150,7 @@ async function gatherFacts(ports: MissionPorts, mission: MissionRecord, settings
     step,
     planIsOverCap: capCheck?.withinCap === false,
     budget: {
-      spentCents: spend.spentWholeCents,
+      spentCents: Math.ceil(Number(planningSpentCents(mission, spend.spentCents))),
       reservationCents: settings.strategistRunReservationCents,
       planningBudgetCents: mission.planningBudgetCents,
       hardStop: spend.hardStop,
@@ -506,6 +506,14 @@ async function writeReport(ports: MissionPorts, mission: MissionRecord): Promise
     },
   });
   await ports.upsertRootDocument(mission.companyId, mission.rootIssueId, "report", "Mission report", body, null, null);
+}
+
+/**
+ * Planning spend of this round (M3 decision 15): project spend since a
+ * follow-up round was created, or all project spend for a first round.
+ */
+export function planningSpentCents(mission: Pick<MissionRecord, "planningSpendBaselineCents">, totalCents: string): string {
+  return executionSpentCents(totalCents, mission.planningSpendBaselineCents);
 }
 
 /** Project spend since launch, as an exact decimal string of cents. */

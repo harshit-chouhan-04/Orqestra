@@ -142,8 +142,10 @@ export function resumeMission(uow: MissionUnitOfWork, input: CommandInput & { pl
         throw new MissionError("invalid", "planning_budget_exceeds_max", `The planning budget can be at most ${settings.planningBudgetMaxCents} cents`);
       }
       patch.planningBudgetCents = input.planningBudgetCents;
-      if (mission.projectMode === "created") {
-        await uow.root.updateProjectBudget(mission.companyId, mission.projectId, input.planningBudgetCents, settings.strategistRunReservationCents, input.userId);
+      // The hard stop of a project the mission created (or continued, M3) is spend before this round plus the planning budget.
+      if (mission.projectMode === "created" || mission.projectMode === "continued") {
+        const baseline = Math.ceil(Number(mission.planningSpendBaselineCents ?? "0"));
+        await uow.root.updateProjectBudget(mission.companyId, mission.projectId, baseline + input.planningBudgetCents, settings.strategistRunReservationCents, input.userId);
       }
     }
     return patch;

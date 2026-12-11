@@ -4,11 +4,12 @@ import os from "node:os";
 import path from "node:path";
 import { and, eq, sql } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { activityLog, agents, budgetPolicies, createDb, heartbeatRuns, issueComments, issues, missionNodes, missions, type Db } from "@paperclipai/db";
+import { activityLog, agents, budgetPolicies, costEvents, createDb, goals, heartbeatRuns, issueComments, issues, missionNodes, missions, type Db } from "@paperclipai/db";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { instanceSettingsService } from "../services/instance-settings.js";
 import { issueService } from "../services/issues.js";
 import { issueThreadInteractionService } from "../services/issue-thread-interactions.js";
+import { createMissionSchema } from "@paperclipai/shared";
 import { missionFixtures, node, role, type PlanNode } from "./helpers/missions-fixtures.js";
 
 // Wakeups would start a real agent run; these tests assert the wake request only.
@@ -309,4 +310,112 @@ const support = await getEmbeddedPostgresTestSupport();
         expectedPhaseVersion: launched.phaseVersion, text: "More", userId: "local-board" })).rejects.toMatchObject({ code: "mission_replan_limit" });
     });
   });
+
+  describe("follow-up rounds (M3 slice 4)", () => {
+    async function completedMission() {
+      const setup = await executingMission();
+      const svc = issueService(db);
+      for (const key of ["plan", "build", "check"]) await svc.update(setup.ids[key]!, { status: "done" });
+      await setup.missionsModule.reconcile(setup.mission.id);
+      const done = await setup.missionsModule.get(setup.companyId, setup.mission.id);
+      expect(done.phase).toBe("completed");
+      return { ...setup, mission: done };
+    }
+
+    async function spend(companyId: string, projectId: string, costCents: number) {
+      const [agent] = await db.select({ id: agents.id }).from(agents).where(eq(agents.companyId, companyId)).limit(1);
+      await db.insert(costEvents).values({ companyId, agentId: agent!.id, projectId, provider: "anthropic", biller: "anthropic",
+        billingType: "metered_api", model: "claude-sonnet-5-5", inputTokens: 100, cachedInputTokens: 0, outputTokens: 20, costCents, occurredAt: new Date() });
+    }
+
+    const followUp = (companyId: string, parentMissionId: string, prompt = "Add a pricing section to the landing page") => ({
+      companyId, userId: "local-board", canProvisionAgents: true,
+      body: { prompt, idempotencyKey: `follow-${randomUUID()}`, parentMissionId, planningBudgetCents: 300 },
+    });
+
+    it("needs either a project or a parent", () => {
+      const base = { prompt: "Add a pricing section", idempotencyKey: "follow-up-key" };
+      expect(createMissionSchema.safeParse({ ...base, parentMissionId: randomUUID() }).success).toBe(true);
+      expect(createMissionSchema.safeParse({ ...base, project: { mode: "create" } }).success).toBe(true);
+      expect(createMissionSchema.safeParse(base).success).toBe(false);
+      expect(createMissionSchema.safeParse({ ...base, project: { mode: "create" }, parentMissionId: randomUUID() }).success).toBe(false);
+    });
+
+    it("continues a completed mission's project with its own planning budget, and launches with the parent's agents", async () => {
+      const parent = await completedMission();
+      const { companyId, missionsModule, leadId } = parent;
+      await spend(companyId, parent.mission.projectId, 150);
+
+      const { mission: round2 } = await missionsModule.create(followUp(companyId, parent.mission.id));
+      expect(round2).toMatchObject({ parentMissionId: parent.mission.id, round: 2, projectMode: "continued",
+        projectId: parent.mission.projectId, goalId: parent.mission.goalId, planning: { budgetCents: 300, spentCents: "0" } });
+      expect(round2.rounds.map((entry) => [entry.id, entry.round])).toEqual([[parent.mission.id, 1], [round2.id, 2]]);
+      expect((await missionsModule.get(companyId, parent.mission.id)).rounds.map((entry) => entry.round)).toEqual([1, 2]);
+      expect(await db.select().from(goals).where(eq(goals.companyId, companyId))).toHaveLength(1);
+      // The project hard stop is the spend so far plus this round's planning budget.
+      const [policy] = await db.select().from(budgetPolicies).where(eq(budgetPolicies.scopeId, parent.mission.projectId));
+      expect(policy!.amount).toBe(150 + 300);
+
+      // One open follow-up at a time.
+      await expect(missionsModule.create(followUp(companyId, parent.mission.id, "Another follow-up round please")))
+        .rejects.toMatchObject({ code: "mission_followup_open" });
+
+      // Planning spend counts from this round's start.
+      await spend(companyId, parent.mission.projectId, 40);
+      expect((await missionsModule.get(companyId, round2.id)).planning.spentCents).toBe("40");
+
+      // The plan reuses the agents the parent hired; Launch accepts the continued project.
+      const team = Object.fromEntries((await db.select().from(agents)
+        .where(sql`${agents.metadata} ->> 'missionId' = ${parent.mission.id}`)).map((agent) => [(agent.metadata as { missionRoleKey: string }).missionRoleKey, agent.id]));
+      const approved = await fixtures.approvePlan({ companyId, missionId: round2.id, rootIssueId: round2.rootIssueId, leadId,
+        reuse: { dev: team.dev!, qa: team.qa! } });
+      const launched = await missionsModule.launch(fixtures.launchInput(companyId, approved, { executionBudgetCents: 1_000 }));
+      expect(launched.phase).toBe("staffing");
+      await missionsModule.reconcile(round2.id);
+      await missionsModule.reconcile(round2.id);
+      const working = await missionsModule.get(companyId, round2.id);
+      expect(working.phase).toBe("executing");
+      const agentsBefore = await db.select({ id: agents.id }).from(agents).where(eq(agents.companyId, companyId));
+      expect(working.team.map((member) => [member.roleKey, member.agentId])).toEqual(expect.arrayContaining([["dev", team.dev], ["qa", team.qa]]));
+      expect(agentsBefore).toHaveLength((await db.select({ id: agents.id }).from(agents).where(eq(agents.companyId, companyId))).length);
+      const build = (await fixtures.nodeIssues(round2.id)).find((row) => row.nodeKey === "build")!;
+      expect(build.assigneeAgentId).toBe(team.dev);
+
+      // Execution spend is this round's only, and its planning spend stops at launch.
+      await spend(companyId, parent.mission.projectId, 25);
+      expect(await missionsModule.get(companyId, round2.id)).toMatchObject({ execution: { spentCents: "25" }, planning: { spentCents: "40" } });
+      const [raised] = await db.select().from(budgetPolicies).where(eq(budgetPolicies.scopeId, parent.mission.projectId));
+      expect(raised!.amount).toBe(190 + 1_000);
+    });
+
+    it("shows the Strategist the earlier round's results", async () => {
+      const parent = await completedMission();
+      const { companyId, missionsModule } = parent;
+      const { mission: round2 } = await missionsModule.create(followUp(companyId, parent.mission.id));
+      // The lifecycle driver does not run in tests: the Strategist is set up by hand.
+      await fixtures.makeReady((await missionsModule.get(companyId, round2.id)).strategist.agentId!);
+      await missionsModule.reconcile(round2.id);
+      const started = await missionsModule.get(companyId, round2.id);
+      expect(started.step.issueId).toEqual(expect.any(String));
+      const runId = randomUUID();
+      await db.insert(heartbeatRuns).values({ id: runId, companyId, agentId: started.strategist.agentId!, invocationSource: "assignment",
+        status: "running", issueId: started.step.issueId!, contextSnapshot: { issueId: started.step.issueId! } });
+      const context = await missionsModule.context({ companyId, agentId: started.strategist.agentId!, runId, source: "agent_jwt" }, round2.id);
+      expect(context.parent).toMatchObject({
+        missionId: parent.mission.id, round: 1, prompt: parent.mission.prompt, brief: expect.objectContaining({ objective: expect.any(String) }),
+        plan: { graph: { nodes: expect.arrayContaining([expect.objectContaining({ key: "build" })]) } },
+        report: expect.stringContaining("Mission"),
+        agents: expect.arrayContaining([expect.objectContaining({ roleKey: "dev", agentId: expect.any(String) })]),
+      });
+    });
+
+    it("follows up only a completed mission of the same company", async () => {
+      const setup = await executingMission();
+      await expect(setup.missionsModule.create(followUp(setup.companyId, setup.mission.id))).rejects.toMatchObject({ code: "mission_parent_not_completed" });
+      await expect(setup.missionsModule.create(followUp(setup.companyId, randomUUID()))).rejects.toMatchObject({ code: "mission_parent_not_found" });
+      const other = await completedMission();
+      await expect(setup.missionsModule.create(followUp(setup.companyId, other.mission.id))).rejects.toMatchObject({ code: "mission_parent_not_found" });
+    });
+  });
+
 });

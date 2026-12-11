@@ -405,14 +405,20 @@ export const MISSION_PROMPT_MAX_LENGTH = 20_000;
 export const createMissionSchema = z.object({
   prompt: z.string().trim().min(10).max(MISSION_PROMPT_MAX_LENGTH),
   idempotencyKey: z.string().trim().min(8).max(200),
+  /** Where the work goes. Left out for a follow-up round, which continues its parent's project. */
   project: z.discriminatedUnion("mode", [
     z.object({ mode: z.literal("create"), name: z.string().trim().min(1).max(200).optional() }).strict(),
     z.object({ mode: z.literal("attach"), projectId: z.string().uuid() }).strict(),
-  ]),
+  ]).optional(),
+  /** M3: a follow-up round of a completed mission, in the same project. */
+  parentMissionId: z.string().uuid().optional(),
   planningBudgetCents: cents(1_000_000).optional(),
   executionBudgetCapCents: cents(100_000_000).optional(),
   constraints: z.array(shortText(1000)).max(20).optional(),
-}).strict();
+}).strict().refine((body) => (body.project === undefined) !== (body.parentMissionId === undefined), {
+  message: "Give either a project or a parentMissionId",
+  path: ["project"],
+});
 export type CreateMission = z.infer<typeof createMissionSchema>;
 
 export const missionBriefProposalSchema = z.object({
@@ -526,6 +532,10 @@ export interface MissionSummary {
   id: string;
   companyId: string;
   title: string;
+  /** M3: the mission this one is a follow-up round of. */
+  parentMissionId: string | null;
+  /** M3: 1 for a new mission, the parent's round + 1 for a follow-up. */
+  round: number;
   phase: MissionPhase;
   phaseVersion: number;
   rootIssueId: string;
@@ -580,7 +590,10 @@ export interface MissionView extends MissionSummary {
    */
   creditsUsedMicro: string | null;
   goalId: string;
-  projectMode: "created" | "attached";
+  /** `continued` (M3): a follow-up round in the project its parent created. */
+  projectMode: "created" | "attached" | "continued";
+  /** M3: every round of this request, oldest first (this one included). */
+  rounds: Array<{ id: string; round: number; phase: MissionPhase; title: string }>;
   resumePhase: MissionResumePhase | null;
   stop: { code: MissionStopCode; detail: Record<string, unknown> | null } | null;
   requirements: MissionRequirementView[];
@@ -632,6 +645,23 @@ export interface MissionContext {
   capabilitySnapshot: unknown;
   /** M3: present on a `replan` step. */
   revision: MissionRevisionContext | null;
+  /** M3 decision 16: present for a follow-up round. */
+  parent: MissionParentContext | null;
+}
+
+/** M3 decision 16: what the earlier round produced, for a follow-up round to build on. */
+export interface MissionParentContext {
+  missionId: string;
+  round: number;
+  prompt: string;
+  brief: MissionBrief | null;
+  plan: { workforce: MissionWorkforceProposal; graph: MissionGraph } | null;
+  /** The parent's `report` document, in markdown. */
+  report: string | null;
+  /** Documents on the parent's tasks; read them through the issue documents API. */
+  documents: Array<{ nodeKey: string; issueId: string; identifier: string | null; key: string; title: string | null }>;
+  /** Agents the parent hired or reused; a plan may `reuse` them (they are in the capability snapshot). */
+  agents: Array<{ roleKey: string; agentId: string }>;
 }
 
 /** M3 decision 6: what the Strategist sees when it revises a running plan. */

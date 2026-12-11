@@ -39,6 +39,9 @@ export function stepIssueDescription(input: { missionId: string; step: MissionSt
     "",
     "3. On `422`, fix every listed issue and resubmit in this run. On success, stop: the server closes this task.",
     "",
+    "If the context has a `parent` block, this mission is a follow-up round: build on the earlier round's report and documents, "
+      + "and `reuse` its agents (listed in `parent.agents`, and in the capability snapshot) where they fit.",
+    "",
     ...(input.step === "replan" ? [
       "This revises a running plan. The context's `revision` block has the change request, the current plan and every node's status.",
       "Keep each `frozen` node exactly as it is (key, kind, role, dependencies, checked nodes, title and description).",

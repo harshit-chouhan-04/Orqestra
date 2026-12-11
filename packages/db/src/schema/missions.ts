@@ -89,6 +89,12 @@ export const missions = pgTable(
     launchedByUserId: text("launched_by_user_id"),
     /** M3: the plan revision the mission runs; a newer approved revision waits for Launch to apply it. Null means planRevisionId (M2 rows). */
     appliedPlanRevisionId: uuid("applied_plan_revision_id"),
+    /** M3: the completed mission this one is a follow-up round of (same company and project). */
+    parentMissionId: uuid("parent_mission_id"),
+    /** M3: 1 for a new mission, parent + 1 for a follow-up round. */
+    round: integer("round").notNull().default(1),
+    /** M3: project spend when a follow-up round was created; its planning spend counts from here. */
+    planningSpendBaselineCents: text("planning_spend_baseline_cents"),
     /** M3: the board's open change request while the plan is revised. */
     changeRequest: text("change_request"),
     /** M3: plan revisions so far (change requests and stale applies). */
@@ -106,6 +112,13 @@ export const missions = pgTable(
       .where(sql`${table.nextCheckAt} is not null and ${table.phase} not in ('completed', 'cancelled', 'failed')`),
     stepIssueIdx: index("missions_current_step_issue_idx").on(table.currentStepIssueId)
       .where(sql`${table.currentStepIssueId} is not null`),
+    parentIdx: index("missions_parent_mission_idx").on(table.companyId, table.parentMissionId)
+      .where(sql`${table.parentMissionId} is not null`),
+    parentCompanyFk: foreignKey({
+      columns: [table.companyId, table.parentMissionId],
+      foreignColumns: [table.companyId, table.id],
+      name: "missions_parent_company_fk",
+    }),
     projectCompanyFk: foreignKey({
       columns: [table.companyId, table.projectId],
       foreignColumns: [projects.companyId, projects.id],
