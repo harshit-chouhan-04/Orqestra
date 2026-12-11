@@ -94,6 +94,10 @@ export interface MissionNodeRecord {
   roleKey: string;
   position: number;
   issueId: string | null;
+  /** M3: rework rounds this verification node has started. */
+  reworkRound: number;
+  /** M3: when its latest rework round was requested. */
+  reworkRequestedAt: Date | null;
 }
 
 export interface MissionNodeState extends MissionNodeRecord {
@@ -324,6 +328,14 @@ export interface MissionPorts {
   insertMissionNodes(rows: Array<Pick<MissionNodeRecord, "nodeKey" | "kind" | "roleKey" | "position"> & { companyId: string; missionId: string }>): Promise<void>;
   setNodeIssue(nodeId: string, issueId: string): Promise<void>;
   listMissionNodes(companyId: string, missionId: string): Promise<MissionNodeState[]>;
+  // M3: rework.
+  /** Why a check failed: its assignee's latest comment since the check last started, or null. */
+  verificationFailureNote(companyId: string, issueId: string): Promise<string | null>;
+  /** Sets a `done` task back to `todo` with a system comment. False when the task is not `done`. */
+  reopenNodeIssue(companyId: string, issueId: string, comment: string): Promise<boolean>;
+  addSystemComment(companyId: string, issueId: string, body: string): Promise<void>;
+  /** Moves a node from round `round - 1` to `round`, requested at `now`. False when another pass already did. */
+  startReworkRound(nodeId: string, round: number, now: Date): Promise<boolean>;
   agentStaffing(companyId: string, agentId: string): Promise<AgentStaffingFacts | null>;
   /** An agent this mission already hired for the role (metadata tag), for crash recovery. */
   findMissionAgent(companyId: string, missionId: string, roleKey: string): Promise<{ id: string; status: string; approvalId: string | null } | null>;

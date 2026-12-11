@@ -214,6 +214,27 @@ Open items:
 - The live end-to-end run ("Before Phase 0") is still to do. It needs a model
   key. It runs before slice 2 changes the execution path.
 
+## Implementation notes
+
+Found or decided while building M3. Each is covered by
+`server/src/__tests__/missions-m3.test.ts` unless noted.
+
+- **Slice 2: a check fails again only after its agent picked it up again.**
+  When the reworked work is `done`, the check is still `blocked`, with its old
+  `startedAt` and its inputs closed. The M2 rule saw that as a new failure and
+  started the next round before the verifier rechecked. Each round now records
+  `mission_nodes.rework_requested_at`, and a check counts as started only when
+  its `startedAt` is later. Checkout sets `startedAt` again (S11), so a real
+  recheck that fails still starts the next round. The test failed before the
+  fix.
+- **Slice 2: existing missions get rework.** `maxReworkRounds` is read from the
+  mission's settings snapshot, so a mission created before M3 gets the code
+  default (2). The M2 tests set it to 0 to keep testing the M2 stop.
+- **Slice 2: the reopened tasks' agents are woken after commit,** as M2 wakes
+  new node tasks. A crash between the commit and the wake leaves a reopened
+  task without a wake, the same gap M2 has for new tasks; the stall timeout
+  then stops the mission for a person.
+
 ## Slices
 
 Each slice is a commit with its tests. Tests go in

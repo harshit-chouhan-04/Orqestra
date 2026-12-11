@@ -111,6 +111,9 @@ export const MISSION_STOP_CODES = [
   "node_cancelled",
   "verification_failed",
   "stalled",
+  // M3: rework after a failed check.
+  "rework_limit_reached",
+  "rework_used_downstream",
 ] as const;
 export type MissionStopCode = (typeof MISSION_STOP_CODES)[number];
 
@@ -319,6 +322,7 @@ export const missionSettingsOverrideSchema = z.object({
   roleMonthlyBudgetCents: cents(10_000_000).optional(),
   executionRunReservationCents: cents(1_000_000).optional(),
   stallTimeoutHours: z.number().int().min(1).max(24 * 60).optional(),
+  maxReworkRounds: z.number().int().min(0).max(10).optional(),
   requirePricedModelsForRoles: z.boolean().optional(),
   modelPreferences: missionModelPreferencesSchema.optional(),
 }).strict();
@@ -341,6 +345,8 @@ export interface MissionSettings {
   executionRunReservationCents: number;
   /** No node task changes for this long stops the mission as `stalled`. */
   stallTimeoutHours: number;
+  /** Times a failed check sends its work back before the mission stops; 0 turns rework off. */
+  maxReworkRounds: number;
   requirePricedModelsForRoles: boolean;
   modelPreferences: Required<{ [K in MissionModelTier]: MissionModelPreference[] }>;
 }
@@ -360,6 +366,7 @@ export const MISSION_SETTINGS_DEFAULTS: MissionSettings = {
   roleMonthlyBudgetCents: 5_000,
   executionRunReservationCents: 150,
   stallTimeoutHours: 72,
+  maxReworkRounds: 2,
   requirePricedModelsForRoles: false,
   modelPreferences: { frontier: [], strong: [], fast: [] },
 };

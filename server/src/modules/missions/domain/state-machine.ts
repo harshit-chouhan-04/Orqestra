@@ -33,7 +33,15 @@ export interface MissionExecutionFacts {
     started: boolean;
     /** At least one of the node's blockers is not done. */
     blockersOpen: boolean;
+    /** M3: the plan keys this node waits for (its dependencies and the nodes it checks). */
+    dependsOn?: string[];
+    /** M3: verification nodes only, the nodes the check covers. */
+    verifiesNodeKeys?: string[];
+    /** M3: verification nodes only, rework rounds this check has started. */
+    reworkRound?: number;
   }>;
+  /** M3: rework rounds a failed check may start; absent or 0 stops at the first failure, as in M2. */
+  maxReworkRounds?: number;
   /** Every node has its task. */
   nodesCreated: boolean;
   /** The mission project is paused by its hard stop. */
@@ -111,7 +119,10 @@ export type MissionEffect =
   | { kind: "cancel_nodes" }
   | { kind: "withdraw_hires" }
   /** Wake the assignee of every unfinished node task (after a credits pause). */
-  | { kind: "wake_nodes" };
+  | { kind: "wake_nodes" }
+  // M3
+  /** Reopen the nodes a failed check covers, for rework round `round`. */
+  | { kind: "start_rework"; checkNodeKey: string; nodeKeys: string[]; round: number };
 
 export interface MissionDecision {
   /** Unchanged when `to` equals the current phase. */
@@ -243,6 +254,29 @@ function decideStaffing(facts: MissionFacts, now: Date): MissionDecision {
   return stay(facts, new Date(facts.phaseEnteredAt.getTime() + slots * MISSION_STAFFING_RECHECK_MS));
 }
 
+/**
+ * M3 decisions 1–3: each failed check sends the work it covers back for one
+ * more round, while rounds remain and no later work has used that work.
+ */
+function planRework(
+  execution: MissionExecutionFacts,
+  failedChecks: MissionExecutionFacts["nodes"],
+): { effects: MissionEffect[] } | { stopCode: MissionStopCode } {
+  const maxRounds = execution.maxReworkRounds ?? 0;
+  const effects: MissionEffect[] = [];
+  for (const check of failedChecks) {
+    const covered = check.verifiesNodeKeys ?? [];
+    if (maxRounds === 0 || covered.length === 0) return { stopCode: "verification_failed" };
+    const round = check.reworkRound ?? 0;
+    if (round >= maxRounds) return { stopCode: "rework_limit_reached" };
+    const usedDownstream = execution.nodes.some((node) => node.kind !== "verification" && node.started
+      && !covered.includes(node.nodeKey) && (node.dependsOn ?? []).some((key) => covered.includes(key)));
+    if (usedDownstream) return { stopCode: "rework_used_downstream" };
+    effects.push({ kind: "start_rework", checkNodeKey: check.nodeKey, nodeKeys: [...covered], round: round + 1 });
+  }
+  return { effects };
+}
+
 function decideExecuting(facts: MissionFacts, now: Date): MissionDecision {
   const execution = facts.execution;
   if (!execution) return stay(facts);
@@ -254,8 +288,12 @@ function decideExecuting(facts: MissionFacts, now: Date): MissionDecision {
   if (execution.nodes.some((node) => node.issueStatus === null || node.issueStatus === "cancelled")) {
     return stop(facts, "blocked", "node_cancelled", "executing");
   }
-  if (execution.nodes.some((node) => node.kind === "verification" && node.issueStatus === "blocked" && node.started && !node.blockersOpen)) {
-    return stop(facts, "blocked", "verification_failed", "executing");
+  const failedChecks = execution.nodes.filter((node) => node.kind === "verification" && node.issueStatus === "blocked" && node.started && !node.blockersOpen);
+  if (failedChecks.length) {
+    const rework = planRework(execution, failedChecks);
+    if ("stopCode" in rework) return stop(facts, "blocked", rework.stopCode, "executing");
+    return { to: "executing", code: null, resumePhase: null, effects: rework.effects, counters: {},
+      nextCheckAt: new Date(now.getTime() + execution.stallTimeoutMs) };
   }
   if (execution.nodes.every((node) => node.issueStatus === "done")) {
     return { to: "completed", code: null, resumePhase: null, effects: [{ kind: "write_report" }], counters: {}, nextCheckAt: null };

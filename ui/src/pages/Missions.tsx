@@ -105,6 +105,8 @@ const STOP_COPY: Record<MissionStopCode, string> = {
   node_cancelled: "A mission task was cancelled. Reopen it, then retry.",
   verification_failed: "A verifier did not accept the work. Review its task, reopen it when fixed, then retry.",
   stalled: "No mission task changed for too long. Check the tasks, then retry.",
+  rework_limit_reached: "A verifier still did not accept the work after the allowed rework rounds. Review its task, then retry.",
+  rework_used_downstream: "A verifier rejected work that later tasks already used. Review those tasks, then retry.",
 };
 
 const ROLE_STATUS_LABEL: Record<MissionRoleStaffingStatus, string> = {

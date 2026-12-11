@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { and, desc, eq, gte, inArray, ne, notInArray, or, sql } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, isNull, ne, notInArray, or, sql } from "drizzle-orm";
 import {
   agents,
   approvals,
@@ -7,6 +7,7 @@ import {
   companies,
   documents,
   heartbeatRuns,
+  issueComments,
   issueDocuments,
   issueRelations,
   issues,
@@ -443,6 +444,33 @@ function bindPorts(db: Db, publications: ActivityPublication[] | undefined): Mis
     updateMissionRole: (id, fromStatus, patch, now, updatedBefore) => store.updateRole(id, fromStatus, patch, now, updatedBefore),
     insertMissionNodes: (rows) => store.insertNodes(rows),
     setNodeIssue: (nodeId, issueId) => store.setNodeIssue(nodeId, issueId),
+    startReworkRound: (nodeId, round, now) => store.startReworkRound(nodeId, round, now),
+    async verificationFailureNote(companyId, issueId) {
+      const [issue] = await db.select({ assigneeAgentId: issues.assigneeAgentId, startedAt: issues.startedAt }).from(issues)
+        .where(and(eq(issues.companyId, companyId), eq(issues.id, issueId)));
+      if (!issue?.assigneeAgentId || !issue.startedAt) return null;
+      const [comment] = await db.select({ body: issueComments.body }).from(issueComments).where(and(
+        eq(issueComments.companyId, companyId),
+        eq(issueComments.issueId, issueId),
+        eq(issueComments.authorAgentId, issue.assigneeAgentId),
+        eq(issueComments.origin, "comment"),
+        isNull(issueComments.deletedAt),
+        gte(issueComments.createdAt, issue.startedAt),
+      )).orderBy(desc(issueComments.createdAt)).limit(1);
+      return comment?.body ?? null;
+    },
+    async reopenNodeIssue(companyId, issueId, comment) {
+      const [issue] = await db.select({ status: issues.status }).from(issues)
+        .where(and(eq(issues.companyId, companyId), eq(issues.id, issueId)));
+      if (issue?.status !== "done") return false;
+      await issueService(db).update(issueId, { status: "todo", companyGuard: companyId } as never, db);
+      await issueService(db).addComment(issueId, comment, {}, { authorType: "system" }, db);
+      return true;
+    },
+    async addSystemComment(companyId, issueId, body) {
+      const [issue] = await db.select({ id: issues.id }).from(issues).where(and(eq(issues.companyId, companyId), eq(issues.id, issueId)));
+      if (issue) await issueService(db).addComment(issueId, body, {}, { authorType: "system" }, db);
+    },
     async listMissionNodes(companyId, missionId) {
       const blockers = sql<number>`(
         select count(*)::integer from ${issueRelations} r
@@ -451,7 +479,8 @@ function bindPorts(db: Db, publications: ActivityPublication[] | undefined): Mis
       )`;
       const rows = await db.select({
         id: missionNodes.id, nodeKey: missionNodes.nodeKey, kind: missionNodes.kind, roleKey: missionNodes.roleKey,
-        position: missionNodes.position, issueId: missionNodes.issueId,
+        position: missionNodes.position, issueId: missionNodes.issueId, reworkRound: missionNodes.reworkRound,
+        reworkRequestedAt: missionNodes.reworkRequestedAt,
         title: issues.title, identifier: issues.identifier, status: issues.status, assigneeAgentId: issues.assigneeAgentId,
         startedAt: issues.startedAt, updatedAt: issues.updatedAt, openBlockers: blockers,
       }).from(missionNodes)

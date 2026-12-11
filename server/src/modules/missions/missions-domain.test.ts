@@ -513,6 +513,58 @@ describe("mission state machine", () => {
       expect(run(executing(), at(24 * 60))).toMatchObject({ to: "blocked", code: "stalled", resumePhase: "executing" });
     });
 
+    // M3: a failed check sends the work it checked back, a limited number of times.
+    describe("rework (M3)", () => {
+      type Node = MissionExecutionFacts["nodes"][number];
+      const node = (overrides: Partial<Node> & Pick<Node, "nodeKey" | "kind">): Node => ({
+        issueStatus: "done", started: true, blockersOpen: false, dependsOn: [], verifiesNodeKeys: [], reworkRound: 0, ...overrides,
+      });
+      /** copy → review (checks copy); publish depends on copy and review. */
+      const failedReview = (overrides: { reworkRound?: number; publishStarted?: boolean; maxReworkRounds?: number } = {}) => executing({
+        maxReworkRounds: overrides.maxReworkRounds ?? 2,
+        nodes: [
+          node({ nodeKey: "copy", kind: "production" }),
+          node({ nodeKey: "faq", kind: "production" }),
+          node({ nodeKey: "review", kind: "verification", issueStatus: "blocked", verifiesNodeKeys: ["copy"], reworkRound: overrides.reworkRound ?? 0 }),
+          node({ nodeKey: "publish", kind: "production", issueStatus: overrides.publishStarted ? "in_progress" : "blocked",
+            started: overrides.publishStarted ?? false, blockersOpen: true, dependsOn: ["copy", "review"] }),
+        ],
+      });
+      const run = (execution: MissionExecutionFacts) => decideMission(facts({ phase: "executing", execution }), at(1));
+
+      it("reopens the checked work for the next round and keeps executing", () => {
+        const decision = run(failedReview());
+        expect(decision).toMatchObject({ to: "executing", code: null,
+          effects: [{ kind: "start_rework", checkNodeKey: "review", nodeKeys: ["copy"], round: 1 }] });
+        expect(decision.nextCheckAt).toEqual(at(1 + 24 * 60));
+        expect(run(failedReview({ reworkRound: 1 }))).toMatchObject({ effects: [{ kind: "start_rework", round: 2 }] });
+      });
+
+      it("stops when the rounds are used up, and behaves as M2 when rework is off", () => {
+        expect(run(failedReview({ reworkRound: 2 }))).toMatchObject({ to: "blocked", code: "rework_limit_reached", resumePhase: "executing", effects: [] });
+        expect(run(failedReview({ maxReworkRounds: 0 }))).toMatchObject({ to: "blocked", code: "verification_failed" });
+        const { maxReworkRounds: _omit, ...noSetting } = failedReview();
+        expect(run(noSetting as MissionExecutionFacts)).toMatchObject({ to: "blocked", code: "verification_failed" });
+      });
+
+      it("refuses to rework work that later work has already used", () => {
+        expect(run(failedReview({ publishStarted: true }))).toMatchObject({ to: "blocked", code: "rework_used_downstream", resumePhase: "executing" });
+      });
+
+      it("stops when a failed check names no work to redo", () => {
+        const execution = failedReview();
+        execution.nodes[2] = { ...execution.nodes[2]!, verifiesNodeKeys: [] };
+        expect(run(execution)).toMatchObject({ to: "blocked", code: "verification_failed" });
+      });
+
+      it("waits while the reworked work is open: the check is not failed", () => {
+        const execution = failedReview({ reworkRound: 1 });
+        execution.nodes[0] = { ...execution.nodes[0]!, issueStatus: "todo" };
+        execution.nodes[2] = { ...execution.nodes[2]!, blockersOpen: true };
+        expect(run(execution)).toMatchObject({ to: "executing", code: null, effects: [] });
+      });
+    });
+
     it("leaves an execution budget pause when the board resolves the budget incident", () => {
       const paused = (budgetPaused: boolean) => decideMission(facts({ phase: "paused", stopCode: "execution_budget_reached", execution: executing({ budgetPaused }) }), T0);
       expect(paused(true)).toMatchObject({ to: "paused", effects: [] });

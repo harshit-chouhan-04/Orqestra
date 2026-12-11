@@ -213,6 +213,10 @@ export const missionNodes = pgTable(
     /** Topological position: blockers always have a lower position. */
     position: integer("position").notNull(),
     issueId: uuid("issue_id"),
+    /** M3: rework rounds a failed check has started (verification nodes only). */
+    reworkRound: integer("rework_round").notNull().default(0),
+    /** M3: when the latest rework round was requested; the check failed again only if it started after this. */
+    reworkRequestedAt: timestamp("rework_requested_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => ({

@@ -130,6 +130,8 @@ export const STOP_COPY: Record<MissionStopCode, string> = {
   node_cancelled: "A step was cancelled. Reopen it, then try again.",
   verification_failed: "A check found a problem with the work. Review that step, reopen it when it's fixed, then try again.",
   stalled: "Nothing moved for a long time. Check the steps, then try again.",
+  rework_limit_reached: "A check still found problems after the work was redone. Review that step, then try again.",
+  rework_used_downstream: "A check found a problem in work that later steps already used. Review those steps, then try again.",
 };
 
 /** What the Planner still needs before planning can start. */

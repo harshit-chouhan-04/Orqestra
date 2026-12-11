@@ -105,8 +105,23 @@ class differs from the approved estimate stops the mission as
   board raises the budget from the project's budget incident, and the mission
   continues on its own. The mission's Resume refuses this stop;
 - a task cancelled or missing → `blocked` (`node_cancelled`);
-- a verification task the verifier blocked after its inputs were done → `blocked`
-  (`verification_failed`). A person reviews it; there is no automatic rework;
+- a verification task the verifier blocked after its inputs were done is a failed
+  check. **Rework (M3):** the reconciler reads the verifier's reason (its latest
+  comment since the check started), sets each task the check covers
+  (`verifiesNodeKeys`) back to `todo` with a comment that quotes the reason and
+  the round, notes "Recheck after rework, round N of M" on the check, and wakes
+  the reopened tasks' agents. The check stays `blocked` while its inputs are
+  open; the dependency path wakes it again when they are done. The mission stops
+  instead (`blocked`):
+  - `rework_limit_reached` when the check already used `maxReworkRounds`
+    (default 2) rounds;
+  - `rework_used_downstream` when a later non-verification task that depends on
+    the checked work has started: it used the old output, so a person decides;
+  - `verification_failed` when `maxReworkRounds` is 0 (the M2 behavior), or the
+    check covers no task.
+
+  Reworked tasks run in the mission project, so the execution budget's hard stop
+  covers them;
 - no task change for `stallTimeoutHours` → `blocked` (`stalled`).
 
 Retry restarts from the stop's phase. In staffing, it hires or checks the failed

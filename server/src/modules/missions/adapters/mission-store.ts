@@ -165,6 +165,13 @@ export function missionStore(db: Client) {
       await db.update(missionNodes).set({ issueId }).where(eq(missionNodes.id, id));
     },
 
+    async startReworkRound(id: string, round: number, now: Date): Promise<boolean> {
+      const rows = await db.update(missionNodes).set({ reworkRound: round, reworkRequestedAt: now })
+        .where(and(eq(missionNodes.id, id), eq(missionNodes.reworkRound, round - 1)))
+        .returning({ id: missionNodes.id });
+      return rows.length > 0;
+    },
+
     async companySettings(companyId: string): Promise<{ settings: Record<string, unknown>; version: number }> {
       const [row] = await db.select().from(companyMissionSettings).where(eq(companyMissionSettings.companyId, companyId));
       return row ? { settings: row.settings, version: row.version } : { settings: {}, version: 0 };
