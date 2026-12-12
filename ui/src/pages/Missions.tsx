@@ -419,7 +419,44 @@ function MissionActions({ mission }: { mission: MissionView }) {
         </Button>
       ) : null}
       {mission.phase === "paused" && mission.stop?.code === "mission_budget_reached" ? <RaiseMissionBudget mission={mission} /> : null}
+      {mission.phase === "blocked" || mission.phase === "paused" ? <MoveMission mission={mission} /> : null}
       <Button size="sm" variant="outline" onClick={() => run.mutate("cancel")} disabled={run.isPending}>Cancel mission</Button>
+    </div>
+  );
+}
+
+/** M6 decision 7: a stopped mission moves to another project of the company; its tasks go with it. */
+export function MoveMission({ mission }: { mission: Pick<MissionView, "companyId" | "id" | "phaseVersion" | "projectId"> }) {
+  const queryClient = useQueryClient();
+  const { pushToast } = useToastActions();
+  const [open, setOpen] = useState(false);
+  const [target, setTarget] = useState("");
+  const projects = useQuery({
+    queryKey: queryKeys.projects.list(mission.companyId),
+    queryFn: () => projectsApi.list(mission.companyId),
+    enabled: open,
+  });
+  const move = useMutation({
+    mutationFn: () => missionsApi.move(mission.companyId, mission.id, mission.phaseVersion, target),
+    onSuccess: (next) => {
+      queryClient.setQueryData(queryKeys.missions.detail(mission.companyId, mission.id), next);
+      queryClient.invalidateQueries({ queryKey: queryKeys.missions.list(mission.companyId) });
+      setOpen(false);
+    },
+    onError: (error) => pushToast({ title: "The mission did not move", body: errorMessage(error), tone: "error" }),
+  });
+  if (!open) return <Button size="sm" variant="outline" onClick={() => setOpen(true)}>Move to another project</Button>;
+  const choices = (projects.data ?? []).filter((project) => project.id !== mission.projectId && !project.archivedAt);
+  return (
+    <div className="flex items-center gap-2">
+      <Select value={target} onValueChange={setTarget}>
+        <SelectTrigger aria-label="Project" className="w-56"><SelectValue placeholder={projects.isLoading ? "Loading projects…" : "Pick a project"} /></SelectTrigger>
+        <SelectContent>
+          {choices.map((project) => <SelectItem key={project.id} value={project.id}>{project.name}</SelectItem>)}
+        </SelectContent>
+      </Select>
+      <Button size="sm" onClick={() => move.mutate()} disabled={!target || move.isPending}>Move</Button>
+      <Button size="sm" variant="ghost" onClick={() => setOpen(false)} disabled={move.isPending}>Cancel</Button>
     </div>
   );
 }

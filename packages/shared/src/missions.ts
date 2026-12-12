@@ -522,6 +522,13 @@ export const missionPhaseCommandSchema = z.object({
   expectedPhaseVersion: z.number().int().min(0),
 }).strict();
 
+/** M6 decision 7: moves a stopped mission, or one not launched yet, to another project of the company. */
+export const moveMissionSchema = z.object({
+  expectedPhaseVersion: z.number().int().min(0),
+  projectId: z.string().uuid(),
+}).strict();
+export type MoveMission = z.infer<typeof moveMissionSchema>;
+
 /** M6 decision 3: moves a hired role's agent to another model candidate, and sets its mission skills. */
 export const changeMissionRoleSchema = z.object({
   expectedPhaseVersion: z.number().int().min(0),

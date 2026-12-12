@@ -30,6 +30,9 @@ export const missionsApi = {
   /** M4: a mission stopped at its own budget in a shared project continues with a larger execution budget. */
   resumeWithBudget: (companyId: string, missionId: string, expectedPhaseVersion: number, executionBudgetCents: number) =>
     api.post<MissionView>(`${base(companyId)}/${missionId}/resume`, { expectedPhaseVersion, executionBudgetCents }),
+  /** M6: move a stopped mission to another project. */
+  move: (companyId: string, missionId: string, expectedPhaseVersion: number, projectId: string) =>
+    api.post<MissionView>(`${base(companyId)}/${missionId}/move`, { expectedPhaseVersion, projectId }),
   /** M6: what a role can change to. */
   roleOptions: (companyId: string, missionId: string, roleKey: string) =>
     api.get<MissionRoleOptions>(`${base(companyId)}/${missionId}/roles/${encodeURIComponent(roleKey)}/options`),

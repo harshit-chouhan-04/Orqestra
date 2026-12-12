@@ -434,6 +434,12 @@ export interface MissionPorts {
   createGoal(companyId: string, input: { title: string; description: string }): Promise<{ id: string }>;
   createProject(companyId: string, input: { name: string; description: string; goalId: string }): Promise<{ id: string }>;
   getProject(companyId: string, id: string): Promise<{ id: string; archived: boolean } | null>;
+  /**
+   * M6 decision 7 (S35): moves the root task and its child tasks (steps and
+   * nodes) to another project of the company, dropping each one's old
+   * project workspace. Returns how many tasks moved.
+   */
+  moveMissionTasks(companyId: string, rootIssueId: string, projectId: string): Promise<number>;
   createProjectBudget(companyId: string, projectId: string, amountCents: number, reservationCents: number, actorUserId: string | null): Promise<{ policyId: string | null }>;
   updateProjectBudget(companyId: string, projectId: string, amountCents: number, reservationCents: number, actorUserId: string | null): Promise<void>;
   /** Spend of the whole project. */

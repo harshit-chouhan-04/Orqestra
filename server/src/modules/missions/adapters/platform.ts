@@ -427,6 +427,12 @@ function bindPorts(db: Db, publications: ActivityPublication[] | undefined): Mis
       return rows.map((row) => ({ id: row.id, name: row.name ?? "file", contentType: row.contentType, byteSize: Number(row.byteSize),
         contentPath: `/api/attachments/${row.id}/content` }));
     },
+    async moveMissionTasks(companyId, rootIssueId, projectId) {
+      const moved = await db.update(issues).set({ projectId, projectWorkspaceId: null, updatedAt: new Date() })
+        .where(and(eq(issues.companyId, companyId), or(eq(issues.id, rootIssueId), eq(issues.parentId, rootIssueId))))
+        .returning({ id: issues.id });
+      return moved.length;
+    },
     async projectBudgetAmount(companyId, projectId) {
       const [policy] = await db.select({ amount: budgetPolicies.amount }).from(budgetPolicies).where(and(
         eq(budgetPolicies.companyId, companyId), eq(budgetPolicies.scopeType, "project"), eq(budgetPolicies.scopeId, projectId),

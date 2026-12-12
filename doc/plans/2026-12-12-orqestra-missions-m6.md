@@ -279,6 +279,14 @@ seven tests pass on the M5 code.
     out.
   - M3's integration test "stops instead of reworking work that later work
     already used" moved to the M6 suite with the new behavior.
+- **Slice 6, move a mission.** Deviations from decision 7:
+  - The new project's hard stop is raised at the move, not at resume. A
+    move then needs budget permission for a launched mission, and the
+    budget is ready whichever way the mission goes on.
+  - A task's execution workspace is kept; only the project workspace is
+    dropped. The test for a task with an execution workspace, planned
+    here, is not written yet: the fixtures have no execution workspace.
+  - Only the board page offers Move; the Orqestra app does not.
 
 ## Slices
 

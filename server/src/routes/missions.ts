@@ -10,6 +10,7 @@ import {
   resumeMissionSchema,
   undoMissionAgentChangeSchema,
   changeMissionRoleSchema,
+  moveMissionSchema,
   missionChangeRequestSchema,
   missionListQuerySchema,
   saveMissionDraftSchema,
@@ -225,6 +226,21 @@ export function missionRoutes(db: Db, storage?: Pick<StorageService, "getObject"
       expectedPhaseVersion: req.body.expectedPhaseVersion,
       planningBudgetCents: req.body.planningBudgetCents,
       executionBudgetCents: req.body.executionBudgetCents,
+      userId: boardUserId(req),
+      canManageBudgets: canManageBudgets(req),
+    }));
+  }));
+
+  // M6 decision 7: move a stopped mission to another project the person can open.
+  router.post("/companies/:companyId/missions/:missionId/move", validate(moveMissionSchema), handle(async (req, res) => {
+    const companyId = await boardScope(req, { write: true });
+    const decision = await access.decide({ actor: req.actor, action: "project:read", resource: { type: "project", companyId, projectId: req.body.projectId } });
+    if (!decision.allowed) throw forbidden("You cannot open that project");
+    res.json(await missions.move({
+      companyId,
+      missionId: req.params.missionId as string,
+      expectedPhaseVersion: req.body.expectedPhaseVersion,
+      projectId: req.body.projectId,
       userId: boardUserId(req),
       canManageBudgets: canManageBudgets(req),
     }));

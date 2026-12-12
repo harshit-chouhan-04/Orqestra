@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { and, eq, sql } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { activityLog, agents, approvals, budgetPolicies, createDb, heartbeatRuns, issueComments, issues, missionNodes, missionRoles, missions, type Db } from "@paperclipai/db";
+import { activityLog, agents, approvals, budgetPolicies, createDb, heartbeatRuns, issueComments, issues, missionNodes, missionRoles, missions, projects, type Db } from "@paperclipai/db";
 import { readPaperclipSkillSyncPreference, writePaperclipSkillSyncPreference } from "@paperclipai/adapter-utils/server-utils";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { MODEL, missionFixtures, node } from "./helpers/missions-fixtures.js";
@@ -322,6 +322,55 @@ const support = await getEmbeddedPostgresTestSupport();
       expect(after!.reworkPendingRound).toBeNull();
       const reached = await db.select().from(activityLog).where(and(eq(activityLog.entityId, ready.mission.id), eq(activityLog.action, "mission.rework_reached_dependent")));
       expect(reached.map((row) => row.details)).toEqual([expect.objectContaining({ nodeKey: "followup", checkNodeKey: "check", round: 1 })]);
+    });
+  });
+
+  describe("moving a mission (M6 slice 6)", () => {
+    const move = (m: Awaited<ReturnType<typeof executing>>, phaseVersion: number, projectId: string, canManageBudgets = true) =>
+      m.missionsModule.move({ companyId: m.companyId, missionId: m.mission.id, expectedPhaseVersion: phaseVersion, projectId, userId: "local-board", canManageBudgets });
+    const block = async (m: Awaited<ReturnType<typeof executing>>) => {
+      await db.update(missions).set({ phase: "blocked", stopCode: "stalled", resumePhase: "executing" }).where(eq(missions.id, m.mission.id));
+      return (await view(m)).phaseVersion;
+    };
+
+    it("moves a stopped mission's tasks to the new project, keeps what it spent, and gives the new project room", async () => {
+      const m = await executing();
+      const [target] = await db.insert(projects).values({ companyId: m.companyId, name: "Elsewhere", visibility: "private" }).returning();
+      const spentBefore = (await view(m)).digest.spentCents;
+      const sourceId = m.mission.projectId;
+      const moved = await move(m, await block(m), target!.id);
+      expect(moved).toMatchObject({ phase: "blocked", projectId: target!.id });
+      const [row] = await db.select().from(missions).where(eq(missions.id, m.mission.id));
+      expect(row).toMatchObject({ projectId: target!.id, projectMode: "attached" });
+      const tasks = await db.select({ projectId: issues.projectId, projectWorkspaceId: issues.projectWorkspaceId }).from(issues)
+        .where(sql`${issues.id} = ${m.mission.rootIssueId} or ${issues.parentId} = ${m.mission.rootIssueId}`);
+      expect(tasks.length).toBeGreaterThan(1);
+      expect(tasks.every((task) => task.projectId === target!.id && task.projectWorkspaceId === null)).toBe(true);
+      expect((await view(m)).digest.spentCents).toBe(spentBefore);
+      const [policy] = await db.select().from(budgetPolicies).where(and(eq(budgetPolicies.scopeType, "project"), eq(budgetPolicies.scopeId, target!.id)));
+      expect(policy!.amount).toBeGreaterThan(0);
+      const logged = await db.select({ action: activityLog.action, entityId: activityLog.entityId }).from(activityLog)
+        .where(sql`${activityLog.action} in ('mission.moved', 'mission.moved_in', 'mission.moved_out')`);
+      expect(logged).toEqual(expect.arrayContaining([
+        { action: "mission.moved", entityId: m.mission.id },
+        { action: "mission.moved_out", entityId: sourceId },
+        { action: "mission.moved_in", entityId: target!.id },
+      ]));
+      // It goes on in the new project.
+      await m.missionsModule.retry({ companyId: m.companyId, missionId: m.mission.id, expectedPhaseVersion: moved.phaseVersion, userId: "local-board" });
+      await m.missionsModule.reconcile(m.mission.id);
+      expect((await view(m)).phase).toBe("executing");
+    });
+
+    it("refuses a running mission, an archived project, and a launched mission without budget permission", async () => {
+      const m = await executing();
+      const [target] = await db.insert(projects).values({ companyId: m.companyId, name: "Elsewhere" }).returning();
+      const [archived] = await db.insert(projects).values({ companyId: m.companyId, name: "Old", archivedAt: new Date() } as never).returning();
+      await expect(move(m, m.mission.phaseVersion, target!.id)).rejects.toMatchObject({ code: "mission_not_movable" });
+      const version = await block(m);
+      await expect(move(m, version, archived!.id)).rejects.toMatchObject({ code: "mission_project_archived" });
+      await expect(move(m, version, target!.id, false)).rejects.toMatchObject({ code: "mission_budget_permission" });
+      await expect(move(m, version, m.mission.projectId)).rejects.toMatchObject({ code: "mission_move_same_project" });
     });
   });
 });

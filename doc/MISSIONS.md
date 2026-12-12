@@ -296,6 +296,19 @@ reopens when its task reaches `done`, before the mission can complete
 `rework_used_downstream` when such a node is a publish node that is done:
 the deliverable already left Orqestra.
 
+**Moving a mission (M6).** `POST …/missions/:id/move` with a `projectId`
+moves a blocked or paused mission, or one not launched yet while no step
+runs, to another project of the company that is not archived and that the
+person can open. Its root task and the root's child tasks (steps and
+nodes) move, and each drops its old project workspace. The mission becomes
+`attached` in the new project, and the source project is left as it is.
+Spend is then counted on the mission's own task tree, with the baselines
+shifted so what it spent so far is unchanged. A launched mission's unspent
+execution budget is added to the new project's hard stop, as at launch, so
+the move needs budget permission. The activity log records the move on the
+mission (`mission.moved`) and on both projects (`mission.moved_out`,
+`mission.moved_in`). The board page offers Move on a stopped mission.
+
 ## Change requests (M3)
 
 `POST /companies/:id/missions/:id/changes` (`text`, `expectedPhaseVersion`) asks a

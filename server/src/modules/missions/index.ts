@@ -3,7 +3,7 @@ import type { CreateMission, MissionListQuery, MissionSettingsOverride, SaveMiss
 import type { createDeliveryWorkCoordinator } from "../../services/delivery-work-coordinator.js";
 import { createMissionUnitOfWork } from "./adapters/platform.js";
 import { registerMissionWork } from "./adapters/worker.js";
-import { cancelMission, inputsReady, requestChanges, resumeMission, retryMission, undoAgentChange } from "./application/commands.js";
+import { cancelMission, inputsReady, moveMission, requestChanges, resumeMission, retryMission, undoAgentChange } from "./application/commands.js";
 import { changeRole, roleChangeOptions, type ChangeRoleInput } from "./application/role-change.js";
 import { createMission } from "./application/create-mission.js";
 import { deleteDraft, listDrafts, saveDraft } from "./application/drafts.js";
@@ -68,6 +68,10 @@ export function createMissions(db: Db) {
     },
     async resume(input: { companyId: string; missionId: string; expectedPhaseVersion: number; userId: string | null; planningBudgetCents?: number; executionBudgetCents?: number; canManageBudgets: boolean }) {
       return missionView(uow.root, await resumeMission(uow, { ...input, now: now() }));
+    },
+    /** M6 decision 7: moves a stopped mission, or one not launched yet, to another project. */
+    async move(input: { companyId: string; missionId: string; expectedPhaseVersion: number; projectId: string; userId: string | null; canManageBudgets: boolean }) {
+      return missionView(uow.root, await moveMission(uow, { ...input, now: now() }));
     },
     /** M6 decision 3: what a role can change to, from a fresh capability snapshot. */
     roleOptions: (companyId: string, missionId: string, roleKey: string) => roleChangeOptions(uow.root, companyId, missionId, roleKey, now()),
