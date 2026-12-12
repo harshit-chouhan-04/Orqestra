@@ -1557,6 +1557,7 @@ const BOARD_ONLY_OPERATIONS = new Set([
   "POST /api/companies/{companyId}/missions/{missionId}/launch",
   "POST /api/companies/{companyId}/missions/{missionId}/resume",
   "POST /api/companies/{companyId}/missions/{missionId}/changes",
+  "POST /api/companies/{companyId}/missions/{missionId}/inputs-ready",
   // Workload identity status and key rotation are board-only (assertBoard in routes/workload-identity.ts).
   "GET /api/companies/{companyId}/workload-identity",
   "POST /api/companies/{companyId}/workload-identity/rotation",
@@ -8525,6 +8526,16 @@ for (const [command, summary, schema] of [
     responses: { 200: r.ok(), 400: r.badRequest, 401: r.unauthorized, 403: r.forbidden, 404: r.notFound, 409: r.conflict, 422: r.unprocessable },
   });
 }
+
+registry.registerPath({
+  method: "post",
+  path: "/api/companies/{companyId}/missions/{missionId}/inputs-ready",
+  tags: ["missions"],
+  summary: "Say a request's files are uploaded, so planning may start",
+  description: `Board members only. Ends the hold a create or change request with attachmentsPending set; sending it again changes nothing. ${MISSIONS_OFF}`,
+  request: { params: missionParams },
+  responses: { 200: r.ok(), 401: r.unauthorized, 403: r.forbidden, 404: r.notFound, 409: r.conflict },
+});
 
 registry.registerPath({
   method: "get",

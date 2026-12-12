@@ -244,7 +244,14 @@ plan approval are answered inline through `AttentionInteractionResolver`), its
 `approvals` (hire OKs), `agents`, and `artifacts` filtered by the mission's own
 project (files with Open and Download). Nothing here is new backend behavior:
 
-- A request cannot take attachments yet; the request box has no file control.
+- **Files (M4).** The request box takes up to 10 files. Sending creates the
+  request with `attachmentsPending: true`, uploads each file to the root task
+  (issue-level attachments, the normal upload limits and types), then sends
+  `POST /companies/:id/missions/:id/inputs-ready`. No brief or revision step
+  starts while the hold is on (`missions.inputs_held_until`), and the hold ends
+  on its own after 30 minutes. When an upload fails, the request stays held;
+  the person can try again, remove the file, or send without it. A change
+  request may set `attachmentsPending` the same way.
 - "Ask for changes" sends a change request while work runs or is stopped, and
   starts a follow-up round of the request once it is done (see "Board pages for
   M3"). Finished steps are never changed in place.
@@ -276,7 +283,8 @@ The Strategist works a step through its run-scoped agent token:
    errors, and the capability snapshot. On a `replan` step (M3), `revision` adds
    the change request, the running plan, each node's status and whether it is
    frozen, the staffed roles, and execution spend so far. For a follow-up round,
-   `parent` adds the earlier round's results.
+   `parent` adds the earlier round's results. `attachments` (M4) lists the
+   files on the root task, each with a `contentPath` the run token can read.
 2. `POST /api/missions/:id/brief-proposals` or `/plan-proposals`, sending
    `X-Paperclip-Run-Id`.
 

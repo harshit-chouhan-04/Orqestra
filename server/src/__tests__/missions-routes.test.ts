@@ -20,6 +20,8 @@ const mockMissions = vi.hoisted(() => ({
   retry: vi.fn(),
   resume: vi.fn(),
   launch: vi.fn(),
+  inputsReady: vi.fn(),
+  requestChanges: vi.fn(),
   context: vi.fn(),
   submitBrief: vi.fn(),
   submitPlan: vi.fn(),
@@ -88,6 +90,34 @@ describe("mission routes", () => {
       expect(res.status, JSON.stringify(query)).toBe(400);
     }
     expect(mockMissions.list).not.toHaveBeenCalled();
+  });
+
+  describe("files on a request (M4)", () => {
+    it("ends the hold for a board member, and passes attachmentsPending through create and change requests", async () => {
+      mockMissions.inputsReady.mockResolvedValue({ id: missionId, inputsHeldUntil: null });
+      mockMissions.requestChanges.mockResolvedValue({ id: missionId });
+      const app = await createApp(board());
+      const ready = await request(app).post(`/api/companies/${companyId}/missions/${missionId}/inputs-ready`).send({});
+      expect(ready.status, JSON.stringify(ready.body)).toBe(200);
+      expect(mockMissions.inputsReady).toHaveBeenCalledWith({ companyId, missionId, userId: "board-user" });
+
+      const created = await request(app).post(`/api/companies/${companyId}/missions`).send({ ...createBody, attachmentsPending: true });
+      expect(created.status, JSON.stringify(created.body)).toBeLessThan(300);
+      expect(mockMissions.create).toHaveBeenCalledWith(expect.objectContaining({ body: expect.objectContaining({ attachmentsPending: true }) }));
+
+      const changes = await request(app).post(`/api/companies/${companyId}/missions/${missionId}/changes`)
+        .send({ expectedPhaseVersion: 3, text: "Use the attached logo", attachmentsPending: true });
+      expect(changes.status, JSON.stringify(changes.body)).toBe(200);
+      expect(mockMissions.requestChanges).toHaveBeenCalledWith(expect.objectContaining({ attachmentsPending: true, text: "Use the attached logo" }));
+    });
+
+    it("refuses inputs-ready from an agent or another company", async () => {
+      const fromAgent = await request(await createApp(agentActor())).post(`/api/companies/${companyId}/missions/${missionId}/inputs-ready`).send({});
+      expect(fromAgent.status).toBe(403);
+      const elsewhere = await request(await createApp(board([otherCompanyId]))).post(`/api/companies/${companyId}/missions/${missionId}/inputs-ready`).send({});
+      expect(elsewhere.status).toBe(403);
+      expect(mockMissions.inputsReady).not.toHaveBeenCalled();
+    });
   });
 
   describe("drafts (M4)", () => {

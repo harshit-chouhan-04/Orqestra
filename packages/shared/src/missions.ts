@@ -416,6 +416,11 @@ export const createMissionSchema = z.object({
   parentMissionId: z.string().uuid().optional(),
   /** M4: the sender's draft this request was written in; it is deleted with the create. */
   draftId: z.string().uuid().optional(),
+  /**
+   * M4 decision 11: files follow on the root task. Planning waits for the
+   * `inputs-ready` command, or MISSION_INPUTS_HOLD_MS at most.
+   */
+  attachmentsPending: z.boolean().optional(),
   planningBudgetCents: cents(1_000_000).optional(),
   executionBudgetCapCents: cents(100_000_000).optional(),
   constraints: z.array(shortText(1000)).max(20).optional(),
@@ -482,7 +487,12 @@ export const MISSION_CHANGE_REQUEST_MAX_LENGTH = 5_000;
 export const missionChangeRequestSchema = z.object({
   expectedPhaseVersion: z.number().int().min(0),
   text: z.string().trim().min(1).max(MISSION_CHANGE_REQUEST_MAX_LENGTH),
+  /** M4: files for the change follow on the root task; the revision waits for them as a new request does. */
+  attachmentsPending: z.boolean().optional(),
 }).strict();
+
+/** M4 decision 11: the longest a request waits for its files before planning starts anyway. */
+export const MISSION_INPUTS_HOLD_MS = 30 * 60_000;
 export type MissionChangeRequest = z.infer<typeof missionChangeRequestSchema>;
 
 export const cancelMissionSchema = z.object({
@@ -726,6 +736,8 @@ export interface MissionView extends MissionSummary {
   rework: { max: number };
   /** M3: the difference a revision makes, while it waits for approval or to be applied. */
   revision: MissionRevisionView | null;
+  /** M4: planning waits for files until this time (ISO), or null. */
+  inputsHeldUntil: string | null;
 }
 
 export interface MissionContext {
@@ -744,6 +756,16 @@ export interface MissionContext {
   revision: MissionRevisionContext | null;
   /** M3 decision 16: present for a follow-up round. */
   parent: MissionParentContext | null;
+  /** M4 decision 12: files on the root task, oldest first. Read each from `contentPath` with the run token. */
+  attachments: MissionAttachmentContext[];
+}
+
+export interface MissionAttachmentContext {
+  id: string;
+  name: string;
+  contentType: string;
+  byteSize: number;
+  contentPath: string;
 }
 
 /** M3 decision 16: what the earlier round produced, for a follow-up round to build on. */

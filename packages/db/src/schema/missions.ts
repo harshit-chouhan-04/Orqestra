@@ -99,6 +99,11 @@ export const missions = pgTable(
     changeRequest: text("change_request"),
     /** M3: plan revisions so far (change requests and stale applies). */
     replanCount: integer("replan_count").notNull().default(0),
+    /**
+     * M4 decision 11: no new Strategist step starts before this time, while the
+     * person uploads the request's files. Cleared by the inputs_ready command.
+     */
+    inputsHeldUntil: timestamp("inputs_held_until", { withTimezone: true }),
     completedAt: timestamp("completed_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),

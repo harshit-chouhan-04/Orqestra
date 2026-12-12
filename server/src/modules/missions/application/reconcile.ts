@@ -136,6 +136,7 @@ async function gatherFacts(ports: MissionPorts, mission: MissionRecord, settings
     phaseEnteredAt: mission.phaseEnteredAt,
     stopCode: (mission.stopCode as MissionFacts["stopCode"]) ?? null,
     resumePhase: (mission.resumePhase as MissionFacts["resumePhase"]) ?? null,
+    inputsHeldUntil: mission.inputsHeldUntil,
     credits,
     hasBrief: brief !== null,
     blockingAmbiguities: brief ? blockingAmbiguities(brief).length : 0,

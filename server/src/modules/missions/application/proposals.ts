@@ -70,6 +70,7 @@ export async function missionContext(uow: MissionUnitOfWork, actor: StepActor, m
     capabilitySnapshot: mission.capabilitySnapshot,
     revision: mission.currentStep === "replan" ? await revisionContext(ports, mission) : null,
     parent: mission.parentMissionId ? await parentContext(ports, mission.companyId, mission.parentMissionId) : null,
+    attachments: await ports.issueAttachments(mission.companyId, mission.rootIssueId),
   };
 }
 

@@ -1,15 +1,20 @@
 import { randomUUID } from "node:crypto";
+import { Readable } from "node:stream";
+import express from "express";
+import request from "supertest";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { and, eq, sql } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { activityLog, agents, approvals, budgetPolicies, companies, costEvents, createDb, issues, missionNodes, missionRoles, projects, type Db } from "@paperclipai/db";
+import { activityLog, agents, approvals, assets, budgetPolicies, companies, costEvents, createDb, heartbeatRuns, issueAttachments, issues, missionNodes, missionRoles, missions, projects, type Db } from "@paperclipai/db";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { instanceSettingsService } from "../services/instance-settings.js";
 import { createMissions } from "../modules/missions/index.js";
 import { approvalService } from "../services/approvals.js";
 import { budgetService } from "../services/budgets.js";
+import { issueRoutes } from "../routes/issues.js";
+import { errorHandler } from "../middleware/index.js";
 import { missionFixtures } from "./helpers/missions-fixtures.js";
 import { MISSION_DRAFT_LIMIT } from "@paperclipai/shared";
 
@@ -382,6 +387,125 @@ const support = await getEmbeddedPostgresTestSupport();
       const [policy] = await db.select({ amount: budgetPolicies.amount }).from(budgetPolicies)
         .where(and(eq(budgetPolicies.scopeType, "project"), eq(budgetPolicies.scopeId, mission.projectId)));
       expect(policy!.amount).toBe(4_500);
+    });
+  });
+
+  describe("files on a request (M4 slice 6)", () => {
+    async function createWithFiles(companyId: string) {
+      const missionsModule = createMissions(db);
+      const { mission } = await missionsModule.create({ companyId, userId: "local-board", canProvisionAgents: true, body: {
+        prompt: "Write a press release from the attached brief", idempotencyKey: `mission-${randomUUID()}`, project: { mode: "create" },
+        attachmentsPending: true,
+      } });
+      await fixtures.makeReady((await missionsModule.get(companyId, mission.id)).strategist.agentId!);
+      return { missionsModule, mission };
+    }
+
+    /** What the upload route stores: an asset and an issue-level attachment on the root task. */
+    async function attach(companyId: string, issueId: string, name: string, contentType = "application/pdf") {
+      const [asset] = await db.insert(assets).values({ companyId, provider: "local_disk", objectKey: `issues/${issueId}/${randomUUID()}`, contentType,
+        byteSize: 1_234, sha256: randomUUID(), originalFilename: name, createdByUserId: "local-board" }).returning();
+      const [row] = await db.insert(issueAttachments).values({ companyId, issueId, assetId: asset!.id, issueLevel: true }).returning();
+      return row!.id;
+    }
+
+    async function heldUntil(missionId: string) {
+      const [row] = await db.select({ inputsHeldUntil: missions.inputsHeldUntil, nextCheckAt: missions.nextCheckAt }).from(missions).where(eq(missions.id, missionId));
+      return row!;
+    }
+
+    it("holds planning while the files upload, starts it on inputs_ready, and shows the Strategist the files", async () => {
+      const companyId = await seedCompany();
+      const before = Date.now();
+      const { missionsModule, mission } = await createWithFiles(companyId);
+      const hold = await heldUntil(mission.id);
+      expect(hold.inputsHeldUntil!.getTime()).toBeGreaterThanOrEqual(before + 30 * 60_000 - 1_000);
+      await missionsModule.reconcile(mission.id);
+      const held = await missionsModule.get(companyId, mission.id);
+      expect(held.step.issueId).toBeNull();
+      expect((await heldUntil(mission.id)).nextCheckAt!.getTime()).toBe(hold.inputsHeldUntil!.getTime());
+
+      const fileId = await attach(companyId, mission.rootIssueId, "brief.pdf");
+      const ready = await missionsModule.inputsReady({ companyId, missionId: mission.id, userId: "local-board" });
+      expect(ready.phase).toBe(held.phase);
+      expect((await heldUntil(mission.id)).inputsHeldUntil).toBeNull();
+      // Twice is fine: the second changes nothing.
+      await missionsModule.inputsReady({ companyId, missionId: mission.id, userId: "local-board" });
+      const [logged] = await db.select().from(activityLog).where(and(eq(activityLog.entityId, mission.id), eq(activityLog.action, "mission.inputs_ready")));
+      expect(logged).toMatchObject({ details: { attachmentCount: 1 } });
+      expect(await db.select().from(activityLog).where(and(eq(activityLog.entityId, mission.id), eq(activityLog.action, "mission.inputs_ready")))).toHaveLength(1);
+
+      await missionsModule.reconcile(mission.id);
+      const started = await missionsModule.get(companyId, mission.id);
+      expect(started).toMatchObject({ phase: "understanding" });
+      expect(started.step.issueId).toEqual(expect.any(String));
+      const runId = randomUUID();
+      await db.insert(heartbeatRuns).values({ id: runId, companyId, agentId: started.strategist.agentId!, invocationSource: "assignment",
+        status: "running", issueId: started.step.issueId!, contextSnapshot: { issueId: started.step.issueId! } });
+      const context = await missionsModule.context({ companyId, agentId: started.strategist.agentId!, runId, source: "agent_jwt" }, mission.id);
+      expect(context.attachments).toEqual([{ id: fileId, name: "brief.pdf", contentType: "application/pdf", byteSize: 1_234,
+        contentPath: `/api/attachments/${fileId}/content` }]);
+
+      // S18 over HTTP: the Strategist's run downloads the file through the real route and access check.
+      // The route sends the stored size as Content-Length, so the stored object has that size.
+      const body = Buffer.alloc(1_234, "a");
+      const storage = { getObject: vi.fn(async () => ({ stream: Readable.from(body), contentLength: body.length })) };
+      const app = (actor: Record<string, unknown>) => {
+        const server = express();
+        server.use((req, _res, next) => { (req as unknown as { actor: unknown }).actor = actor; next(); });
+        server.use("/api", issueRoutes(db, storage as never));
+        server.use(errorHandler);
+        return server;
+      };
+      const strategistActor = { type: "agent", agentId: started.strategist.agentId!, companyId, runId, source: "agent_jwt" };
+      const download = await request(app(strategistActor)).get(context.attachments[0]!.contentPath);
+      expect(download.status).toBe(200);
+      expect(download.headers["content-type"]).toContain("application/pdf");
+      expect(storage.getObject).toHaveBeenCalledTimes(1);
+      const other = await seedCompany();
+      const stranger = await request(app({ type: "agent", agentId: randomUUID(), companyId: other, runId: randomUUID(), source: "agent_jwt" }))
+        .get(context.attachments[0]!.contentPath);
+      expect(stranger.status).toBeGreaterThanOrEqual(403);
+    });
+
+    it("ends the hold on its own after 30 minutes", async () => {
+      const companyId = await seedCompany();
+      const { missionsModule, mission } = await createWithFiles(companyId);
+      await db.update(missions).set({ inputsHeldUntil: new Date(Date.now() - 1_000) }).where(eq(missions.id, mission.id));
+      await missionsModule.reconcile(mission.id);
+      expect((await missionsModule.get(companyId, mission.id)).step.issueId).toEqual(expect.any(String));
+    });
+
+    it("starts planning at once without the flag, and refuses inputs_ready for another company's mission", async () => {
+      const companyId = await seedCompany();
+      const mission = await createMission(companyId, "Plan a launch event for the spring collection");
+      expect((await heldUntil(mission.id)).inputsHeldUntil).toBeNull();
+      const other = await seedCompany();
+      await expect(createMissions(db).inputsReady({ companyId: other, missionId: mission.id, userId: "local-board" }))
+        .rejects.toMatchObject({ code: "mission_not_found" });
+    });
+
+    it("holds a change request's revision while its files upload", async () => {
+      const { companyId, missionsModule, mission } = await fixtures.approvedMission({ requireHireApproval: false });
+      await missionsModule.launch(fixtures.launchInput(companyId, mission));
+      await missionsModule.reconcile(mission.id);
+      for (const agent of await db.select({ id: agents.id }).from(agents).where(sql`${agents.metadata} ->> 'missionId' = ${mission.id}`)) {
+        await fixtures.makeReady(agent.id);
+      }
+      await fixtures.makeReady((await missionsModule.get(companyId, mission.id)).strategist.agentId!);
+      await missionsModule.reconcile(mission.id);
+      await missionsModule.reconcile(mission.id);
+      const running = await missionsModule.get(companyId, mission.id);
+      expect(running.phase).toBe("executing");
+      await missionsModule.requestChanges({ companyId, missionId: mission.id, expectedPhaseVersion: running.phaseVersion,
+        text: "Use the attached logo on the page", userId: "local-board", attachmentsPending: true });
+      await missionsModule.reconcile(mission.id);
+      const held = await missionsModule.get(companyId, mission.id);
+      expect(held).toMatchObject({ phase: "replanning" });
+      expect(held.step.issueId).toBeNull();
+      await missionsModule.inputsReady({ companyId, missionId: mission.id, userId: "local-board" });
+      await missionsModule.reconcile(mission.id);
+      expect((await missionsModule.get(companyId, mission.id)).step).toMatchObject({ name: "replan", issueId: expect.any(String) });
     });
   });
 });

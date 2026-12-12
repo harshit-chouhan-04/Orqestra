@@ -1,5 +1,5 @@
 import type { CreateMission } from "@paperclipai/shared";
-import { isMissionTerminalPhase, MISSION_ROOT_ORIGIN_KIND } from "@paperclipai/shared";
+import { isMissionTerminalPhase, MISSION_INPUTS_HOLD_MS, MISSION_ROOT_ORIGIN_KIND } from "@paperclipai/shared";
 import { canonicalJson } from "../domain/render.js";
 import { resolvePlanningBudget } from "../domain/settings.js";
 import { MissionError, type MissionPorts, type MissionRecord, type MissionUnitOfWork } from "./ports.js";
@@ -143,6 +143,8 @@ export async function createMission(
       requestFingerprint: fingerprint,
       createdByUserId: input.userId,
       nextCheckAt: input.now,
+      // M4 decision 11: the files follow; planning waits for inputs_ready, or the hold's end.
+      ...(body.attachmentsPending ? { inputsHeldUntil: new Date(input.now.getTime() + MISSION_INPUTS_HOLD_MS) } : {}),
     });
     const patched = policyId ? await tx.compareAndSet(mission.id, mission.phaseVersion, { projectBudgetPolicyId: policyId }, input.now) : mission;
     // M4: the sender's draft became this request. Someone else's draft, or none, is left alone.

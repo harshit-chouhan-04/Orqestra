@@ -26,7 +26,7 @@ export function fakeServer(handlers: Record<string, Handler | { status?: number;
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input), "http://localhost");
     const method = (init?.method ?? "GET").toUpperCase();
-    const body = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
+    const body = typeof init?.body === "string" ? JSON.parse(init.body) : init?.body instanceof FormData ? init.body : undefined;
     const call = { method, path: `${url.pathname}${url.search}`, body };
     calls.push(call);
     // A key ending in "/*" answers any one last path segment, such as an id the page made.

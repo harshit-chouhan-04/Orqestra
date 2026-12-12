@@ -27,6 +27,15 @@ export const missionsApi = {
       expectedPhaseVersion,
       ...(planningBudgetCents !== undefined ? { planningBudgetCents } : {}),
     }),
+  /** M4: adds a file to a request's root task; planning waits for inputsReady. */
+  uploadFile: (companyId: string, rootIssueId: string, file: File) => {
+    const form = new FormData();
+    form.append("issueLevel", "true");
+    form.append("file", file);
+    return api.post<{ id: string }>(`/companies/${companyId}/issues/${rootIssueId}/attachments`, form);
+  },
+  /** M4: the request's files are uploaded (or left out); planning may start. */
+  inputsReady: (companyId: string, missionId: string) => api.post<MissionView>(`${base(companyId)}/${missionId}/inputs-ready`),
   /** M4: a mission stopped at its own budget in a shared project continues with a larger execution budget. */
   resumeWithBudget: (companyId: string, missionId: string, expectedPhaseVersion: number, executionBudgetCents: number) =>
     api.post<MissionView>(`${base(companyId)}/${missionId}/resume`, { expectedPhaseVersion, executionBudgetCents }),

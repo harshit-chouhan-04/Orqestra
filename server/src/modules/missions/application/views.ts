@@ -209,6 +209,7 @@ export async function missionView(ports: MissionPorts, mission: MissionRecord): 
     canRequestChanges: canRequestChanges(mission.phase as MissionPhase, mission.launchedAt !== null),
     rework: { max: settings.maxReworkRounds },
     revision: await revisionView(ports, mission, plan, mission.phase === "approved" ? launchPlan : null),
+    inputsHeldUntil: mission.inputsHeldUntil?.toISOString() ?? null,
   };
 }
 

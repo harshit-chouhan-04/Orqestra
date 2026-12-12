@@ -439,3 +439,84 @@ describe("Working in an existing project (M4)", () => {
     expect(server.calls.map((call) => [call.path, call.body])).toEqual([["/api/companies/c1/missions/m1/resume", { expectedPhaseVersion: 7, executionBudgetCents: 4_000 }]]);
   });
 });
+
+describe("Files on a request (M4)", () => {
+  const base = {
+    "GET /api/auth/get-session": { body: SESSION },
+    "POST /api/me/workspace/ensure": { body: WORKSPACE },
+    "GET /api/companies/c1/projects": { body: { nextCursor: null, projects: [] } },
+    "PUT /api/companies/c1/mission-drafts/*": { body: {} },
+    "POST /api/companies/c1/missions": { body: { id: "m2", rootIssueId: "r2" } },
+    "POST /api/companies/c1/missions/m2/inputs-ready": { body: { id: "m2", rootIssueId: "r2" } },
+  };
+
+  async function addFiles(container: HTMLElement, files: File[]) {
+    const input = container.querySelector<HTMLInputElement>('input[type="file"][aria-label="Add files"]')!;
+    await act(async () => {
+      Object.defineProperty(input, "files", { value: files, configurable: true });
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+  }
+
+  const pdf = (name: string) => new File(["%PDF-1.4"], name, { type: "application/pdf" });
+
+  it("sends the request, uploads each file to its root task, then starts planning", async () => {
+    const server = fakeServer({ ...base, "POST /api/companies/c1/issues/r2/attachments": { status: 201, body: { id: "f1" } } });
+    view = render(<RequireWorkspace><RequestComposer companyId="c1" /></RequireWorkspace>);
+    await settle();
+    await addFiles(view.container, [pdf("brief.pdf"), pdf("old.pdf")]);
+    expect(view.container.textContent).toContain("brief.pdf");
+    await click(view.container.querySelector('[aria-label="Remove file: old.pdf"]'));
+    expect(view.container.textContent).not.toContain("old.pdf");
+    await type(byLabel(view.container, "Describe what you need"), "Write a press release from the attached brief");
+    await click(byText(view.container, "Get started", "button"));
+    await settle();
+    const posts = server.calls.filter((call) => call.method === "POST" && call.path.startsWith("/api/companies/")).map((call) => call.path);
+    expect(posts).toEqual(["/api/companies/c1/missions", "/api/companies/c1/issues/r2/attachments", "/api/companies/c1/missions/m2/inputs-ready"]);
+    expect(server.calls.find((call) => call.path === "/api/companies/c1/missions")?.body).toMatchObject({ attachmentsPending: true });
+    const form = server.calls.find((call) => call.path.endsWith("/attachments"))!.body as FormData;
+    expect(form.get("issueLevel")).toBe("true");
+    expect((form.get("file") as File).name).toBe("brief.pdf");
+    expect(locationOf(view.container)).toBe("/work/m2");
+  });
+
+  it("holds planning when a file fails, tries it again, and can send without it", async () => {
+    let attempts = 0;
+    const server = fakeServer({ ...base, "POST /api/companies/c1/issues/r2/attachments": () => {
+      attempts += 1;
+      return { status: 422, body: { error: "Attachment is larger than the 10 MB limit" } };
+    } });
+    view = render(<RequireWorkspace><RequestComposer companyId="c1" /></RequireWorkspace>);
+    await settle();
+    await addFiles(view.container, [pdf("huge.pdf")]);
+    await type(byLabel(view.container, "Describe what you need"), "Write a press release from the attached brief");
+    await click(byText(view.container, "Get started", "button"));
+    await settle();
+    expect(view.container.textContent).toContain("Your request was sent, but a file didn't upload.");
+    expect(view.container.textContent).toContain("huge.pdf: Attachment is larger than the 10 MB limit");
+    expect(server.calls.some((call) => call.path.endsWith("/inputs-ready"))).toBe(false);
+    expect(locationOf(view.container)).not.toBe("/work/m2");
+
+    await click(byText(view.container, "Try again", "button"));
+    await settle();
+    expect(attempts).toBe(2);
+    // The request is not sent twice.
+    expect(server.calls.filter((call) => call.method === "POST" && call.path === "/api/companies/c1/missions")).toHaveLength(1);
+
+    await click(byText(view.container, "Send without them", "button"));
+    await settle();
+    expect(server.calls.filter((call) => call.path.endsWith("/inputs-ready"))).toHaveLength(1);
+    expect(locationOf(view.container)).toBe("/work/m2");
+  });
+
+  it("sends a request with no files as before", async () => {
+    const server = fakeServer(base);
+    view = render(<RequireWorkspace><RequestComposer companyId="c1" /></RequireWorkspace>);
+    await settle();
+    await type(byLabel(view.container, "Describe what you need"), "Write a press release for the spring launch");
+    await click(byText(view.container, "Get started", "button"));
+    await settle();
+    expect(server.calls.find((call) => call.path === "/api/companies/c1/missions")?.body).not.toHaveProperty("attachmentsPending");
+    expect(server.calls.some((call) => call.path.endsWith("/inputs-ready"))).toBe(false);
+  });
+});

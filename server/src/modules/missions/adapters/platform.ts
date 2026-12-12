@@ -3,10 +3,12 @@ import { and, desc, eq, gte, inArray, isNull, ne, notInArray, or, sql } from "dr
 import {
   agents,
   approvals,
+  assets,
   budgetPolicies,
   companies,
   documents,
   heartbeatRuns,
+  issueAttachments,
   issueComments,
   issueDocuments,
   issueRelations,
@@ -275,6 +277,16 @@ function bindPorts(db: Db, publications: ActivityPublication[] | undefined): Mis
         accountingPending: tree!.runningCount > 0,
         hardStop: block !== null,
       };
+    },
+    async issueAttachments(companyId, issueId) {
+      const rows = await db.select({ id: issueAttachments.id, name: assets.originalFilename, contentType: assets.contentType, byteSize: assets.byteSize })
+        .from(issueAttachments)
+        .innerJoin(assets, eq(issueAttachments.assetId, assets.id))
+        .where(and(eq(issueAttachments.companyId, companyId), eq(issueAttachments.issueId, issueId)))
+        .orderBy(issueAttachments.createdAt, issueAttachments.id);
+      // The path the attachment routes serve; the run token reads it (S18).
+      return rows.map((row) => ({ id: row.id, name: row.name ?? "file", contentType: row.contentType, byteSize: Number(row.byteSize),
+        contentPath: `/api/attachments/${row.id}/content` }));
     },
     async projectBudgetAmount(companyId, projectId) {
       const [policy] = await db.select({ amount: budgetPolicies.amount }).from(budgetPolicies).where(and(

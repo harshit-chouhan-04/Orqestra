@@ -1,0 +1,1 @@
+ALTER TABLE "missions" ADD COLUMN "inputs_held_until" timestamp with time zone;

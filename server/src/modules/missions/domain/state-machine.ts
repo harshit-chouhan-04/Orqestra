@@ -66,6 +66,8 @@ export interface MissionFacts {
   stopCode: MissionStopCode | null;
   /** Where a paused or blocked mission continues. */
   resumePhase?: MissionResumePhase | null;
+  /** M4: no first brief or revision starts before this time (files are uploading). */
+  inputsHeldUntil?: Date | null;
   hasBrief: boolean;
   /** Blocking ambiguities in the current brief revision. */
   blockingAmbiguities: number;
@@ -164,6 +166,11 @@ function startStep(
   retry: boolean,
   extra: Partial<MissionDecision> = {},
 ): MissionDecision {
+  // M4 decision 11: a first brief or a revision waits while the person uploads its files.
+  if (!retry && !facts.step && (phase === "understanding" || phase === "replanning")
+    && facts.inputsHeldUntil && now < facts.inputsHeldUntil) {
+    return stay(facts, facts.inputsHeldUntil);
+  }
   const { spentCents, reservationCents, planningBudgetCents } = facts.budget;
   if (phase !== "replanning" && spentCents + reservationCents > planningBudgetCents) {
     return { ...stop(facts, "paused", "planning_budget_exhausted", phase), effects: facts.step ? [{ kind: "close_step" }] : [] };

@@ -1,4 +1,5 @@
 import type {
+  MissionAttachmentContext,
   MissionNodeKind,
   MissionPhase,
   MissionRoleStaffingStatus,
@@ -69,6 +70,8 @@ export interface MissionRecord {
   /** M3: the board's open change request while the plan is revised. */
   changeRequest: string | null;
   replanCount: number;
+  /** M4: no new Strategist step starts before this time, while files upload. */
+  inputsHeldUntil: Date | null;
   /** M3: the completed mission this one follows up, and this round's number. */
   parentMissionId: string | null;
   round: number;
@@ -157,7 +160,7 @@ export type MissionHireResult =
 export type NewMission = Pick<MissionRecord, "id" | "companyId" | "goalId" | "projectId" | "projectMode" | "rootIssueId" | "title"
   | "prompt" | "constraints" | "strategistAgentId" | "strategistApprovalId" | "planningBudgetCents" | "executionBudgetCapCents"
   | "settingsSnapshot" | "idempotencyKey" | "requestFingerprint" | "createdByUserId" | "nextCheckAt">
-  & Partial<Pick<MissionRecord, "parentMissionId" | "round" | "planningSpendBaselineCents">>;
+  & Partial<Pick<MissionRecord, "parentMissionId" | "round" | "planningSpendBaselineCents" | "inputsHeldUntil">>;
 
 export type MissionPatch = Partial<Omit<MissionRecord, "id" | "companyId" | "createdAt" | "phaseVersion" | "updatedAt">>;
 
@@ -365,6 +368,8 @@ export interface MissionPorts {
    * any task whose origin is in the tree, recursively.
    */
   missionSpend(mission: MissionSpendScope, strategistAgentId: string | null): Promise<PlanningSpend>;
+  /** M4 decision 12: the files on a task, oldest first. */
+  issueAttachments(companyId: string, issueId: string): Promise<MissionAttachmentContext[]>;
   /** M4: the project's lifetime hard stop amount, or null when it has none. */
   projectBudgetAmount(companyId: string, projectId: string): Promise<number | null>;
   /**

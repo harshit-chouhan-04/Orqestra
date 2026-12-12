@@ -176,8 +176,15 @@ export function missionRoutes(db: Db) {
       missionId: req.params.missionId as string,
       expectedPhaseVersion: req.body.expectedPhaseVersion,
       text: req.body.text,
+      attachmentsPending: req.body.attachmentsPending,
       userId: boardUserId(req),
     }));
+  }));
+
+  // M4 decision 11: the request's files are on its root task; planning may start.
+  router.post("/companies/:companyId/missions/:missionId/inputs-ready", handle(async (req, res) => {
+    const companyId = await boardScope(req, { write: true });
+    res.json(await missions.inputsReady({ companyId, missionId: req.params.missionId as string, userId: boardUserId(req) }));
   }));
 
   router.post("/companies/:companyId/missions/:missionId/resume", validate(resumeMissionSchema), handle(async (req, res) => {

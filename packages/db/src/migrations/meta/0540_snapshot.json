@@ -1,6 +1,6 @@
 {
-  "id": "07d1fde4-847d-469b-a848-53dd74804f74",
-  "prevId": "ba2dd589-f5e9-4595-bad9-a62ce3923d7a",
+  "id": "05dd5ae6-57ad-4c51-91c4-4d6fc8fbd7c3",
+  "prevId": "6cc7fbb5-80ec-4f1a-ae1b-f55e93795af4",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -49502,6 +49502,120 @@
       },
       "isRLSEnabled": false
     },
+    "public.mission_drafts": {
+      "name": "mission_drafts",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "company_id": {
+          "name": "company_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "user_id": {
+          "name": "user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "prompt": {
+          "name": "prompt",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "parent_mission_id": {
+          "name": "parent_mission_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "mission_drafts_author_idx": {
+          "name": "mission_drafts_author_idx",
+          "columns": [
+            {
+              "expression": "company_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "user_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "updated_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "mission_drafts_company_id_companies_id_fk": {
+          "name": "mission_drafts_company_id_companies_id_fk",
+          "tableFrom": "mission_drafts",
+          "tableTo": "companies",
+          "columnsFrom": [
+            "company_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "mission_drafts_parent_company_fk": {
+          "name": "mission_drafts_parent_company_fk",
+          "tableFrom": "mission_drafts",
+          "tableTo": "missions",
+          "columnsFrom": [
+            "company_id",
+            "parent_mission_id"
+          ],
+          "columnsTo": [
+            "company_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
     "public.mission_nodes": {
       "name": "mission_nodes",
       "schema": "",
@@ -49551,6 +49665,31 @@
         },
         "issue_id": {
           "name": "issue_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "rework_round": {
+          "name": "rework_round",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "rework_requested_at": {
+          "name": "rework_requested_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "retired_at": {
+          "name": "retired_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "added_in_revision_id": {
+          "name": "added_in_revision_id",
           "type": "uuid",
           "primaryKey": false,
           "notNull": false
@@ -50325,6 +50464,50 @@
           "primaryKey": false,
           "notNull": false
         },
+        "applied_plan_revision_id": {
+          "name": "applied_plan_revision_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "parent_mission_id": {
+          "name": "parent_mission_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "round": {
+          "name": "round",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 1
+        },
+        "planning_spend_baseline_cents": {
+          "name": "planning_spend_baseline_cents",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "change_request": {
+          "name": "change_request",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "replan_count": {
+          "name": "replan_count",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "inputs_held_until": {
+          "name": "inputs_held_until",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
         "completed_at": {
           "name": "completed_at",
           "type": "timestamp with time zone",
@@ -50441,6 +50624,28 @@
           "concurrently": false,
           "method": "btree",
           "with": {}
+        },
+        "missions_parent_mission_idx": {
+          "name": "missions_parent_mission_idx",
+          "columns": [
+            {
+              "expression": "company_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "parent_mission_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"missions\".\"parent_mission_id\" is not null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         }
       },
       "foreignKeys": {
@@ -50465,6 +50670,21 @@
             "goal_id"
           ],
           "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "missions_parent_company_fk": {
+          "name": "missions_parent_company_fk",
+          "tableFrom": "missions",
+          "tableTo": "missions",
+          "columnsFrom": [
+            "company_id",
+            "parent_mission_id"
+          ],
+          "columnsTo": [
+            "company_id",
             "id"
           ],
           "onDelete": "no action",

@@ -3,8 +3,8 @@
 Status: decisions approved by the board on 2026-12-11, all five as
 recommended. Phase 0 spikes done on 2026-12-11 (see "Phase 0 results"); they
 amend decisions 1, 5 and 7. Slices 2 (list digest and paging), 3 (server
-drafts), 4 (one team approval) and 5 (launch into an existing project) are
-built; see "Implementation notes".
+drafts), 4 (one team approval), 5 (launch into an existing project) and 6
+(files on a request) are built; see "Implementation notes".
 Builds on M1, M2 and M3 (`doc/plans/2026-12-08-orqestra-missions-m3.md`, open
 as harshit-chouhan-04/Orqestra#12). M4 starts after M3 is merged.
 
@@ -294,6 +294,21 @@ Run on 2026-12-11 on branch `orqestra/missions-m4-plan`:
   - The Orqestra composer lists the projects the person may read
     (`GET /projects?view=summary`), archived ones left out, under More options.
     The admin form lists the company's open projects.
+- **Slice 6, files on a request.** Deviations from decisions 10–12:
+  - The hold is a time, `missions.inputs_held_until`, not a flag: create (or a
+    change request) sets it 30 minutes ahead, `inputs-ready` clears it, and the
+    reconciler wakes at it. It holds only a first brief or a revision with no
+    step yet; a retry or a later step is not held.
+  - `inputs-ready` needs no phase version: it only ends the hold, and a repeat
+    or a late call changes nothing (logged once, as `mission.inputs_ready`).
+  - The request page uploads the files after create, so a failed upload leaves
+    a sent request on hold rather than an unsent one. Try again re-uploads only
+    the failed files and never creates the request twice.
+  - The admin Missions page has no file control; files are an Orqestra request
+    box feature. Change requests accept the flag, but neither UI sends files
+    with one yet.
+  - S18 over HTTP: the Strategist's run downloads the file through the real
+    attachment route and access check.
 
 ## Slices
 
