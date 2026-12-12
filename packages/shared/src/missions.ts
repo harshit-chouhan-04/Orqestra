@@ -546,6 +546,8 @@ export interface MissionResolvedModel {
   adapterType: string;
   model: string;
   spendingClass: MissionSpendingClass;
+  /** M5: the company AI connection the role runs on; absent when it runs on a server key. */
+  connection?: { connectionId: string; name: string; provider: string } | null;
 }
 
 export interface MissionPlanRoleView {
@@ -821,6 +823,11 @@ export interface MissionRevisionContext {
  * current budget plus the revision's extra estimate (high bound), when known.
  * The budget is a total for the mission, spend so far included.
  */
+/** M5 decision 8: where a role's model runs, as the board reads it. */
+export function missionModelSourceLabel(resolved: Pick<MissionResolvedModel, "connection">): string {
+  return resolved.connection ? `your ${resolved.connection.name} connection` : "server key";
+}
+
 export function suggestedRevisionBudgetCents(mission: Pick<MissionView, "execution" | "revision">): number {
   const current = mission.execution?.budgetCents ?? 0;
   const extra = mission.revision?.extraCents?.highCents ?? 0;

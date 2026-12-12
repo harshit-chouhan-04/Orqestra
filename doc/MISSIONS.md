@@ -128,6 +128,20 @@ An agent on Orqestra's own key (`runtimeConfig.platformInference`) is
 `live_priced`: the platform proxy records and prices each call. A hire from such
 an agent keeps the key and copies no credential.
 
+**AI connections (M5).** A company AI connection is a model candidate when it
+is shared (the organization's grant), installed for every agent of the company,
+active and healthy, and its provider has a harness (Anthropic runs on
+`claude_local`). It offers the models agents of that harness already use, or the
+harness's default model. A connection that lists agents is skipped: it refuses
+an agent hired after it. For the same model, the connection replaces the
+candidate from an agent's own key, because the board can see and revoke it. Its
+class comes from the connection's method, and so does the class of an existing
+agent bound to a connection. A role resolved to a connection is hired with
+`runtimeConfig.aiConnection` set to a `shared` binding and no copied key. If
+the connection is no longer open to every agent at hire time, the role fails
+with `role_model_unset`. Both UIs name the source of each role's model: "your
+Team Claude connection" or "server key".
+
 **Billing check (M5).** After each run on a mission task settles (its accounting
 wrote the cost, and no late receipt is owed), the reconciler compares the run's
 cost events with the class the estimate approved for the agent's role. The

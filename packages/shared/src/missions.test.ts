@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createMissionSchema, suggestedRevisionBudgetCents, type MissionView } from "./missions.js";
+import { createMissionSchema, missionModelSourceLabel, suggestedRevisionBudgetCents, type MissionView } from "./missions.js";
 
 const view = (budgetCents: number, extraCents: MissionView["revision"] extends infer R ? R extends { extraCents: infer E } ? E : never : never) => ({
   execution: { budgetCents } as MissionView["execution"],
@@ -22,5 +22,13 @@ describe("createMissionSchema", () => {
     const base = { prompt: "Add a pricing section to the page", idempotencyKey: "follow-up-key-1" };
     expect(createMissionSchema.safeParse({ ...base, parentMissionId: "00000000-0000-4000-8000-000000000000" }).success).toBe(true);
     expect(createMissionSchema.safeParse(base).success).toBe(false);
+  });
+});
+
+describe("missionModelSourceLabel (M5)", () => {
+  it("names the connection a role runs on, or the server key", () => {
+    expect(missionModelSourceLabel({ connection: { connectionId: "c1", name: "Team Claude", provider: "anthropic" } })).toBe("your Team Claude connection");
+    expect(missionModelSourceLabel({})).toBe("server key");
+    expect(missionModelSourceLabel({ connection: null })).toBe("server key");
   });
 });

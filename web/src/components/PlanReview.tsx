@@ -1,5 +1,6 @@
 import { ChevronDown, FileText, UserPlus, UserCheck } from "lucide-react";
 import type { MissionBrief, MissionView } from "@paperclipai/shared";
+import { missionModelSourceLabel } from "@paperclipai/shared";
 import type { ParsedPlan } from "../lib/documents";
 import { estimateText, money } from "../lib/spend";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@paperclipai/ui-kit/collapsible";
@@ -151,7 +152,9 @@ export function PlanReview({ mission, plan }: { mission: MissionView; plan: Pars
               <li key={role.roleKey} className="flex flex-wrap justify-between gap-2">
                 <span>{role.title}</span>
                 <span className="font-mono text-xs">
-                  {role.resolvedModel ? `${role.resolvedModel.adapterType} / ${role.resolvedModel.model}` : role.unresolvedReason ?? "no model"}
+                  {role.resolvedModel
+                    ? `${role.resolvedModel.model}, on ${missionModelSourceLabel(role.resolvedModel)}`
+                    : role.unresolvedReason ?? "no model"}
                 </span>
               </li>
             ))}

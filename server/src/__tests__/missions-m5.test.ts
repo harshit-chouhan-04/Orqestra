@@ -4,10 +4,15 @@ import os from "node:os";
 import path from "node:path";
 import { and, eq, sql } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { activityLog, agents, costEvents, createDb, heartbeatRuns, missionNodes, missionRoles, missionRunChecks, type Db } from "@paperclipai/db";
+import {
+  activityLog, agents, authUsers, companies, companyMemberships, costEvents, createDb, heartbeatRuns, missionNodes, missionRoles, missionRunChecks,
+  missions, toolConnectionInstalls, type Db,
+} from "@paperclipai/db";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { instanceSettingsService } from "../services/instance-settings.js";
-import { missionFixtures } from "./helpers/missions-fixtures.js";
+import { MODEL, missionFixtures } from "./helpers/missions-fixtures.js";
+import { aiConnectionService } from "../services/ai-connections.js";
+import { createMissionUnitOfWork } from "../modules/missions/adapters/platform.js";
 
 // Wakeups would start a real agent run; these tests do not need them.
 vi.mock("../services/issue-assignment-wakeup.js", async (importOriginal) => ({
@@ -134,4 +139,109 @@ const support = await getEmbeddedPostgresTestSupport();
     });
   });
 
+  describe("AI connection candidates and hires (M5 slice 3)", () => {
+    /** A company AI connection on an Anthropic API key, shared, open to every agent unless `allAgents` is false. */
+    async function sharedConnection(companyId: string, options: { allAgents?: boolean; name?: string } = {}) {
+      const userId = `owner-${randomUUID()}`;
+      await db.insert(authUsers).values({ id: userId, name: "Owner", email: `${userId}@example.test`, createdAt: new Date(), updatedAt: new Date() });
+      await db.update(companies).set({ defaultResponsibleUserId: userId }).where(eq(companies.id, companyId));
+      await db.insert(companyMemberships).values({ companyId, principalType: "user", principalId: userId, membershipRole: "owner", status: "active" });
+      const account = await aiConnectionService(db).save(companyId, userId, {
+        provider: "anthropic", method: "api_key", name: options.name ?? "Team Claude", ownership: "shared", apiKey: "fixture-key",
+        agentIds: [], allAgents: options.allAgents ?? true,
+      } as never, "fixture-key") as { connectionId: string; grantId: string };
+      return account;
+    }
+
+    async function company() {
+      const companyId = randomUUID();
+      await db.insert(companies).values({ id: companyId, name: "Missions M5", issuePrefix: `C${companyId.slice(0, 4).toUpperCase()}`,
+        requireBoardApprovalForNewAgents: false });
+      return companyId;
+    }
+
+    const snapshot = (companyId: string) => createMissionUnitOfWork(db).root.capabilitySnapshot(companyId, null, new Date());
+
+    it("offers a shared connection open to every agent as a priced candidate, ahead of an agent's own key", async () => {
+      const companyId = await company();
+      await db.insert(agents).values({ companyId, name: "Writer", role: "engineer", status: "idle", adapterType: "claude_local", adapterConfig: { model: MODEL } });
+      const account = await sharedConnection(companyId);
+      const { models } = await snapshot(companyId);
+      expect(models).toEqual([expect.objectContaining({
+        adapterType: "claude_local", model: MODEL, spendingClass: "live_priced",
+        connection: { connectionId: account.connectionId, grantId: account.grantId, provider: "anthropic", method: "api_key", name: "Team Claude" },
+      })]);
+    });
+
+    it("offers the harness's default model through a connection when no agent uses one", async () => {
+      const companyId = await company();
+      await sharedConnection(companyId);
+      const { models } = await snapshot(companyId);
+      expect(models).toEqual([expect.objectContaining({ adapterType: "claude_local", spendingClass: "live_priced", connection: expect.any(Object) })]);
+    });
+
+    it("skips a connection that is not open to every agent", async () => {
+      const companyId = await company();
+      await db.insert(agents).values({ companyId, name: "Writer", role: "engineer", status: "idle", adapterType: "claude_local", adapterConfig: { model: MODEL } });
+      await sharedConnection(companyId, { allAgents: false });
+      const { models } = await snapshot(companyId);
+      expect(models).toEqual([expect.objectContaining({ model: MODEL, spendingClass: "subscription" })]);
+      expect(models[0]!.connection).toBeUndefined();
+    });
+
+    it("predicts an agent bound to a connection from the connection's method", async () => {
+      const companyId = await company();
+      const account = await sharedConnection(companyId, { allAgents: false });
+      await db.insert(agents).values({ companyId, name: "Writer", role: "engineer", status: "idle", adapterType: "claude_local", adapterConfig: { model: MODEL },
+        runtimeConfig: { aiConnection: { provider: "anthropic", method: "api_key", mode: "shared", ...account } } });
+      const { agents: seen } = await snapshot(companyId);
+      expect(seen).toEqual([expect.objectContaining({ spendingClass: "live_priced" })]);
+    });
+
+    /** An approved mission whose dev and qa roles resolved to the shared connection. */
+    async function approvedOnConnection(options: { revoke?: boolean } = {}) {
+      const ready = await fixtures.approvedMission({ requireHireApproval: false });
+      const account = await sharedConnection(ready.companyId);
+      const connection = { connectionId: account.connectionId, grantId: account.grantId, provider: "anthropic", method: "api_key", name: "Team Claude" };
+      const [row] = await db.select({ capabilitySnapshot: missions.capabilitySnapshot, estimate: missions.estimate }).from(missions).where(eq(missions.id, ready.mission.id));
+      const snap = row!.capabilitySnapshot as { models: Array<Record<string, unknown>> };
+      const estimate = row!.estimate as { planRoles: Array<Record<string, unknown>> };
+      await db.update(missions).set({
+        capabilitySnapshot: { ...snap, models: snap.models.map((model) => ({ ...model, spendingClass: "live_priced", connection })) },
+        estimate: { ...estimate, planRoles: estimate.planRoles.map((role) => ({ ...role,
+          resolvedModel: { adapterType: "claude_local", model: MODEL, spendingClass: "live_priced", connection: { connectionId: connection.connectionId, name: connection.name, provider: "anthropic" } } })) },
+      }).where(eq(missions.id, ready.mission.id));
+      if (options.revoke) await db.delete(toolConnectionInstalls).where(eq(toolConnectionInstalls.connectionId, account.connectionId));
+      const mission = await ready.missionsModule.get(ready.companyId, ready.mission.id);
+      return { ...ready, mission, account };
+    }
+
+    it("hires a role resolved to a connection with the connection bound and no copied key", async () => {
+      const m = await approvedOnConnection();
+      await m.missionsModule.launch(fixtures.launchInput(m.companyId, m.mission));
+      await m.missionsModule.reconcile(m.mission.id);
+      const [dev] = await db.select({ agentId: missionRoles.agentId, status: missionRoles.status }).from(missionRoles)
+        .where(and(eq(missionRoles.missionId, m.mission.id), eq(missionRoles.roleKey, "dev")));
+      expect(dev!.agentId).toBeTruthy();
+      const [agent] = await db.select().from(agents).where(eq(agents.id, dev!.agentId!));
+      expect(agent!.runtimeConfig).toMatchObject({ aiConnection: { provider: "anthropic", method: "api_key", mode: "shared",
+        connectionId: m.account.connectionId, grantId: m.account.grantId } });
+      expect((agent!.adapterConfig as Record<string, unknown>).env).toBeUndefined();
+    });
+
+    it("stops the mission when the connection is no longer open to every agent at hire time", async () => {
+      const m = await approvedOnConnection({ revoke: true });
+      await m.missionsModule.launch(fixtures.launchInput(m.companyId, m.mission));
+      await m.missionsModule.reconcile(m.mission.id);
+      await m.missionsModule.reconcile(m.mission.id);
+      const view = await m.missionsModule.get(m.companyId, m.mission.id);
+      expect(view).toMatchObject({ phase: "blocked", stop: { code: "role_model_unset" } });
+    });
+
+    it("names the connection as the role's model source in the plan view", async () => {
+      const m = await approvedOnConnection();
+      const role = m.mission.plan?.roles.find((entry) => entry.roleKey === "dev");
+      expect(role?.resolvedModel).toMatchObject({ connection: { name: "Team Claude", provider: "anthropic" } });
+    });
+  });
 });

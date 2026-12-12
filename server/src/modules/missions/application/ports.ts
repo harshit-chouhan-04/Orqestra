@@ -9,7 +9,7 @@ import type {
   MissionValidationIssue,
 } from "@paperclipai/shared";
 import type { TokenPricer } from "../domain/estimator.js";
-import type { ModelCandidate } from "../domain/model-resolver.js";
+import type { ModelCandidate, ModelConnection } from "../domain/model-resolver.js";
 import type { ObservedRunBilling } from "../domain/spending-class.js";
 import type { StrategistAgentFacts, StrategistBudgetFacts, StrategistProvisioningState } from "../domain/strategist-guards.js";
 import type { MissionListState, MissionSettings } from "@paperclipai/shared";
@@ -148,6 +148,8 @@ export interface MissionHireInput {
   model: string;
   /** The agent the model was seen on; its credential bindings are copied. */
   sourceAgentId: string | null;
+  /** M5: the shared AI connection the role resolved to; the hire binds it and copies no key. */
+  connection: ModelConnection | null;
   expectedSpendingClass: MissionSpendingClass;
   instructions: string;
   settings: MissionSettings;

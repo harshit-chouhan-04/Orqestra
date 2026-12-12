@@ -209,13 +209,14 @@ const MODEL = "claude-sonnet-5-5";
       })).rejects.toThrow("This connection is not permitted for this agent");
     });
 
-    it("predicts the right class only when the connection method is passed, which the snapshot does not do", async () => {
+    // The spike found the snapshot passed no connection method; fixed in M5 slice 3.
+    it("predicts a hire bound to an API key connection as priced, in the predictor and the snapshot", async () => {
       const { companyId, binding } = await sharedConnection(true);
       await hireWith(companyId, binding);
       const priced = () => true;
       expect(predictSpendingClass({ adapterType: "claude_local", adapterConfig: { model: MODEL }, connectionMethod: "api_key" }, priced)).toBe("live_priced");
       const snapshot = await createMissionUnitOfWork(db).root.capabilitySnapshot(companyId, null, new Date());
-      expect(snapshot.models).toEqual([expect.objectContaining({ model: MODEL, spendingClass: "subscription" })]);
+      expect(snapshot.models).toEqual([expect.objectContaining({ model: MODEL, spendingClass: "live_priced" })]);
     });
   });
 

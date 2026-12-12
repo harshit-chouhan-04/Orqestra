@@ -14,14 +14,18 @@ import {
   issueRelations,
   issues,
   creditLedgerEntries,
+  connectionGrants,
   costEvents,
   missionNodes,
   missionRoles as missionRoleRows,
   missionRunChecks,
   projects,
+  toolConnectionInstalls,
+  toolConnections,
   type Db,
 } from "@paperclipai/db";
 import {
+  aiConnectionMetadataSchema,
   isAgentUsingPlatformInference,
   MISSION_NODE_ORIGIN_KIND,
   MISSION_STEP_ORIGIN_KIND,
@@ -31,7 +35,8 @@ import {
   type MissionSettingsOverride,
   TEAM_HIRE_APPROVAL_TYPE,
 } from "@paperclipai/shared";
-import { resolveClaudeModel } from "@paperclipai/adapter-claude-local";
+import { DEFAULT_CLAUDE_LOCAL_MODEL, resolveClaudeModel } from "@paperclipai/adapter-claude-local";
+import type { ModelConnection } from "../domain/model-resolver.js";
 import { goalService } from "../../../services/goals.js";
 import { projectService } from "../../../services/projects.js";
 import { issueService } from "../../../services/issues.js";
@@ -90,12 +95,58 @@ function effectiveModel(adapterType: string, adapterConfig: Record<string, unkno
   return typeof adapterConfig.model === "string" && adapterConfig.model.trim() ? adapterConfig.model.trim() : null;
 }
 
+/** M5: the method of the shared AI connection an agent is bound to, if any. */
+function boundConnectionMethod(runtimeConfig: unknown): "subscription" | "api_key" | null {
+  const binding = (runtimeConfig as { aiConnection?: { mode?: unknown; method?: unknown } } | null)?.aiConnection;
+  if (binding?.mode !== "shared") return null;
+  return binding.method === "api_key" || binding.method === "subscription" ? binding.method : null;
+}
+
 function spendingClassOf(adapterType: string, adapterConfig: Record<string, unknown>, runtimeConfig: unknown) {
   const model = effectiveModel(adapterType, adapterConfig);
   return predictSpendingClass({
-    adapterType, adapterConfig: { ...adapterConfig, model }, connectionMethod: null,
+    adapterType, adapterConfig: { ...adapterConfig, model }, connectionMethod: boundConnectionMethod(runtimeConfig),
     platformKey: isAgentUsingPlatformInference(runtimeConfig),
   }, isModelPriced);
+}
+
+/** M5 decision 5: the harness each AI connection provider runs on, and its default model. */
+const CONNECTION_HARNESS: Record<string, { adapterType: string; defaultModel: string; pricedProvider: "anthropic" }> = {
+  anthropic: { adapterType: "claude_local", defaultModel: DEFAULT_CLAUDE_LOCAL_MODEL, pricedProvider: "anthropic" },
+};
+
+/**
+ * M5 decision 5 (amended by S22): the company's shared AI connections that a
+ * new agent may use. A connection qualifies only when it is installed for the
+ * whole company, its grant is the organization's and active, and it is healthy;
+ * a connection that lists agents refuses an agent hired after it.
+ */
+async function openSharedAiConnections(db: Pick<Db, "select">, companyId: string): Promise<Array<ModelConnection & { adapterType: string; defaultModel: string; pricedProvider: "anthropic" }>> {
+  const rows = await db.select({ connection: toolConnections, grant: connectionGrants }).from(toolConnections)
+    .innerJoin(connectionGrants, and(eq(connectionGrants.companyId, toolConnections.companyId), eq(connectionGrants.connectionId, toolConnections.id)))
+    .innerJoin(toolConnectionInstalls, and(
+      eq(toolConnectionInstalls.connectionId, toolConnections.id),
+      eq(toolConnectionInstalls.targetType, "company"),
+      eq(toolConnectionInstalls.targetId, companyId),
+    ))
+    .where(and(
+      eq(toolConnections.companyId, companyId),
+      eq(toolConnections.connectionPurpose, "ai"),
+      eq(toolConnections.enabled, true),
+      eq(toolConnections.status, "active"),
+      eq(toolConnections.healthStatus, "ok"),
+      eq(connectionGrants.kind, "organization"),
+      eq(connectionGrants.status, "active"),
+    ))
+    .orderBy(toolConnections.createdAt, toolConnections.id);
+  return rows.flatMap(({ connection, grant }) => {
+    const metadata = aiConnectionMetadataSchema.safeParse((connection.config as Record<string, unknown>).ai);
+    // A routed connection runs another provider's protocol; M5 offers direct providers only.
+    if (!metadata.success || metadata.data.routing) return [];
+    const harness = CONNECTION_HARNESS[metadata.data.provider];
+    if (!harness) return [];
+    return [{ connectionId: connection.id, grantId: grant.id, provider: metadata.data.provider, method: metadata.data.method, name: connection.name, ...harness }];
+  });
 }
 
 function provisioningState(status: string): StrategistProvisioningState {
@@ -572,6 +623,25 @@ function bindPorts(db: Db, publications: ActivityPublication[] | undefined): Mis
           pricePerMillionCents: provider ? priceSyntheticUsage(provider, agent.model, { inputTokens: 800_000, outputTokens: 200_000 }) : null,
         });
       }
+      // M5 decision 7: a shared connection is preferred over a copied key for
+      // the same model: the board sees it and can revoke it. It offers the
+      // models agents of its harness already use, or the harness's default.
+      for (const connection of await openSharedAiConnections(db, companyId)) {
+        const { adapterType, defaultModel, pricedProvider, ...binding } = connection;
+        const seen = [...models.values()].filter((candidate) => candidate.adapterType === adapterType);
+        const modelIds = seen.length ? [...new Set(seen.map((candidate) => candidate.model))] : [defaultModel];
+        for (const model of modelIds) {
+          const key = `${adapterType}:${model}`;
+          if (models.get(key)?.connection) continue;
+          const spendingClass = predictSpendingClass({ adapterType, adapterConfig: { model }, connectionMethod: binding.method }, isModelPriced);
+          models.set(key, {
+            adapterType, model, available: true, providerReady: true, toolUse: true, coding: true, catalogTier: null, spendingClass,
+            ...(models.get(key)?.sourceAgentId ? { sourceAgentId: models.get(key)!.sourceAgentId } : {}),
+            pricePerMillionCents: priceSyntheticUsage(pricedProvider, model, { inputTokens: 800_000, outputTokens: 200_000 }),
+            connection: binding,
+          });
+        }
+      }
       return { takenAt: now.toISOString(), agents: capabilityAgents, models: [...models.values()] };
     },
     pricer: priceResolvedModel,
@@ -782,23 +852,32 @@ function bindPorts(db: Db, publications: ActivityPublication[] | undefined): Mis
  * predicted again from the final configuration and must match the estimate.
  */
 async function hireMissionAgent(db: Db, input: MissionHireInput): Promise<MissionHireResult> {
-  const [source] = input.sourceAgentId
+  const [found] = input.sourceAgentId
     ? await db.select().from(agents).where(and(eq(agents.companyId, input.companyId), eq(agents.id, input.sourceAgentId)))
     : [];
-  if (!source || source.status === "terminated" || source.adapterType !== input.adapterType) {
-    return { ok: false, code: "role_model_unset", detail: "The agent the model was seen on is gone or changed its adapter" };
+  const source = found && found.status !== "terminated" && found.adapterType === input.adapterType ? found : null;
+  let base: { adapterType: string; lifecycleState: string; status: string; id: string; adapterConfig: Record<string, unknown>; runtimeConfig: Record<string, unknown> };
+  if (input.connection) {
+    // M5 decision 6: bind the shared connection; no key is copied. It must still be open to every agent.
+    const open = (await openSharedAiConnections(db, input.companyId))
+      .find((entry) => entry.connectionId === input.connection!.connectionId && entry.grantId === input.connection!.grantId);
+    if (!open) return { ok: false, code: "role_model_unset", detail: "The AI connection is gone or no longer open to every agent" };
+    base = { adapterType: input.adapterType, lifecycleState: "ready", status: "idle", id: "", adapterConfig: { model: input.model },
+      runtimeConfig: { aiConnection: { provider: open.provider, method: open.method, mode: "shared", connectionId: open.connectionId, grantId: open.grantId } } };
+  } else {
+    if (!source) return { ok: false, code: "role_model_unset", detail: "The agent the model was seen on is gone or changed its adapter" };
+    const credentials = copyCredentialEnv(((source.adapterConfig ?? {}) as Record<string, unknown>).env);
+    if (!credentials.ok) {
+      return { ok: false, code: "role_spending_class_changed",
+        detail: `The source agent's ${credentials.key} is ${credentials.reason === "user_secret" ? "a person's own secret" : "an inline key"} and is never copied` };
+    }
+    // A source agent on Orqestra's key passes the key on: the hire runs through
+    // the same platform proxy, never with a copied credential.
+    const platformKey = isAgentUsingPlatformInference(source.runtimeConfig);
+    base = { adapterType: input.adapterType, lifecycleState: "ready", status: "idle", id: "", adapterConfig: {
+      model: input.model, ...(Object.keys(credentials.env).length ? { env: credentials.env } : {}),
+    }, runtimeConfig: platformKey ? { platformInference: true } : {} };
   }
-  const credentials = copyCredentialEnv(((source.adapterConfig ?? {}) as Record<string, unknown>).env);
-  if (!credentials.ok) {
-    return { ok: false, code: "role_spending_class_changed",
-      detail: `The source agent's ${credentials.key} is ${credentials.reason === "user_secret" ? "a person's own secret" : "an inline key"} and is never copied` };
-  }
-  // A source agent on Orqestra's key passes the key on: the hire runs through
-  // the same platform proxy, never with a copied credential.
-  const platformKey = isAgentUsingPlatformInference(source.runtimeConfig);
-  const base = { adapterType: input.adapterType, lifecycleState: "ready", status: "idle", id: "", adapterConfig: {
-    model: input.model, ...(Object.keys(credentials.env).length ? { env: credentials.env } : {}),
-  }, runtimeConfig: platformKey ? { platformInference: true } : {} };
   const { patch } = guardPatch(base as never, input.settings);
   const predicted = spendingClassOf(input.adapterType, patch.adapterConfig, patch.runtimeConfig);
   if (predicted !== input.expectedSpendingClass) {
@@ -809,7 +888,7 @@ async function hireMissionAgent(db: Db, input: MissionHireInput): Promise<Missio
   try {
     selected = await resolveNewAgentRunnerForCompany(db, input.companyId, {
       adapterType: input.adapterType, adapterConfig: patch.adapterConfig, runner: "legacy",
-      defaultEnvironmentId: source.defaultEnvironmentId,
+      defaultEnvironmentId: source?.defaultEnvironmentId ?? null,
     }) as typeof selected;
   } catch (error) {
     return { ok: false, code: "role_hire_failed", detail: error instanceof Error ? error.message : "The runner cannot run this harness" };
@@ -828,7 +907,7 @@ async function hireMissionAgent(db: Db, input: MissionHireInput): Promise<Missio
       // The hire path resolves the runner again; keep the harness the class check approved.
       runner: "legacy",
       runtimeConfig: patch.runtimeConfig,
-      defaultEnvironmentId: source.defaultEnvironmentId,
+      defaultEnvironmentId: source?.defaultEnvironmentId ?? null,
       status: pending ? "pending_approval" : "idle",
       metadata: { missionId: input.missionId, missionRoleKey: input.roleKey },
       permissions: {},

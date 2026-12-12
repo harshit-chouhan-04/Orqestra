@@ -10,7 +10,7 @@ import type {
   MissionSummary,
   MissionView,
 } from "@paperclipai/shared";
-import { MISSION_PROMPT_MAX_LENGTH, suggestedRevisionBudgetCents } from "@paperclipai/shared";
+import { MISSION_PROMPT_MAX_LENGTH, missionModelSourceLabel, suggestedRevisionBudgetCents } from "@paperclipai/shared";
 import { missionsApi } from "../api/missions";
 import { projectsApi } from "../api/projects";
 import { ApiError } from "../api/client";
@@ -742,7 +742,9 @@ export function MissionDetail() {
               <li key={role.roleKey} className="flex items-center justify-between gap-3">
                 <span className="truncate">{role.title}</span>
                 <span className="font-mono text-xs text-muted-foreground">
-                  {role.staffing === "hire" ? "new hire" : "existing agent"} · {role.resolvedModel?.model ?? role.unresolvedReason ?? "no model"}
+                  {role.staffing === "hire" ? "new hire" : "existing agent"} · {role.resolvedModel
+                    ? `${role.resolvedModel.model} on ${missionModelSourceLabel(role.resolvedModel)}`
+                    : role.unresolvedReason ?? "no model"}
                 </span>
               </li>
             ))}

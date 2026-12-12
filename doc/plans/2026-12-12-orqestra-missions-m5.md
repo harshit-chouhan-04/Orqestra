@@ -250,6 +250,17 @@ Run on 2026-12-12 on branch `orqestra/missions-m5-plan`:
   - Decision 3 needed no change: both UIs already say "plus unpriced usage".
     The admin page names the role, the approved class and what the run
     recorded; the request page explains the pause and offers Resume.
+- **Slice 3, AI connections.** Deviations from decisions 5–8:
+  - Only Anthropic connections are candidates: it is the one provider with a
+    local harness (`claude_local`) that runs on a connection binding today.
+    Routed connections (another provider's protocol) are skipped.
+  - A connection offers the models agents of its harness already use, or the
+    harness's default model when none do. Connections have no model list.
+  - The preference of decision 7 is made in the snapshot, not the resolver: a
+    connection candidate replaces the key candidate for the same model, and
+    keeps that agent as the source of its environment.
+  - The resolved model carries `connection` (`connectionId`, `name`,
+    `provider`), and `missionModelSourceLabel` in shared words it for both UIs.
 
 ## Slices
 
