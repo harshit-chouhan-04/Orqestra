@@ -11,6 +11,8 @@ import { MODEL, missionFixtures, node } from "./helpers/missions-fixtures.js";
 import { issueService } from "../services/issues.js";
 import { instanceSettingsService } from "../services/instance-settings.js";
 import { approvalService } from "../services/approvals.js";
+import { companyPortabilityService } from "../services/company-portability.js";
+import { createMissions } from "../modules/missions/index.js";
 import { agentService } from "../services/agents.js";
 
 // Wakeups would start a real agent run; these tests do not need them.
@@ -371,6 +373,70 @@ const support = await getEmbeddedPostgresTestSupport();
       await expect(move(m, version, archived!.id)).rejects.toMatchObject({ code: "mission_project_archived" });
       await expect(move(m, version, target!.id, false)).rejects.toMatchObject({ code: "mission_budget_permission" });
       await expect(move(m, version, m.mission.projectId)).rejects.toMatchObject({ code: "mission_move_same_project" });
+    });
+  });
+
+  describe("continuing an imported mission (M6 slice 7)", () => {
+    it("makes a round with the imported plan that takes the done work as done, and closes the old open tasks", async () => {
+      const ready = await fixtures.approvedMission({ requireHireApproval: false });
+      await ready.missionsModule.launch(fixtures.launchInput(ready.companyId, ready.mission));
+      await ready.missionsModule.reconcile(ready.mission.id);
+      for (const agent of await db.select().from(agents).where(sql`${agents.metadata} ->> 'missionId' = ${ready.mission.id}`)) await fixtures.makeReady(agent.id);
+      await ready.missionsModule.reconcile(ready.mission.id);
+      await ready.missionsModule.reconcile(ready.mission.id);
+      const source = Object.fromEntries((await fixtures.nodeIssues(ready.mission.id)).map((row) => [row.nodeKey, row.issueId!]));
+      await issueService(db).update(source.plan!, { status: "done" });
+
+      const portability = companyPortabilityService(db);
+      const include = { company: true, agents: true, projects: true, issues: true, skills: false };
+      const exported = await portability.exportBundle(ready.companyId, { include });
+      const result = await portability.importBundle({
+        source: { type: "inline", rootPath: exported.rootPath, files: exported.files }, include,
+        target: { mode: "new_company", newCompanyName: `Imported ${randomUUID()}` }, collisionStrategy: "rename",
+      } as never, "board-user");
+      const companyId = result.company.id;
+      const [imported] = await db.select().from(missions).where(eq(missions.companyId, companyId));
+      const missionsModule = createMissions(db);
+
+      const round = await missionsModule.continueImported({ companyId, missionId: imported!.id, userId: "local-board" });
+      expect(round).toMatchObject({ phase: "awaiting_approval" });
+      const [row] = await db.select().from(missions).where(eq(missions.id, round.id));
+      expect(row).toMatchObject({ parentMissionId: imported!.id, round: imported!.round + 1, roundKind: "continue" });
+      expect(row!.planRevisionId).not.toBeNull();
+      expect(round.plan?.nodeCount).toBe(3);
+      // Asking again gives back the same round.
+      expect((await missionsModule.continueImported({ companyId, missionId: imported!.id, userId: "local-board" })).id).toBe(round.id);
+      // The imported mission stays as it was.
+      expect((await db.select({ phase: missions.phase }).from(missions).where(eq(missions.id, imported!.id)))[0]!.phase).toBe("cancelled");
+
+      // The board approves the plan, as any plan, then launches the round.
+      await db.update(missions).set({ phase: "approved", approvedAt: new Date(), approvedByUserId: "local-board" }).where(eq(missions.id, round.id));
+      const approved = await missionsModule.get(companyId, round.id);
+      await missionsModule.launch(fixtures.launchInput(companyId, approved));
+      await missionsModule.reconcile(round.id);
+      for (const agent of await db.select().from(agents).where(eq(agents.companyId, companyId))) {
+        if (agent.status === "pending_approval") await fixtures.makeReady(agent.id);
+      }
+      await missionsModule.reconcile(round.id);
+      await missionsModule.reconcile(round.id);
+      const importedNodes = Object.fromEntries((await fixtures.nodeIssues(imported!.id)).map((node) => [node.nodeKey, node.issueId]));
+      const roundNodes = Object.fromEntries((await fixtures.nodeIssues(round.id)).map((node) => [node.nodeKey, node.issueId]));
+      // The done task is now the round's: a task belongs to one node.
+      expect(roundNodes.plan).toBeTruthy();
+      expect(importedNodes.plan).toBeNull();
+      expect((await db.select({ status: issues.status }).from(issues).where(eq(issues.id, roundNodes.plan!)))[0]!.status).toBe("done");
+      expect(roundNodes.build).toBeTruthy();
+      expect(roundNodes.build).not.toBe(importedNodes.build);
+      const [oldBuild] = await db.select({ status: issues.status }).from(issues).where(eq(issues.id, importedNodes.build!));
+      expect(oldBuild!.status).toBe("cancelled");
+      const note = (await db.select({ body: issueComments.body }).from(issueComments).where(eq(issueComments.issueId, importedNodes.build!))).at(-1)!.body;
+      expect(note).toContain(`goes on in round ${row!.round}`);
+    });
+
+    it("refuses a mission that was not imported while it ran", async () => {
+      const m = await executing();
+      await expect(m.missionsModule.continueImported({ companyId: m.companyId, missionId: m.mission.id, userId: "local-board" }))
+        .rejects.toMatchObject({ code: "mission_not_imported" });
     });
   });
 });

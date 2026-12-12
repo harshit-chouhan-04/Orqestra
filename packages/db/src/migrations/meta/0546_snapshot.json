@@ -1,6 +1,6 @@
 {
-  "id": "97d8b606-dcd0-494f-a993-30cbdf511322",
-  "prevId": "05dd5ae6-57ad-4c51-91c4-4d6fc8fbd7c3",
+  "id": "aa591f7d-ef56-43f3-bfde-41d914c0a3fa",
+  "prevId": "4ca55860-c910-4cf8-9efd-52fe12a5c004",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -49682,6 +49682,18 @@
           "primaryKey": false,
           "notNull": false
         },
+        "rework_pending_round": {
+          "name": "rework_pending_round",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "rework_pending_check_key": {
+          "name": "rework_pending_check_key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "retired_at": {
           "name": "retired_at",
           "type": "timestamp with time zone",
@@ -49831,13 +49843,13 @@
           "name": "run_id",
           "type": "uuid",
           "primaryKey": false,
-          "notNull": true
+          "notNull": false
         },
         "agent_id": {
           "name": "agent_id",
           "type": "uuid",
           "primaryKey": false,
-          "notNull": true
+          "notNull": false
         },
         "status": {
           "name": "status",
@@ -50045,6 +50057,25 @@
           "type": "text",
           "primaryKey": false,
           "notNull": false
+        },
+        "agent_billing_fingerprint": {
+          "name": "agent_billing_fingerprint",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "agent_config_revision_id": {
+          "name": "agent_config_revision_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "skills": {
+          "name": "skills",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'[]'::jsonb"
         },
         "failure_code": {
           "name": "failure_code",
@@ -50635,6 +50666,12 @@
           "primaryKey": false,
           "notNull": true,
           "default": 1
+        },
+        "round_kind": {
+          "name": "round_kind",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
         },
         "planning_spend_baseline_cents": {
           "name": "planning_spend_baseline_cents",

@@ -309,6 +309,19 @@ the move needs budget permission. The activity log records the move on the
 mission (`mission.moved`) and on both projects (`mission.moved_out`,
 `mission.moved_in`). The board page offers Move on a stopped mission.
 
+**Continuing an imported mission (M6).** `POST …/missions/:id/continue`
+carries on a mission that arrived in an import while it ran (cancelled,
+`imported`) as a new round (`missions.round_kind = continue`). The round
+takes the whole imported plan, restaffed from a fresh capability snapshot:
+a role whose agent came with the import reuses it, any other role hires.
+The Strategist is skipped: the plan is validated and estimated, and the
+round waits for the board's approval, then launches with a new execution
+budget. At launch, each node whose imported task is done takes that task
+over and gets no new one. Once the round has its tasks, the imported
+mission's open node tasks are cancelled, each with a comment that names its
+new task. The imported mission stays cancelled. Asking again returns the
+same round. The board page offers Continue on an imported mission.
+
 ## Change requests (M3)
 
 `POST /companies/:id/missions/:id/changes` (`text`, `expectedPhaseVersion`) asks a

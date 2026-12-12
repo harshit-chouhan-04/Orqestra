@@ -122,6 +122,16 @@ export async function launchMission(uow: MissionUnitOfWork, input: LaunchInput):
       roleKey: node.ownerRoleKey,
       position,
     })));
+    // M6 decision 8 (S36): a round that continues an imported mission takes its done work as done; those nodes get no new task.
+    if (mission.roundKind === "continue" && mission.parentMissionId) {
+      // A task belongs to one node, so the done task moves from the imported node to this round's.
+      const importedDone = new Map((await tx.listMissionNodes(mission.companyId, mission.parentMissionId))
+        .flatMap((node) => node.issueId && node.status === "done" ? [[node.nodeKey, node] as const] : []));
+      for (const node of await tx.listMissionNodes(mission.companyId, mission.id)) {
+        const done = importedDone.get(node.nodeKey);
+        if (done) await tx.moveNodeIssue(done.id, node.id, done.issueId!);
+      }
+    }
     const projectBudgetCents = mission.projectMode === "attached"
       ? await raiseAttachedProjectBudget(tx, mission, { addCents: input.executionBudgetCents, executionBudgetCents: input.executionBudgetCents, userId: input.userId })
       : spend.spentWholeCents + input.executionBudgetCents;

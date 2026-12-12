@@ -5,6 +5,7 @@ import { createMissionUnitOfWork } from "./adapters/platform.js";
 import { registerMissionWork } from "./adapters/worker.js";
 import { cancelMission, inputsReady, moveMission, requestChanges, resumeMission, retryMission, undoAgentChange } from "./application/commands.js";
 import { changeRole, roleChangeOptions, type ChangeRoleInput } from "./application/role-change.js";
+import { continueImported } from "./application/continue.js";
 import { createMission } from "./application/create-mission.js";
 import { deleteDraft, listDrafts, saveDraft } from "./application/drafts.js";
 import { launchMission } from "./application/launch.js";
@@ -68,6 +69,10 @@ export function createMissions(db: Db) {
     },
     async resume(input: { companyId: string; missionId: string; expectedPhaseVersion: number; userId: string | null; planningBudgetCents?: number; executionBudgetCents?: number; canManageBudgets: boolean }) {
       return missionView(uow.root, await resumeMission(uow, { ...input, now: now() }));
+    },
+    /** M6 decision 8: carries on a mission imported while it ran, as a new round; returns that round. */
+    async continueImported(input: { companyId: string; missionId: string; userId: string | null }) {
+      return missionView(uow.root, await continueImported(uow, { ...input, now: now() }));
     },
     /** M6 decision 7: moves a stopped mission, or one not launched yet, to another project. */
     async move(input: { companyId: string; missionId: string; expectedPhaseVersion: number; projectId: string; userId: string | null; canManageBudgets: boolean }) {

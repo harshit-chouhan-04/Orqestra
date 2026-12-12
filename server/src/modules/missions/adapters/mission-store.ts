@@ -40,6 +40,12 @@ export function missionStore(db: Client) {
       return row!;
     },
 
+    async continuationOf(missionId: string): Promise<MissionRow | null> {
+      const [row] = await db.select().from(missions)
+        .where(and(eq(missions.parentMissionId, missionId), eq(missions.roundKind, "continue")));
+      return row ?? null;
+    },
+
     async findByIdempotencyKey(companyId: string, key: string): Promise<MissionRow | null> {
       const [row] = await db.select().from(missions)
         .where(and(eq(missions.companyId, companyId), eq(missions.idempotencyKey, key)));
@@ -204,12 +210,12 @@ export function missionStore(db: Client) {
     },
 
     /** Records a proposal once per (mission, run, payload); a replay returns the first row. A submitted proposal always has its run. */
-    async insertProposal(values: typeof missionProposals.$inferInsert & { runId: string; agentId: string }): Promise<{ row: MissionProposalRow; replayed: boolean }> {
+    async insertProposal(values: typeof missionProposals.$inferInsert & { runId: string | null; agentId: string | null }): Promise<{ row: MissionProposalRow; replayed: boolean }> {
       const [row] = await db.insert(missionProposals).values(values).onConflictDoNothing().returning();
       if (row) return { row, replayed: false };
       const [existing] = await db.select().from(missionProposals).where(and(
         eq(missionProposals.missionId, values.missionId),
-        eq(missionProposals.runId, values.runId),
+        values.runId === null ? isNull(missionProposals.runId) : eq(missionProposals.runId, values.runId),
         eq(missionProposals.payloadSha256, values.payloadSha256),
       ));
       return { row: existing!, replayed: true };
@@ -302,6 +308,12 @@ export function missionStore(db: Client) {
 
     async setNodeIssue(id: string, issueId: string): Promise<void> {
       await db.update(missionNodes).set({ issueId }).where(eq(missionNodes.id, id));
+    },
+
+    /** M6 decision 8: hands a node's task to a node of another mission; a task belongs to one node. */
+    async moveNodeIssue(fromId: string, toId: string, issueId: string): Promise<void> {
+      await db.update(missionNodes).set({ issueId: null }).where(and(eq(missionNodes.id, fromId), eq(missionNodes.issueId, issueId)));
+      await db.update(missionNodes).set({ issueId }).where(eq(missionNodes.id, toId));
     },
 
     async setNodeReworkPending(id: string, round: number | null, checkNodeKey: string | null): Promise<void> {

@@ -522,6 +522,9 @@ export const missionPhaseCommandSchema = z.object({
   expectedPhaseVersion: z.number().int().min(0),
 }).strict();
 
+/** M6 decision 8: carries on a mission imported while it ran, as a new round with its plan. No fields. */
+export const continueMissionSchema = z.object({}).strict();
+
 /** M6 decision 7: moves a stopped mission, or one not launched yet, to another project of the company. */
 export const moveMissionSchema = z.object({
   expectedPhaseVersion: z.number().int().min(0),

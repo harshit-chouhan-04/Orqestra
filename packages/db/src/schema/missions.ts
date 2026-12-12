@@ -94,6 +94,8 @@ export const missions = pgTable(
     parentMissionId: uuid("parent_mission_id"),
     /** M3: 1 for a new mission, parent + 1 for a follow-up round. */
     round: integer("round").notNull().default(1),
+    /** M6 decision 8: `continue` for a round that carries on an imported mission's plan; null otherwise. */
+    roundKind: text("round_kind"),
     /** M3: project spend when a follow-up round was created; its planning spend counts from here. */
     planningSpendBaselineCents: text("planning_spend_baseline_cents"),
     /** M3: the board's open change request while the plan is revised. */

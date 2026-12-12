@@ -27,7 +27,7 @@ import { queryKeys } from "../lib/queryKeys";
 import { formatCents, issueUrl } from "../lib/utils";
 import { createUuid } from "../lib/uuid";
 import { buildDocumentAnnotationHash } from "../lib/document-annotation-hash";
-import { Link, useParams } from "@/lib/router";
+import { Link, useNavigate, useParams } from "@/lib/router";
 import { EmptyState } from "../components/EmptyState";
 import { PageSkeleton } from "../components/PageSkeleton";
 import { QueryErrorState, useQueryView } from "../components/QueryView";
@@ -405,7 +405,7 @@ function MissionActions({ mission }: { mission: MissionView }) {
     onError: (error) => pushToast({ title: "The mission did not change", body: errorMessage(error), tone: "error" }),
   });
   const terminal = mission.terminalAt !== null;
-  if (terminal) return null;
+  if (terminal) return mission.stop?.code === "imported" ? <ContinueImported mission={mission} /> : null;
   return (
     <div className="flex items-center gap-2">
       {mission.phase === "blocked" ? (
@@ -423,6 +423,22 @@ function MissionActions({ mission }: { mission: MissionView }) {
       <Button size="sm" variant="outline" onClick={() => run.mutate("cancel")} disabled={run.isPending}>Cancel mission</Button>
     </div>
   );
+}
+
+/** M6 decision 8: a mission imported while it ran goes on as a new round with its plan, without the Strategist. */
+export function ContinueImported({ mission }: { mission: Pick<MissionView, "companyId" | "id"> }) {
+  const queryClient = useQueryClient();
+  const navigate = useNavigate();
+  const { pushToast } = useToastActions();
+  const go = useMutation({
+    mutationFn: () => missionsApi.continueImported(mission.companyId, mission.id),
+    onSuccess: (round) => {
+      queryClient.invalidateQueries({ queryKey: queryKeys.missions.list(mission.companyId) });
+      navigate(`/missions/${round.id}`);
+    },
+    onError: (error) => pushToast({ title: "The mission did not continue", body: errorMessage(error), tone: "error" }),
+  });
+  return <Button size="sm" onClick={() => go.mutate()} disabled={go.isPending}>Continue in a new round</Button>;
 }
 
 /** M6 decision 7: a stopped mission moves to another project of the company; its tasks go with it. */

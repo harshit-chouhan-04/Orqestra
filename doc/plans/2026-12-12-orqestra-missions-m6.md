@@ -287,6 +287,18 @@ seven tests pass on the M5 code.
     dropped. The test for a task with an execution workspace, planned
     here, is not written yet: the fixtures have no execution workspace.
   - Only the board page offers Move; the Orqestra app does not.
+- **Slice 7, continue an imported mission.** Deviations from decision 8:
+  - A task belongs to one mission node (`mission_nodes_issue_uq`), so a
+    done imported task moves to the round's node; the imported node keeps
+    no task. The imported mission is history, and the work goes on in the
+    round.
+  - The round sorts the imported nodes into dependency order before it
+    validates them: an import need not keep the order, and rule `G4`
+    checks it.
+  - A role whose nodes are all done is still staffed.
+  - The plan validation and estimate that a plan proposal runs moved to
+    `checkPlan` in `application/proposals.ts`, which both use.
+  - Only the board page offers Continue.
 
 ## Slices
 

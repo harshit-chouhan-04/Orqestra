@@ -1,4 +1,7 @@
 import type {
+  MissionBrief,
+  MissionGraph,
+  MissionWorkforceProposal,
   MissionEstimate,
   MissionContext,
   MissionPlanRoleView,
@@ -230,14 +233,42 @@ export async function submitPlanProposal(
     const brief = briefOf((await tx.latestAcceptedProposal(mission.id, "brief"))?.payload);
     if (!brief) throw new MissionError("conflict", "mission_brief_missing", "The mission has no accepted brief");
     const snapshot = (mission.capabilitySnapshot ?? { takenAt: "", agents: [], models: [] }) as unknown as CapabilitySnapshot;
-    const result = validateMissionPlan(body.workforce, body.graph, {
+    const checked = await checkPlan(tx, mission, snapshot, brief, body.workforce, body.graph, step === "replan" ? await revisionRules(tx, mission) : undefined);
+    if (!checked.ok) return checked;
+    return {
+      ok: true,
+      document: { title: "Mission plan", body: checked.documentBody },
+      patch: (revisionId) => ({
+        planRevisionId: revisionId,
+        planSha256: checked.planSha256,
+        estimate: { ...checked.estimate, ...(step === "replan" ? { running: runningEstimate(mission) } : {}) },
+      }),
+    };
+  });
+}
+
+/**
+ * Validates a plan against a capability snapshot, resolves each role's model,
+ * and estimates it (M1 decisions; M6 decision 8 reuses it for an imported
+ * plan). Returns the plan document and the estimate to store.
+ */
+export async function checkPlan(
+  tx: MissionPorts,
+  mission: MissionRecord,
+  snapshot: CapabilitySnapshot,
+  brief: MissionBrief,
+  workforceInput: unknown,
+  graphInput: unknown,
+  revision?: RevisionRules,
+): Promise<{ ok: false; issues: MissionValidationIssue[] } | { ok: true; documentBody: string; planSha256: string; estimate: Record<string, unknown>; workforce: MissionWorkforceProposal; graph: MissionGraph }> {
+    const result = validateMissionPlan(workforceInput, graphInput, {
       brief,
       reusableAgentIds: new Set(snapshot.agents.map((agent) => agent.agentId)),
       strategistAgentId: mission.strategistAgentId,
       publishTools: snapshot.publishTools ?? [],
       // A snapshot taken before M5 lists no catalog skills; its plans name none.
       catalogSkillIds: new Set((snapshot.catalogSkills ?? []).map((skill) => skill.id)),
-      ...(step === "replan" ? { revision: await revisionRules(tx, mission) } : {}),
+      ...(revision ? { revision } : {}),
     });
     if (!result.ok) return { ok: false, issues: result.issues };
 
@@ -280,15 +311,12 @@ export async function submitPlanProposal(
     const documentBody = renderPlanDocument({ workforce: result.workforce, graph: result.graph, stats: result.stats, estimate, roles });
     return {
       ok: true,
-      document: { title: "Mission plan", body: documentBody },
-      patch: (revisionId) => ({
-        planRevisionId: revisionId,
-        planSha256: tx.sha256(canonicalJson({ workforce: result.workforce, graph: result.graph })),
-        estimate: { ...estimate, planRoles: roleViews, planStats: result.stats,
-          ...(step === "replan" ? { running: runningEstimate(mission) } : {}) },
-      }),
+      documentBody,
+      planSha256: tx.sha256(canonicalJson({ workforce: result.workforce, graph: result.graph })),
+      estimate: { ...estimate, planRoles: roleViews, planStats: result.stats },
+      workforce: result.workforce,
+      graph: result.graph,
     };
-  });
 }
 
 /**

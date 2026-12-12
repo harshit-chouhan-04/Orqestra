@@ -250,6 +250,7 @@ function bindPorts(db: Db, publications: ActivityPublication[] | undefined): Mis
 
   return {
     insertMission: (values) => store.insert(values),
+    continuationOf: (missionId) => store.continuationOf(missionId),
     findByIdempotencyKey: (companyId, key) => store.findByIdempotencyKey(companyId, key),
     getMission: (companyId, id) => store.get(companyId, id),
     getMissionById: (id) => store.getById(id),
@@ -786,6 +787,7 @@ function bindPorts(db: Db, publications: ActivityPublication[] | undefined): Mis
     setNodeIssue: (nodeId, issueId) => store.setNodeIssue(nodeId, issueId),
     startReworkRound: (nodeId, round, now) => store.startReworkRound(nodeId, round, now),
     setNodeReworkPending: (nodeId, round, checkNodeKey) => store.setNodeReworkPending(nodeId, round, checkNodeKey),
+    moveNodeIssue: (fromNodeId, toNodeId, issueId) => store.moveNodeIssue(fromNodeId, toNodeId, issueId),
     async verificationFailureNote(companyId, issueId) {
       const [issue] = await db.select({ assigneeAgentId: issues.assigneeAgentId, startedAt: issues.startedAt }).from(issues)
         .where(and(eq(issues.companyId, companyId), eq(issues.id, issueId)));

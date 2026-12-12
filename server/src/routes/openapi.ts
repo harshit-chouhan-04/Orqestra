@@ -24,7 +24,7 @@ import { slackTestMessageSchema, slackTestMessageResultSchema, slackManagerAutho
 import { experimentalApiMetadata } from "./experimental-api-metadata.js";
 import { LINK_PREVIEW_BATCH_LIMIT, ATTENTION_SOURCE_KINDS } from "@paperclipai/shared";
 import { creditAdjustmentSchema, createDesignerConversationSchema, renameDesignerConversationSchema, sendDesignerMessageSchema } from "@paperclipai/shared";
-import { cancelMissionSchema, createMissionSchema, launchMissionSchema, missionBriefProposalSchema, missionChangeRequestSchema, missionListQuerySchema, missionPhaseCommandSchema, missionPlanProposalSchema, resumeMissionSchema, saveMissionDraftSchema, undoMissionAgentChangeSchema, changeMissionRoleSchema, moveMissionSchema, updateMissionSettingsSchema } from "@paperclipai/shared";
+import { cancelMissionSchema, createMissionSchema, launchMissionSchema, missionBriefProposalSchema, missionChangeRequestSchema, missionListQuerySchema, missionPhaseCommandSchema, missionPlanProposalSchema, resumeMissionSchema, saveMissionDraftSchema, undoMissionAgentChangeSchema, changeMissionRoleSchema, moveMissionSchema, continueMissionSchema, updateMissionSettingsSchema } from "@paperclipai/shared";
 import { agentCaseHandoffSchema, caseWorkflowDocumentTextSchema, doneCaseHandoffSchema, createWorkflowSchema, updateWorkflowSchema, listWorkflowsSchema, readWorkflowQuerySchema } from "@paperclipai/shared";
 import {
   experimentalApiDocs,
@@ -1558,6 +1558,7 @@ const BOARD_ONLY_OPERATIONS = new Set([
   "POST /api/companies/{companyId}/missions/{missionId}/resume",
   "POST /api/companies/{companyId}/missions/{missionId}/agent-changes/undo",
   "POST /api/companies/{companyId}/missions/{missionId}/move",
+  "POST /api/companies/{companyId}/missions/{missionId}/continue",
   "POST /api/companies/{companyId}/missions/{missionId}/roles/{roleKey}/change",
   "POST /api/companies/{companyId}/missions/{missionId}/changes",
   "POST /api/companies/{companyId}/missions/{missionId}/inputs-ready",
@@ -8555,6 +8556,7 @@ for (const [command, summary, schema] of [
   ["changes", "Ask a launched mission for changes; the Strategist revises its plan", missionChangeRequestSchema],
   ["agent-changes/undo", "Put back the agent whose edit paused the mission", undoMissionAgentChangeSchema],
   ["move", "Move a stopped mission to another project", moveMissionSchema],
+  ["continue", "Continue a mission imported while it ran, as a new round with its plan", continueMissionSchema],
 ] as const) {
   registry.registerPath({
     method: "post",

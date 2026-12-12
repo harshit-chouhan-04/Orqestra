@@ -11,6 +11,7 @@ import {
   undoMissionAgentChangeSchema,
   changeMissionRoleSchema,
   moveMissionSchema,
+  continueMissionSchema,
   missionChangeRequestSchema,
   missionListQuerySchema,
   saveMissionDraftSchema,
@@ -229,6 +230,12 @@ export function missionRoutes(db: Db, storage?: Pick<StorageService, "getObject"
       userId: boardUserId(req),
       canManageBudgets: canManageBudgets(req),
     }));
+  }));
+
+  // M6 decision 8: continue a mission imported while it ran; answers with the new round.
+  router.post("/companies/:companyId/missions/:missionId/continue", validate(continueMissionSchema), handle(async (req, res) => {
+    const companyId = await boardScope(req, { write: true });
+    res.json(await missions.continueImported({ companyId, missionId: req.params.missionId as string, userId: boardUserId(req) }));
   }));
 
   // M6 decision 7: move a stopped mission to another project the person can open.

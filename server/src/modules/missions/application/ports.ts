@@ -78,6 +78,8 @@ export interface MissionRecord {
   /** M3: the completed mission this one follows up, and this round's number. */
   parentMissionId: string | null;
   round: number;
+  /** M6 decision 8: `continue` for a round that carries on an imported mission's plan. */
+  roundKind?: string | null;
   /** M3: project spend when a follow-up round was created; its planning spend counts from here. */
   planningSpendBaselineCents: string | null;
   completedAt: Date | null;
@@ -204,7 +206,7 @@ export type MissionAgentChangeResult =
 export type NewMission = Pick<MissionRecord, "id" | "companyId" | "goalId" | "projectId" | "projectMode" | "rootIssueId" | "title"
   | "prompt" | "constraints" | "strategistAgentId" | "strategistApprovalId" | "planningBudgetCents" | "executionBudgetCapCents"
   | "settingsSnapshot" | "idempotencyKey" | "requestFingerprint" | "createdByUserId" | "nextCheckAt">
-  & Partial<Pick<MissionRecord, "parentMissionId" | "round" | "planningSpendBaselineCents" | "inputsHeldUntil">>;
+  & Partial<Pick<MissionRecord, "parentMissionId" | "round" | "planningSpendBaselineCents" | "inputsHeldUntil" | "roundKind" | "phase" | "capabilitySnapshot">>;
 
 export type MissionPatch = Partial<Omit<MissionRecord, "id" | "companyId" | "createdAt" | "phaseVersion" | "updatedAt">>;
 
@@ -226,8 +228,9 @@ export interface NewProposal {
   missionId: string;
   step: MissionStep;
   stepSequence: number;
-  runId: string;
-  agentId: string;
+  /** Null for a proposal no run made (an import, or M6's continue round). */
+  runId: string | null;
+  agentId: string | null;
   status: "accepted" | "rejected";
   payloadSha256: string;
   payload: Record<string, unknown> | null;
@@ -389,6 +392,8 @@ export interface MissionRunCheckRecord {
 export interface MissionPorts {
   // Mission rows.
   insertMission(values: NewMission): Promise<MissionRecord>;
+  /** M6 decision 8: the round that continues an imported mission, when there is one. */
+  continuationOf(missionId: string): Promise<MissionRecord | null>;
   findByIdempotencyKey(companyId: string, key: string): Promise<MissionRecord | null>;
   getMission(companyId: string, id: string): Promise<MissionRecord | null>;
   getMissionById(id: string): Promise<MissionRecord | null>;
@@ -523,6 +528,8 @@ export interface MissionPorts {
   updateMissionRole(id: string, fromStatus: MissionRoleStaffingStatus, patch: MissionRolePatch, now: Date, updatedBefore?: Date): Promise<boolean>;
   insertMissionNodes(rows: Array<Pick<MissionNodeRecord, "nodeKey" | "kind" | "roleKey" | "position"> & { companyId: string; missionId: string }>): Promise<void>;
   setNodeIssue(nodeId: string, issueId: string): Promise<void>;
+  /** M6 decision 8: hands a done task from an imported mission's node to the node of the round that continues it. */
+  moveNodeIssue(fromNodeId: string, toNodeId: string, issueId: string): Promise<void>;
   /** The mission's current nodes; nodes a revision retired are left out. */
   listMissionNodes(companyId: string, missionId: string): Promise<MissionNodeState[]>;
   // M3: revisions.

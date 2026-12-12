@@ -330,7 +330,10 @@ export async function reconcileMission(uow: MissionUnitOfWork, missionId: string
       await tx.setIssueStatus(locked.companyId, locked.rootIssueId, "cancelled");
     }
     const has = (kind: MissionDecision["effects"][number]["kind"]) => decision.effects.some((effect) => effect.kind === kind);
-    if (has("create_nodes")) createdNodes = await createNodeIssues(tx, locked);
+    if (has("create_nodes")) {
+      createdNodes = await createNodeIssues(tx, locked);
+      if (locked.roundKind === "continue") await closeImportedTasks(tx, locked);
+    }
     if (has("cancel_nodes")) await cancelOpenNodes(tx, locked);
     for (const effect of decision.effects) {
       if (effect.kind === "start_rework") reopened.push(...await startRework(tx, locked, effect, settings.maxReworkRounds, now));
@@ -593,6 +596,23 @@ async function reopenPending(ports: MissionPorts, mission: MissionRecord, nodeKe
 async function approvedPlanCovered(ports: MissionPorts, mission: MissionRecord, checkNodeKey: string): Promise<string[]> {
   const plan = await approvedPlan(ports, mission);
   return plan?.graph.nodes.find((node) => node.key === checkNodeKey)?.verifiesNodeKeys ?? [];
+}
+
+/**
+ * M6 decision 8: once a continue round has its tasks, the imported mission's
+ * open node tasks are cancelled, each with a comment that links the new task.
+ */
+async function closeImportedTasks(ports: MissionPorts, mission: MissionRecord): Promise<void> {
+  if (!mission.parentMissionId) return;
+  const current = new Map((await ports.listMissionNodes(mission.companyId, mission.id)).map((node) => [node.nodeKey, node]));
+  for (const node of await ports.listMissionNodes(mission.companyId, mission.parentMissionId)) {
+    if (!node.issueId || node.status === "done" || node.status === "cancelled") continue;
+    const next = current.get(node.nodeKey);
+    if (!next?.issueId || next.issueId === node.issueId) continue;
+    await ports.addSystemComment(mission.companyId, node.issueId,
+      `This work goes on in round ${mission.round} of the mission, as ${next.identifier ?? next.title ?? next.nodeKey}.`);
+    await ports.setIssueStatus(mission.companyId, node.issueId, "cancelled");
+  }
 }
 
 /** Cancels every node task that is still open. Agents stay; they run only when work wakes them. */
