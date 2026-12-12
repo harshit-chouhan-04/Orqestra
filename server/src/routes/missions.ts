@@ -13,6 +13,8 @@ import {
   saveMissionDraftSchema,
   updateMissionSettingsSchema,
 } from "@paperclipai/shared";
+import { createStoredZipArchive } from "@paperclipai/shared/portability-zip";
+import type { StorageService } from "../storage/types.js";
 import { validate } from "../middleware/validate.js";
 import { badRequest, conflict, forbidden, notFound, unprocessable } from "../errors.js";
 import { accessService } from "../services/index.js";
@@ -66,7 +68,15 @@ function stepActor(req: Request): StepActor {
   return { companyId: actor.companyId, agentId: actor.agentId, runId: actor.runId ?? null, source: actor.source ?? "" };
 }
 
-export function missionRoutes(db: Db) {
+/** Reads a stored object whole; a results download is small documents and files. */
+async function readObject(storage: Pick<StorageService, "getObject">, companyId: string, objectKey: string): Promise<Uint8Array> {
+  const object = await storage.getObject(companyId, objectKey);
+  const chunks: Buffer[] = [];
+  for await (const chunk of object.stream) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+  return new Uint8Array(Buffer.concat(chunks));
+}
+
+export function missionRoutes(db: Db, storage?: Pick<StorageService, "getObject">) {
   const router = Router();
   const missions = createMissions(db);
   const access = accessService(db);
@@ -143,6 +153,24 @@ export function missionRoutes(db: Db) {
   router.get("/companies/:companyId/missions/:missionId", handle(async (req, res) => {
     const companyId = await boardScope(req);
     res.json(await missions.get(companyId, req.params.missionId as string));
+  }));
+
+  // M5 decision 11: the results as one zip: each deliverable's documents and files, and a manifest.
+  router.get("/companies/:companyId/missions/:missionId/deliverables.zip", handle(async (req, res) => {
+    const companyId = await boardScope(req);
+    if (!storage) throw notFound("File storage is not configured");
+    const archive = await missions.deliverablesArchive(companyId, req.params.missionId as string);
+    const encoder = new TextEncoder();
+    const entries = [];
+    for (const entry of archive.entries) {
+      entries.push({ path: entry.path, bytes: "text" in entry ? encoder.encode(entry.text) : await readObject(storage, entry.object.companyId, entry.object.objectKey) });
+    }
+    const zip = createStoredZipArchive(entries);
+    res.attachment(archive.filename);
+    res.setHeader("Content-Type", "application/zip");
+    res.setHeader("Content-Length", String(zip.length));
+    res.setHeader("Cache-Control", "private, no-store");
+    res.end(Buffer.from(zip.buffer, zip.byteOffset, zip.length));
   }));
 
   router.post("/companies/:companyId/missions/:missionId/cancel", validate(cancelMissionSchema), handle(async (req, res) => {

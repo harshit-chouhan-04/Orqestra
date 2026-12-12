@@ -183,6 +183,23 @@ the contradiction, so that agent's later runs no longer pause the mission.
   covers them;
 - no task change for `stallTimeoutHours` → `blocked` (`stalled`).
 
+**Deliverables (M5).** A node task's description says how to hand in each
+deliverable it produces: a document whose key is the deliverable key, or a work
+product with `metadata.deliverableKey` (and `metadata.attachmentId` for a file
+attached to the same task). The issue routes refuse, with 422
+`mission_deliverable_key_refused`, a document key or a work product that names a
+deliverable of the mission that the task's plan node does not produce. Only node
+tasks (`origin_kind` `mission_node`) are checked; other keys are ordinary.
+
+After launch the view's `deliverables` lists each deliverable with the outputs
+its producing tasks linked: documents, links and files. An output on a task that
+does not produce the key is ignored. The report lists them the same way, and a
+required deliverable with no output as "missing". `GET
+/companies/:companyId/missions/:missionId/deliverables.zip` downloads the
+results: a folder per deliverable with its documents as Markdown and its files
+under `files/`, and `manifest.json` at the root. It uses the same company access
+as the mission view and adds no storage.
+
 Retry restarts from the stop's phase. In staffing, it hires or checks the failed
 roles again. **Cancel** cancels the open tasks and withdraws open hire approvals.
 Hired agents stay and are idle; they run only when work wakes them.

@@ -10,7 +10,13 @@ import type {
   MissionSummary,
   MissionView,
 } from "@paperclipai/shared";
-import { MISSION_PROMPT_MAX_LENGTH, missionModelSourceLabel, suggestedRevisionBudgetCents } from "@paperclipai/shared";
+import {
+  MISSION_PROMPT_MAX_LENGTH,
+  missionDeliverableOutputHref,
+  missionDeliverablesDownloadPath,
+  missionModelSourceLabel,
+  suggestedRevisionBudgetCents,
+} from "@paperclipai/shared";
 import { missionsApi } from "../api/missions";
 import { projectsApi } from "../api/projects";
 import { ApiError } from "../api/client";
@@ -278,6 +284,38 @@ export function Missions() {
         </>
       )}
     </div>
+  );
+}
+
+/** M5 decision 10: each deliverable and the outputs its tasks linked, with the results download. */
+export function DeliverablesSection({ mission }: { mission: Pick<MissionView, "companyId" | "id" | "deliverables"> }) {
+  if (!mission.deliverables?.length) return null;
+  const anyOutput = mission.deliverables.some((deliverable) => deliverable.outputs.length);
+  return (
+    <Section title="Deliverables">
+      <ul className="space-y-2 text-sm">
+        {mission.deliverables.map((deliverable) => (
+          <li key={deliverable.key}>
+            <span className="font-medium">{deliverable.title}</span>
+            <span className="text-muted-foreground"> · {deliverable.kind}{deliverable.required ? "" : ", optional"}</span>
+            {deliverable.outputs.length ? (
+              <ul className="ml-4 list-disc">
+                {deliverable.outputs.map((output) => {
+                  const href = missionDeliverableOutputHref(output);
+                  const label = output.type === "document" ? `${output.title ?? output.key} (document ${output.key})` : `${output.title} (${output.type})`;
+                  return (
+                    <li key={output.type === "document" ? `${output.issueId}:${output.key}` : output.workProductId}>
+                      {href ? <a className="underline" href={href}>{label}</a> : label}
+                    </li>
+                  );
+                })}
+              </ul>
+            ) : <p className="ml-4 text-muted-foreground">Not produced yet.</p>}
+          </li>
+        ))}
+      </ul>
+      {anyOutput ? <a className="text-sm underline" href={missionDeliverablesDownloadPath(mission)} download>Download all deliverables (.zip)</a> : null}
+    </Section>
   );
 }
 
@@ -701,6 +739,8 @@ export function MissionDetail() {
           <RoundsSection mission={mission} />
         </Section>
       ) : null}
+
+      <DeliverablesSection mission={mission} />
 
       {mission.stop ? (
         <Section title="Why it stopped">

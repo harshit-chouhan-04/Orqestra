@@ -19,6 +19,7 @@ import type {
   MissionRevisionView,
   MissionWorkType,
 } from "@paperclipai/shared";
+import { missionDeliverables } from "./deliverables.js";
 import type { MissionGraphStats } from "../domain/plan-validator.js";
 import { MissionError, type MissionDigestFacts, type MissionPorts, type MissionRecord } from "./ports.js";
 import { briefOf, executionSpentCents, missionSettingsOf, planningSpentCents } from "./reconcile.js";
@@ -212,6 +213,7 @@ export async function missionView(ports: MissionPorts, mission: MissionRecord): 
     revision: await revisionView(ports, mission, plan, mission.phase === "approved" ? launchPlan : null),
     inputsHeldUntil: mission.inputsHeldUntil?.toISOString() ?? null,
     billingMismatch: await billingMismatchView(ports, mission),
+    deliverables: await missionDeliverables(ports, mission),
   };
 }
 

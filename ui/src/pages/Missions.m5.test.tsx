@@ -14,7 +14,7 @@ vi.mock("@/lib/router", () => ({
   useParams: () => ({}),
 }));
 
-import { BillingMismatchLine } from "./Missions";
+import { BillingMismatchLine, DeliverablesSection } from "./Missions";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -51,3 +51,23 @@ describe("Missions page, billing check (M5)", () => {
     expect(line.textContent).toContain("recorded unpriced API usage");
   });
 });
+
+describe("Missions page, deliverables (M5)", () => {
+  it("lists each deliverable's outputs, says which are not produced, and links the download", () => {
+    const page = mount(<DeliverablesSection mission={{ companyId: "c1", id: "m1", deliverables: [
+      { key: "site", title: "Site", kind: "deployed_app", required: true, outputs: [
+        { type: "link", issueId: "i1", workProductId: "w1", title: "Preview", url: "https://preview.example.test" },
+        { type: "file", issueId: "i1", workProductId: "w2", title: "Hero", attachmentId: "a1", filename: "hero.png", contentType: "image/png" },
+      ] },
+      { key: "notes", title: "Notes", kind: "document", required: false, outputs: [] },
+    ] }} />);
+    const links = [...page.querySelectorAll("a")].map((link) => [link.textContent, link.getAttribute("href")]);
+    expect(links).toEqual([
+      ["Preview (link)", "https://preview.example.test"],
+      ["Hero (file)", "/api/attachments/a1/content?download=true"],
+      ["Download all deliverables (.zip)", "/api/companies/c1/missions/m1/deliverables.zip"],
+    ]);
+    expect(page.textContent).toContain("Not produced yet.");
+  });
+});
+

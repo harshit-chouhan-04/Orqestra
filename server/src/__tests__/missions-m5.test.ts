@@ -5,14 +5,17 @@ import path from "node:path";
 import { and, eq, sql } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import {
-  activityLog, agents, authUsers, companies, companyMemberships, costEvents, createDb, heartbeatRuns, missionNodes, missionRoles, missionRunChecks,
-  missions, toolConnectionInstalls, type Db,
+  activityLog, agents, assets, authUsers, companies, companyMemberships, costEvents, createDb, heartbeatRuns, issueAttachments, missionNodes, missionRoles,
+  missionRunChecks, missions, toolConnectionInstalls, type Db,
 } from "@paperclipai/db";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { instanceSettingsService } from "../services/instance-settings.js";
 import { MODEL, missionFixtures } from "./helpers/missions-fixtures.js";
+import { MISSION_NODE_ORIGIN_KIND } from "@paperclipai/shared";
 import { aiConnectionService } from "../services/ai-connections.js";
 import { createMissionUnitOfWork } from "../modules/missions/adapters/platform.js";
+import { documentService } from "../services/documents.js";
+import { workProductService } from "../services/work-products.js";
 
 // Wakeups would start a real agent run; these tests do not need them.
 vi.mock("../services/issue-assignment-wakeup.js", async (importOriginal) => ({
@@ -242,6 +245,95 @@ const support = await getEmbeddedPostgresTestSupport();
       const m = await approvedOnConnection();
       const role = m.mission.plan?.roles.find((entry) => entry.roleKey === "dev");
       expect(role?.resolvedModel).toMatchObject({ connection: { name: "Team Claude", provider: "anthropic" } });
+    });
+  });
+
+  describe("deliverables (M5 slice 4)", () => {
+    /** A launched mission at work: "build" produces the deliverable "site"; "plan" and "check" produce none. */
+    async function launched() {
+      const ready = await fixtures.approvedMission({ requireHireApproval: false });
+      await ready.missionsModule.launch(fixtures.launchInput(ready.companyId, ready.mission));
+      await ready.missionsModule.reconcile(ready.mission.id);
+      for (const agent of await db.select({ id: agents.id }).from(agents).where(sql`${agents.metadata} ->> 'missionId' = ${ready.mission.id}`)) {
+        await fixtures.makeReady(agent.id);
+      }
+      await ready.missionsModule.reconcile(ready.mission.id);
+      await ready.missionsModule.reconcile(ready.mission.id);
+      const nodes = await db.select({ nodeKey: missionNodes.nodeKey, issueId: missionNodes.issueId }).from(missionNodes).where(eq(missionNodes.missionId, ready.mission.id));
+      return { ...ready, nodeIssue: (key: string) => nodes.find((row) => row.nodeKey === key)!.issueId! };
+    }
+
+    const document = (issueId: string, key: string, body = "# Site\n\nThe page.") => documentService(db).upsertIssueDocument({
+      issueId, key, title: `Doc ${key}`, format: "markdown", body, createdByUserId: "local-board",
+    } as never);
+
+    async function attachment(companyId: string, issueId: string, name: string) {
+      const [asset] = await db.insert(assets).values({ companyId, provider: "local_disk", objectKey: `missions/${randomUUID()}/${name}`,
+        contentType: "image/png", byteSize: 4, sha256: "x", originalFilename: name }).returning();
+      const [row] = await db.insert(issueAttachments).values({ companyId, issueId, assetId: asset!.id }).returning();
+      return { attachmentId: row!.id, objectKey: asset!.objectKey };
+    }
+
+    it("lists each deliverable with the outputs its producing tasks linked, and not those of other tasks", async () => {
+      const m = await launched();
+      expect((await m.missionsModule.get(m.companyId, m.mission.id)).deliverables).toEqual([
+        { key: "site", title: "Site", kind: "deployed_app", required: true, outputs: [] },
+      ]);
+      await document(m.nodeIssue("build"), "site");
+      await workProductService(db).createForIssue(m.nodeIssue("build"), m.companyId, {
+        type: "preview_url", provider: "custom", title: "Preview", status: "active", url: "https://preview.example.test", metadata: { deliverableKey: "site" },
+      } as never);
+      const file = await attachment(m.companyId, m.nodeIssue("build"), "hero.png");
+      await workProductService(db).createForIssue(m.nodeIssue("build"), m.companyId, {
+        type: "artifact", provider: "paperclip", title: "Hero image", status: "active", metadata: { deliverableKey: "site", attachmentId: file.attachmentId },
+      } as never);
+      // Not a producer of "site": ignored.
+      await workProductService(db).createForIssue(m.nodeIssue("plan"), m.companyId, {
+        type: "artifact", provider: "paperclip", title: "Stray", status: "active", metadata: { deliverableKey: "site" },
+      } as never);
+      const [site] = (await m.missionsModule.get(m.companyId, m.mission.id)).deliverables!;
+      expect(site!.outputs).toEqual(expect.arrayContaining([
+        expect.objectContaining({ type: "document", issueId: m.nodeIssue("build"), key: "site", title: "Doc site" }),
+        expect.objectContaining({ type: "link", title: "Preview", url: "https://preview.example.test" }),
+        expect.objectContaining({ type: "file", title: "Hero image", attachmentId: file.attachmentId, filename: "hero.png" }),
+      ]));
+      expect(site!.outputs).toHaveLength(3);
+    });
+
+    it("has no deliverables before launch", async () => {
+      const ready = await fixtures.approvedMission({ requireHireApproval: false });
+      expect((await ready.missionsModule.get(ready.companyId, ready.mission.id)).deliverables).toBeNull();
+    });
+
+    it("refuses a deliverable key the task's node does not produce", async () => {
+      const m = await launched();
+      // The issue routes ask only for tasks with this origin.
+      const [origin] = await db.execute<{ origin_kind: string }>(sql`select origin_kind from issues where id = ${m.nodeIssue("plan")}`);
+      expect(origin!.origin_kind).toBe(MISSION_NODE_ORIGIN_KIND);
+      expect(await m.missionsModule.deliverableKeyRefusal(m.companyId, m.nodeIssue("build"), "site")).toBeNull();
+      expect(await m.missionsModule.deliverableKeyRefusal(m.companyId, m.nodeIssue("plan"), "site"))
+        .toBe('This task does not produce the deliverable "site". Only the tasks the plan names for it can link outputs to it.');
+      // A key that is no deliverable of the mission is an ordinary document key.
+      expect(await m.missionsModule.deliverableKeyRefusal(m.companyId, m.nodeIssue("plan"), "notes")).toBeNull();
+      const [other] = await db.execute<{ id: string }>(sql`insert into issues (company_id, title, status) values (${m.companyId}, 'Other', 'todo') returning id`);
+      expect(await m.missionsModule.deliverableKeyRefusal(m.companyId, other!.id, "site")).toBeNull();
+    });
+
+    it("builds the download: each deliverable's documents and files, and a manifest", async () => {
+      const m = await launched();
+      await document(m.nodeIssue("build"), "site", "# Site\n\nHello");
+      const file = await attachment(m.companyId, m.nodeIssue("build"), "hero.png");
+      await workProductService(db).createForIssue(m.nodeIssue("build"), m.companyId, {
+        type: "artifact", provider: "paperclip", title: "Hero image", status: "active", metadata: { deliverableKey: "site", attachmentId: file.attachmentId },
+      } as never);
+      const archive = await m.missionsModule.deliverablesArchive(m.companyId, m.mission.id);
+      expect(archive.filename).toMatch(/\.zip$/);
+      const paths = archive.entries.map((entry) => entry.path).sort();
+      expect(paths).toEqual(["manifest.json", "site/files/hero.png", "site/site.md"]);
+      expect(archive.entries.find((entry) => entry.path === "site/site.md")).toMatchObject({ text: "# Site\n\nHello" });
+      expect(archive.entries.find((entry) => entry.path === "site/files/hero.png")).toMatchObject({ object: { companyId: m.companyId, objectKey: file.objectKey } });
+      const manifest = JSON.parse((archive.entries.find((entry) => entry.path === "manifest.json") as { text: string }).text);
+      expect(manifest).toMatchObject({ mission: { id: m.mission.id }, deliverables: [{ key: "site", required: true, outputs: expect.any(Array) }] });
     });
   });
 });

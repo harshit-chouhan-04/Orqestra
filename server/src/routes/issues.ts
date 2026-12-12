@@ -215,6 +215,7 @@ import {
   issueWriteDenialResponse,
   type IssueWriteDenialCode,
   type IssueWriteDenialContext,
+  MISSION_NODE_ORIGIN_KIND,
 } from "@paperclipai/shared";
 import { trackAgentTaskCompleted } from "@paperclipai/shared/telemetry";
 import { getTelemetryClient } from "../telemetry.js";
@@ -297,6 +298,7 @@ import {
   QueuedCommentMutationForbiddenError,
   type QueuedCommentIssueContext,
 } from "../modules/wake-queue/index.js";
+import { createMissions } from "../modules/missions/index.js";
 import { artifactReviewDocumentService } from "../services/artifact-review-documents.js";
 import { assertCanResolveProposal } from "../services/secret-proposal-authorization.js";
 import {
@@ -3798,6 +3800,7 @@ export function issueRoutes(
   subscribeIssueListInvalidation();
   const router = Router();
   const svc = issueService(db);
+  const missionsModule = createMissions(db);
   const runRedactions = createRunSecretRedactionRegistry(db);
   const access = accessService(db);
   const secretProposals = createSecretProposalsService(db);
@@ -7279,6 +7282,23 @@ export function issueRoutes(
       detailsDefaultOpen: false,
       density: "compact",
     };
+  }
+
+  /**
+   * Missions M5 decision 9: on a mission task, an output may name only a
+   * deliverable the task's plan node produces. Other tasks are never refused.
+   */
+  async function assertMissionDeliverableKeyAllowed(
+    res: Response,
+    issue: { id: string; companyId: string; originKind?: string | null },
+    key: unknown,
+  ): Promise<boolean> {
+    // Only a mission's node tasks have deliverables; other tasks skip the lookup.
+    if (typeof key !== "string" || !key || issue.originKind !== MISSION_NODE_ORIGIN_KIND) return true;
+    const refusal = await missionsModule.deliverableKeyRefusal(issue.companyId, issue.id, key);
+    if (!refusal) return true;
+    res.status(422).json({ error: refusal, code: "mission_deliverable_key_refused" });
+    return false;
   }
 
   async function assertDeliverableMutationAllowedByRunContext(
@@ -12136,6 +12156,7 @@ export function issueRoutes(
         });
         return;
       }
+      if (!(await assertMissionDeliverableKeyAllowed(res, issue, keyParsed.data))) return;
 
       const actor = getActorInfo(req);
       const sourceTrust = await sourceTrustForActorWrite(issue, actor);
@@ -12706,6 +12727,7 @@ export function issueRoutes(
         !(await assertDeliverableMutationAllowedByRunContext(req, res, issue))
       )
         return;
+      if (!(await assertMissionDeliverableKeyAllowed(res, issue, req.body.metadata?.deliverableKey))) return;
       const actor = getActorInfo(req);
       const createInput = {
         ...req.body,
@@ -13141,6 +13163,7 @@ export function issueRoutes(
         !(await assertDeliverableMutationAllowedByRunContext(req, res, issue))
       )
         return;
+      if (!(await assertMissionDeliverableKeyAllowed(res, issue, req.body.metadata?.deliverableKey))) return;
       const actor = getActorInfo(req);
       const patch = { ...req.body };
       const createdByRunId = await resolveWorkProductCreatedByRunId(

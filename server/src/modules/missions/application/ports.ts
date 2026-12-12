@@ -11,6 +11,7 @@ import type {
 import type { TokenPricer } from "../domain/estimator.js";
 import type { ModelCandidate, ModelConnection } from "../domain/model-resolver.js";
 import type { ObservedRunBilling } from "../domain/spending-class.js";
+import type { FoundOutputs } from "../domain/deliverables.js";
 import type { StrategistAgentFacts, StrategistBudgetFacts, StrategistProvisioningState } from "../domain/strategist-guards.js";
 import type { MissionListState, MissionSettings } from "@paperclipai/shared";
 
@@ -423,6 +424,15 @@ export interface MissionPorts {
   rootDocumentBody(companyId: string, issueId: string, key: "report"): Promise<string | null>;
   /** The documents on each issue (key and title only). */
   issueDocuments(companyId: string, issueIds: string[]): Promise<Map<string, Array<{ key: string; title: string | null }>>>;
+  /**
+   * M5 decision 9: documents keyed by, and work products naming, one of `keys`
+   * on the tasks; document bodies only when asked.
+   */
+  deliverableOutputs(companyId: string, issueIds: string[], keys: string[], options?: { bodies?: boolean }): Promise<FoundOutputs>;
+  /** M5: the mission node a task belongs to, if any. */
+  missionNodeOfIssue(companyId: string, issueId: string): Promise<{ missionId: string; nodeKey: string } | null>;
+  /** M5 decision 11: where the attachments' bytes are stored. */
+  attachmentObjects(companyId: string, attachmentIds: string[]): Promise<Map<string, { companyId: string; objectKey: string }>>;
   setIssueStatus(companyId: string, id: string, status: "done" | "cancelled"): Promise<void>;
   wakeAssignee(companyId: string, issueId: string): Promise<void>;
   stepRunFacts(companyId: string, issueId: string, since: Date): Promise<StepRunFacts>;

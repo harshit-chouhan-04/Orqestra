@@ -25,7 +25,9 @@ const mockMissions = vi.hoisted(() => ({
   context: vi.fn(),
   submitBrief: vi.fn(),
   submitPlan: vi.fn(),
+  deliverablesArchive: vi.fn(),
 }));
+const mockStorage = vi.hoisted(() => ({ getObject: vi.fn() }));
 
 const board = (companyIds = [companyId]) => ({ type: "board", userId: "board-user", companyIds, source: "session", isInstanceAdmin: false });
 const agentActor = (source = "agent_jwt") => ({ type: "agent", agentId, companyId, runId: "run-1", source });
@@ -46,7 +48,7 @@ async function createApp(actor: Record<string, unknown>) {
     (req as any).actor = actor;
     next();
   });
-  app.use("/api", missionRoutes({} as any));
+  app.use("/api", missionRoutes({} as any, mockStorage as any));
   app.use(errorHandler);
   return app;
 }
@@ -226,5 +228,35 @@ describe("mission routes", () => {
     expect(res.status).toBe(422);
     expect(res.body).toMatchObject({ code: "mission_proposal_invalid", issues });
     expect(mockMissions.submitBrief).toHaveBeenCalledWith({ companyId, agentId, runId: "run-1", source: "agent_jwt" }, missionId, { stepSequence: 1, brief: {} });
+  });
+
+  describe("deliverables download (M5)", () => {
+    it("zips the documents and the stored files for the board", async () => {
+      const { Readable } = await import("node:stream");
+      const { readZipArchive } = await import("@paperclipai/shared/portability-zip");
+      mockMissions.deliverablesArchive.mockResolvedValue({ filename: "launch-deliverables.zip", entries: [
+        { path: "site/site.md", text: "# Site" },
+        { path: "site/files/hero.png", object: { companyId, objectKey: "k/hero.png" } },
+        { path: "manifest.json", text: "{}" },
+      ] });
+      mockStorage.getObject.mockResolvedValue({ stream: Readable.from([Buffer.from([1, 2, 3])]) });
+      const app = await createApp(board());
+      const response = await request(app).get(`/api/companies/${companyId}/missions/${missionId}/deliverables.zip`)
+        .buffer(true).parse((res, done) => { const chunks: Buffer[] = []; res.on("data", (chunk: Buffer) => chunks.push(chunk)); res.on("end", () => done(null, Buffer.concat(chunks))); });
+      expect(response.status).toBe(200);
+      expect(response.headers["content-type"]).toBe("application/zip");
+      expect(response.headers["content-disposition"]).toContain("launch-deliverables.zip");
+      expect(mockMissions.deliverablesArchive).toHaveBeenCalledWith(companyId, missionId);
+      expect(mockStorage.getObject).toHaveBeenCalledWith(companyId, "k/hero.png");
+      const zip = await readZipArchive(new Uint8Array(response.body as Buffer));
+      expect(Object.keys(zip.files).sort()).toEqual(["manifest.json", "site/files/hero.png", "site/site.md"]);
+    });
+
+    it("refuses another company", async () => {
+      const app = await createApp(board([otherCompanyId]));
+      const response = await request(app).get(`/api/companies/${companyId}/missions/${missionId}/deliverables.zip`);
+      expect(response.status).toBe(403);
+      expect(mockMissions.deliverablesArchive).not.toHaveBeenCalled();
+    });
   });
 });

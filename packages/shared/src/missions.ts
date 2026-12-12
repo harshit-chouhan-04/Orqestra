@@ -744,6 +744,28 @@ export interface MissionView extends MissionSummary {
   inputsHeldUntil: string | null;
   /** M5: the run whose billing paused the mission, while a person has not resumed it. */
   billingMismatch: MissionBillingMismatch | null;
+  /** M5: each deliverable of the brief and the outputs its producing tasks linked; null before launch. */
+  deliverables: MissionDeliverableView[] | null;
+}
+
+export type MissionDeliverableKind = (typeof MISSION_DELIVERABLE_KINDS)[number];
+
+/**
+ * M5 decision 9: an output a producing task linked to a deliverable: a document
+ * whose key is the deliverable key, or a work product whose metadata names it
+ * (a file when it names an attachment, otherwise a link).
+ */
+export type MissionDeliverableOutput =
+  | { type: "document"; issueId: string; key: string; title: string | null }
+  | { type: "link"; issueId: string; workProductId: string; title: string; url: string | null }
+  | { type: "file"; issueId: string; workProductId: string; title: string; attachmentId: string; filename: string | null; contentType: string | null };
+
+export interface MissionDeliverableView {
+  key: string;
+  title: string;
+  kind: MissionDeliverableKind;
+  required: boolean;
+  outputs: MissionDeliverableOutput[];
 }
 
 /** M5: what a run's cost events showed, against the class its estimate approved. */
@@ -823,6 +845,18 @@ export interface MissionRevisionContext {
  * current budget plus the revision's extra estimate (high bound), when known.
  * The budget is a total for the mission, spend so far included.
  */
+/** M5 decision 11: the API path of a mission's results download. */
+export function missionDeliverablesDownloadPath(mission: Pick<MissionView, "companyId" | "id">): string {
+  return `/api/companies/${mission.companyId}/missions/${mission.id}/deliverables.zip`;
+}
+
+/** M5: where a deliverable output opens: a link's URL, a file's download, or null for a document. */
+export function missionDeliverableOutputHref(output: MissionDeliverableOutput): string | null {
+  if (output.type === "link") return output.url;
+  if (output.type === "file") return `/api/attachments/${output.attachmentId}/content?download=true`;
+  return null;
+}
+
 /** M5 decision 8: where a role's model runs, as the board reads it. */
 export function missionModelSourceLabel(resolved: Pick<MissionResolvedModel, "connection">): string {
   return resolved.connection ? `your ${resolved.connection.name} connection` : "server key";

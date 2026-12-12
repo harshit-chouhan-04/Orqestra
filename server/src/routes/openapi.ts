@@ -8509,6 +8509,19 @@ registry.registerPath({
   responses: { 200: r.ok(), 401: r.unauthorized, 403: r.forbidden, 404: r.notFound },
 });
 
+registry.registerPath({
+  method: "get",
+  path: "/api/companies/{companyId}/missions/{missionId}/deliverables.zip",
+  tags: ["missions"],
+  summary: "Download a mission's deliverables",
+  description: `A zip with a folder per deliverable (its documents as Markdown, its files under files/) and manifest.json. Returns 409 before launch. ${MISSIONS_OFF}`,
+  request: { params: missionParams },
+  responses: {
+    200: { description: "The deliverables as a zip", content: { "application/zip": { schema: { type: "string", format: "binary" } } } },
+    401: r.unauthorized, 403: r.forbidden, 404: r.notFound, 409: r.conflict,
+  },
+});
+
 for (const [command, summary, schema] of [
   ["cancel", "Cancel a mission", cancelMissionSchema],
   ["retry", "Retry the mission's current phase", missionPhaseCommandSchema],

@@ -328,3 +328,78 @@ export async function readZipArchive(
 
   return { rootPath, files };
 }
+
+function writeUint16(target: Uint8Array, offset: number, value: number) {
+  target[offset] = value & 0xff;
+  target[offset + 1] = (value >>> 8) & 0xff;
+}
+
+function writeUint32(target: Uint8Array, offset: number, value: number) {
+  writeUint16(target, offset, value & 0xffff);
+  writeUint16(target, offset + 2, (value >>> 16) & 0xffff);
+}
+
+/**
+ * Writes a zip of STOREd (uncompressed) entries with UTF-8 names, in the given
+ * order. The same layout as the browser writer in ui/src/lib/zip.ts. Duplicate
+ * paths are refused; sizes stay under the 4 GiB zip32 limit.
+ */
+export function createStoredZipArchive(entries: Array<{ path: string; bytes: Uint8Array }>, date = new Date()): Uint8Array {
+  const encoder = new TextEncoder();
+  const year = Math.min(Math.max(date.getFullYear(), 1980), 2107);
+  const dosTime = (date.getHours() << 11) | (date.getMinutes() << 5) | Math.floor(date.getSeconds() / 2);
+  const dosDate = ((year - 1980) << 9) | ((date.getMonth() + 1) << 5) | date.getDate();
+  const seen = new Set<string>();
+  const local: Uint8Array[] = [];
+  const central: Uint8Array[] = [];
+  let offset = 0;
+  for (const entry of entries) {
+    const path = normalizeArchivePath(entry.path);
+    if (!path || seen.has(path)) throw new Error(`Invalid or duplicate zip path: ${entry.path}`);
+    seen.add(path);
+    const name = encoder.encode(path);
+    const checksum = crc32(entry.bytes) >>> 0;
+    const header = new Uint8Array(30 + name.length);
+    writeUint32(header, 0, LOCAL_FILE_SIGNATURE);
+    writeUint16(header, 4, 20);
+    writeUint16(header, 6, 0x0800);
+    writeUint16(header, 8, 0);
+    writeUint16(header, 10, dosTime);
+    writeUint16(header, 12, dosDate);
+    writeUint32(header, 14, checksum);
+    writeUint32(header, 18, entry.bytes.length);
+    writeUint32(header, 22, entry.bytes.length);
+    writeUint16(header, 26, name.length);
+    header.set(name, 30);
+    const record = new Uint8Array(46 + name.length);
+    writeUint32(record, 0, CENTRAL_DIRECTORY_SIGNATURE);
+    writeUint16(record, 4, 20);
+    writeUint16(record, 6, 20);
+    writeUint16(record, 8, 0x0800);
+    writeUint16(record, 12, dosTime);
+    writeUint16(record, 14, dosDate);
+    writeUint32(record, 16, checksum);
+    writeUint32(record, 20, entry.bytes.length);
+    writeUint32(record, 24, entry.bytes.length);
+    writeUint16(record, 28, name.length);
+    writeUint32(record, 42, offset);
+    record.set(name, 46);
+    local.push(header, entry.bytes);
+    central.push(record);
+    offset += header.length + entry.bytes.length;
+  }
+  const centralSize = central.reduce((sum, chunk) => sum + chunk.length, 0);
+  const end = new Uint8Array(22);
+  writeUint32(end, 0, EOCD_SIGNATURE);
+  writeUint16(end, 8, central.length);
+  writeUint16(end, 10, central.length);
+  writeUint32(end, 12, centralSize);
+  writeUint32(end, 16, offset);
+  const result = new Uint8Array(offset + centralSize + end.length);
+  let position = 0;
+  for (const chunk of [...local, ...central, end]) {
+    result.set(chunk, position);
+    position += chunk.length;
+  }
+  return result;
+}

@@ -772,13 +772,55 @@ describe("mission execution helpers (M2)", () => {
     const report = renderMissionReport({
       missionTitle: "Launch page", workforce: parsed.workforce, graph: parsed.graph, brief: brief(),
       nodes: parsed.graph.nodes.map((entry, index) => ({ nodeKey: entry.key, title: entry.title, kind: entry.kind, identifier: `M-${index + 1}`,
-        issueId: `issue-${index}`, status: "done", documents: entry.key === "build" ? [{ key: "notes", title: "Build notes" }] : [] })),
+        issueId: `issue-${index}`, status: "done" })),
+      deliverables: [{ key: "site", title: "Site", kind: "deployed_app", required: true, outputs: [
+        { type: "document", issueId: "issue-1", key: "site", title: "Site copy" },
+        { type: "link", issueId: "issue-1", workProductId: "w1", title: "Preview", url: "https://preview.example.test" },
+      ] }],
       execution: { budgetCents: 1_000, spentCents: "250.5", includesUnpricedUsage: true, accountingPending: false },
     });
-    expect(report).toContain("**Site** (deployed_app): M-2 (documents: Build notes)");
+    expect(report).toContain("**Site** (deployed_app), from M-2:");
+    expect(report).toContain("  - Site copy (document `site`)");
+    expect(report).toContain("  - [Preview](https://preview.example.test)");
     expect(report).toContain("M-3 checked M-2: done");
     expect(report).toContain("$2.51 of the $10.00 execution budget");
     expect(report).toContain("Some usage could not be priced");
+  });
+});
+
+describe("deliverables (M5)", () => {
+  it("tells a producing task how to link its outputs to the deliverable", () => {
+    const { workforce, graph } = validPlan();
+    const parsed = validateMissionPlan(workforce, graph, planContext());
+    if (!parsed.ok) throw new Error("fixture invalid");
+    const build = parsed.graph.nodes.find((entry) => entry.key === "build")!;
+    const description = nodeIssueDescription({ missionTitle: "Launch page", node: build, brief: brief(), role: null });
+    expect(description).toContain("## How to hand in");
+    expect(description).toContain("a document with the key `site`");
+    expect(description).toContain('`"deliverableKey": "site"`');
+    const plan = parsed.graph.nodes.find((entry) => entry.producesDeliverableKeys.length === 0)!;
+    expect(nodeIssueDescription({ missionTitle: "Launch page", node: plan, brief: brief(), role: null })).not.toContain("How to hand in");
+  });
+
+  it("lists a required deliverable with no output as missing, and an optional one as not produced", () => {
+    const { workforce, graph } = validPlan();
+    const parsed = validateMissionPlan(workforce, graph, planContext());
+    if (!parsed.ok) throw new Error("fixture invalid");
+    const report = renderMissionReport({
+      missionTitle: "Launch page", workforce: parsed.workforce, graph: parsed.graph,
+      brief: brief({ deliverables: [
+        { key: "site", title: "Site", kind: "deployed_app", description: "The page", required: true },
+        { key: "notes", title: "Notes", kind: "document", description: "Notes", required: false },
+      ] }),
+      nodes: [],
+      deliverables: [
+        { key: "site", title: "Site", kind: "deployed_app", required: true, outputs: [] },
+        { key: "notes", title: "Notes", kind: "document", required: false, outputs: [] },
+      ],
+      execution: { budgetCents: 1_000, spentCents: "0", includesUnpricedUsage: false, accountingPending: false },
+    });
+    expect(report).toContain("**Site** (deployed_app): missing. No task linked an output to it.");
+    expect(report).toContain("**Notes** (document): not produced.");
   });
 });
 

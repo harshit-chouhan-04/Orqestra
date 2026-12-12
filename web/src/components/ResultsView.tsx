@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { AlertTriangle, ArrowRight, CheckCircle2, Copy, Download, ExternalLink, FileText, MessageSquarePlus, ShieldCheck } from "lucide-react";
-import type { CompanyArtifact, MissionBrief, MissionView } from "@paperclipai/shared";
+import type { CompanyArtifact, MissionBrief, MissionDeliverableOutput, MissionView } from "@paperclipai/shared";
+import { missionDeliverableOutputHref, missionDeliverablesDownloadPath } from "@paperclipai/shared";
 import { artifactsApi } from "../api/artifacts";
 import { queryKeys } from "../lib/queryKeys";
 import { copyTextToClipboard } from "../lib/clipboard";
@@ -87,6 +88,27 @@ function DeliverableFiles({ mission }: { mission: MissionView }) {
   return <ul className="divide-y divide-orq-border rounded-xl border border-orq-border bg-orq-raised">{files.map((file) => <FileRow key={file.id} artifact={file} />)}</ul>;
 }
 
+/** M5: the outputs a step linked to one deliverable. */
+export function DeliverableOutputs({ outputs }: { outputs: MissionDeliverableOutput[] }) {
+  if (!outputs.length) return null;
+  return (
+    <ul className="space-y-1 text-sm">
+      {outputs.map((output) => {
+        const href = missionDeliverableOutputHref(output);
+        const label = output.type === "document" ? `${output.title ?? output.key} (document)` : output.title;
+        return (
+          <li key={output.type === "document" ? `${output.issueId}:${output.key}` : output.workProductId} className="flex items-center gap-1.5 text-orq-ink">
+            {output.type === "file" ? <Download className="size-4 shrink-0" aria-hidden="true" />
+              : output.type === "link" ? <ExternalLink className="size-4 shrink-0" aria-hidden="true" />
+                : <FileText className="size-4 shrink-0" aria-hidden="true" />}
+            {href ? <a className="underline" href={href} {...(output.type === "file" ? { download: true } : { target: "_blank", rel: "noreferrer" })}>{label}</a> : label}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
 /**
  * The results of a request: summary, files, what was and wasn't done, limits
  * and cost. Every claim comes from the plan and real step statuses.
@@ -145,6 +167,11 @@ export function ResultsView({ mission, brief, plan, report }: { mission: Mission
       </section>
 
       <Section title="Files">
+        {mission.deliverables?.some((deliverable) => deliverable.outputs.length) ? (
+          <Button asChild variant="outline" className="min-h-11">
+            <a href={missionDeliverablesDownloadPath(mission)} download><Download aria-hidden="true" />Download all results</a>
+          </Button>
+        ) : null}
         <DeliverableFiles mission={mission} />
       </Section>
 
@@ -157,6 +184,7 @@ export function ResultsView({ mission, brief, plan, report }: { mission: Mission
                 <div className="space-y-1">
                   <p className="text-base font-medium text-orq-ink">{entry.title}</p>
                   <p className="text-sm text-orq-ink-muted">{entry.description}</p>
+                  <DeliverableOutputs outputs={mission.deliverables?.find((deliverable) => deliverable.key === entry.key)?.outputs ?? []} />
                   {entry.checkedBy.length ? (
                     <p className="flex items-center gap-1.5 text-sm text-orq-success">
                       <ShieldCheck className="size-4" aria-hidden="true" />Checked by {entry.checkedBy.join(", ")}

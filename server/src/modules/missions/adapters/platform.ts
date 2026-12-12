@@ -9,6 +9,7 @@ import {
   documents,
   heartbeatRuns,
   issueAttachments,
+  issueWorkProducts,
   issueComments,
   issueDocuments,
   issueRelations,
@@ -447,6 +448,50 @@ function bindPorts(db: Db, publications: ActivityPublication[] | undefined): Mis
         .from(issueDocuments).innerJoin(documents, eq(documents.id, issueDocuments.documentId))
         .where(and(eq(issueDocuments.companyId, companyId), inArray(issueDocuments.issueId, issueIds)));
       for (const row of rows) result.set(row.issueId, [...(result.get(row.issueId) ?? []), { key: row.key, title: row.title }]);
+      return result;
+    },
+    async deliverableOutputs(companyId, issueIds, keys, options) {
+      if (!issueIds.length || !keys.length) return { documents: [], workProducts: [] };
+      const documentRows = await db.select({
+        issueId: issueDocuments.issueId, key: issueDocuments.key, title: documents.title,
+        body: options?.bodies ? documents.latestBody : sql<string | null>`null`,
+      }).from(issueDocuments).innerJoin(documents, eq(documents.id, issueDocuments.documentId))
+        .where(and(eq(issueDocuments.companyId, companyId), inArray(issueDocuments.issueId, issueIds), inArray(issueDocuments.key, keys)))
+        .orderBy(issueDocuments.issueId, issueDocuments.key);
+      const deliverableKey = sql<string>`${issueWorkProducts.metadata} ->> 'deliverableKey'`;
+      const productRows = await db.select({
+        issueId: issueWorkProducts.issueId, id: issueWorkProducts.id, title: issueWorkProducts.title, url: issueWorkProducts.url, deliverableKey,
+        attachmentId: issueAttachments.id, filename: assets.originalFilename, contentType: assets.contentType,
+      }).from(issueWorkProducts)
+        // A file is linked through an attachment of the same task (S23).
+        .leftJoin(issueAttachments, and(
+          sql`${issueAttachments.id}::text = ${issueWorkProducts.metadata} ->> 'attachmentId'`,
+          eq(issueAttachments.issueId, issueWorkProducts.issueId),
+          eq(issueAttachments.companyId, issueWorkProducts.companyId),
+        ))
+        .leftJoin(assets, eq(assets.id, issueAttachments.assetId))
+        .where(and(eq(issueWorkProducts.companyId, companyId), inArray(issueWorkProducts.issueId, issueIds), inArray(deliverableKey, keys)))
+        .orderBy(issueWorkProducts.createdAt, issueWorkProducts.id);
+      return {
+        documents: documentRows.map((row) => ({ issueId: row.issueId, key: row.key, title: row.title, ...(row.body !== null ? { body: row.body } : {}) })),
+        workProducts: productRows.map((row) => ({
+          issueId: row.issueId, id: row.id, title: row.title, url: row.url, deliverableKey: row.deliverableKey,
+          attachment: row.attachmentId ? { id: row.attachmentId, filename: row.filename, contentType: row.contentType } : null,
+        })),
+      };
+    },
+    async missionNodeOfIssue(companyId, issueId) {
+      const [row] = await db.select({ missionId: missionNodes.missionId, nodeKey: missionNodes.nodeKey }).from(missionNodes)
+        .where(and(eq(missionNodes.companyId, companyId), eq(missionNodes.issueId, issueId))).limit(1);
+      return row ?? null;
+    },
+    async attachmentObjects(companyId, attachmentIds) {
+      const result = new Map<string, { companyId: string; objectKey: string }>();
+      if (!attachmentIds.length) return result;
+      const rows = await db.select({ id: issueAttachments.id, objectKey: assets.objectKey }).from(issueAttachments)
+        .innerJoin(assets, eq(assets.id, issueAttachments.assetId))
+        .where(and(eq(issueAttachments.companyId, companyId), inArray(issueAttachments.id, attachmentIds)));
+      for (const row of rows) result.set(row.id, { companyId, objectKey: row.objectKey });
       return result;
     },
     async setIssueStatus(companyId, id, status) {

@@ -833,7 +833,7 @@ export async function createApp(
   api.use(billingRoutes(db));
   api.use(instanceWorkspaceRoutes(db));
   api.use(builtInAgentRoutes(db));
-  api.use(missionRoutes(db));
+  api.use(missionRoutes(db, opts.storageService));
   api.use(summarySlotRoutes(db));
   api.use(statusCardRoutes(db));
   api.use(teamsCatalogRoutes(db));

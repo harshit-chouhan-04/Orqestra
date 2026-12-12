@@ -1,5 +1,6 @@
 import type {
   MissionBrief,
+  MissionDeliverableView,
   MissionGraph,
   MissionGraphNode,
   MissionRole,
@@ -55,6 +56,16 @@ export function nodeIssueDescription(input: { missionTitle: string; node: Missio
   if (deliverables.length) {
     lines.push("## Deliverables", "");
     for (const deliverable of deliverables) lines.push(`- **${deliverable.title}** (${deliverable.kind}): ${deliverable.description}`);
+    lines.push("");
+    // M5 decision 9: outputs name their deliverable, so the results group them.
+    lines.push("## How to hand in", "");
+    for (const deliverable of deliverables) {
+      lines.push(
+        `- **${deliverable.title}:** write a document with the key \`${deliverable.key}\` on this task, or record a work product`
+          + ` (a link, or a file you attached) with \`"deliverableKey": "${deliverable.key}"\` in its metadata.`
+          + " For a file, also put the attachment's id in `attachmentId`.",
+      );
+    }
     lines.push("");
   }
   if (criteria.length) {
@@ -169,7 +180,6 @@ export interface ReportNode {
   identifier: string | null;
   issueId: string;
   status: string;
-  documents: Array<{ key: string; title: string | null }>;
 }
 
 /** The `report` document written on the root task when every node is done. */
@@ -179,6 +189,8 @@ export function renderMissionReport(input: {
   graph: MissionGraph;
   brief: MissionBrief | null;
   nodes: ReportNode[];
+  /** M5 decision 10: each deliverable with the outputs its producing tasks linked. */
+  deliverables: MissionDeliverableView[];
   execution: { budgetCents: number; spentCents: string; includesUnpricedUsage: boolean; accountingPending: boolean };
 }): string {
   const byKey = new Map(input.nodes.map((node) => [node.nodeKey, node]));
@@ -186,16 +198,19 @@ export function renderMissionReport(input: {
   const lines = [`# Mission report: ${input.missionTitle}`, "", "Every task of the approved plan is done.", ""];
 
   lines.push("## Deliverables", "");
-  const deliverables = input.brief?.deliverables ?? [];
-  if (!deliverables.length) lines.push("- No deliverables were listed in the brief.");
-  for (const deliverable of deliverables) {
+  if (!input.deliverables.length) lines.push("- No deliverables were listed in the brief.");
+  for (const deliverable of input.deliverables) {
     const producers = input.graph.nodes.filter((node) => node.producesDeliverableKeys.includes(deliverable.key));
-    const sources = producers.map((node) => {
-      const done = byKey.get(node.key);
-      const documents = done?.documents.length ? ` (documents: ${done.documents.map((document) => document.title ?? document.key).join(", ")})` : "";
-      return `${link(done)}${documents}`;
-    });
-    lines.push(`- **${deliverable.title}** (${deliverable.kind}): ${sources.length ? sources.join("; ") : "no task produced it"}`);
+    if (!deliverable.outputs.length) {
+      lines.push(`- **${deliverable.title}** (${deliverable.kind}): ${deliverable.required ? "missing. No task linked an output to it." : "not produced."}`);
+      continue;
+    }
+    lines.push(`- **${deliverable.title}** (${deliverable.kind}), from ${producers.map((node) => link(byKey.get(node.key))).join(", ")}:`);
+    for (const output of deliverable.outputs) {
+      if (output.type === "document") lines.push(`  - ${output.title ?? output.key} (document \`${output.key}\`)`);
+      else if (output.type === "file") lines.push(`  - ${output.title} (file ${output.filename ?? "attached"})`);
+      else lines.push(`  - ${output.url ? `[${output.title}](${output.url})` : output.title}`);
+    }
   }
   lines.push("");
 

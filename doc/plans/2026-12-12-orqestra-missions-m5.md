@@ -261,6 +261,17 @@ Run on 2026-12-12 on branch `orqestra/missions-m5-plan`:
     keeps that agent as the source of its environment.
   - The resolved model carries `connection` (`connectionId`, `name`,
     `provider`), and `missionModelSourceLabel` in shared words it for both UIs.
+- **Slice 4, deliverables.** Deviations from decisions 9–11:
+  - The refusal lives in the issue routes (document PUT, work product POST and
+    PATCH) and asks the missions module only for tasks whose origin is
+    `mission_node`, so other tasks pay no lookup.
+  - A work product names a file through `metadata.attachmentId`, an attachment
+    of the same task; any other work product is a link.
+  - The download reads every object into memory and writes a STOREd zip
+    (`createStoredZipArchive` in `@paperclipai/shared/portability-zip`). A
+    mission's results are small; streaming can come later if they are not.
+  - The report no longer lists each task's documents under a deliverable, only
+    the outputs linked to it.
 
 ## Slices
 

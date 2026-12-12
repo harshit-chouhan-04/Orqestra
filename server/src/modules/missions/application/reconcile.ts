@@ -13,6 +13,7 @@ import {
 import { blockingAmbiguities } from "../domain/brief-rules.js";
 import { decideMission, type MissionDecision, type MissionFacts } from "../domain/state-machine.js";
 import { observedBillingContradicts } from "../domain/spending-class.js";
+import { missionDeliverables } from "./deliverables.js";
 import { stepIssueDescription, stepIssueTitle } from "../domain/step-instructions.js";
 import { nodeBlockerKeys, nodeIssueDescription, nodeIssueTitle, renderMissionReport } from "../domain/execution.js";
 import { strategistRequirements } from "../domain/strategist-guards.js";
@@ -526,9 +527,8 @@ async function writeReport(ports: MissionPorts, mission: MissionRecord): Promise
   const plan = await approvedPlan(ports, mission);
   if (!plan) return;
   const nodes = await ports.listMissionNodes(mission.companyId, mission.id);
-  const issueIds = nodes.flatMap((node) => node.issueId ? [node.issueId] : []);
-  const [documents, spend] = await Promise.all([
-    ports.issueDocuments(mission.companyId, issueIds),
+  const [deliverables, spend] = await Promise.all([
+    missionDeliverables(ports, mission),
     ports.missionSpend(mission, null),
   ]);
   const body = renderMissionReport({
@@ -543,8 +543,8 @@ async function writeReport(ports: MissionPorts, mission: MissionRecord): Promise
       identifier: node.identifier,
       issueId: node.issueId ?? "",
       status: node.status ?? "missing",
-      documents: node.issueId ? documents.get(node.issueId) ?? [] : [],
     })),
+    deliverables: deliverables ?? [],
     execution: {
       budgetCents: mission.executionBudgetCents ?? 0,
       spentCents: executionSpentCents(spend.spentCents, mission.launchSpendBaselineCents),
