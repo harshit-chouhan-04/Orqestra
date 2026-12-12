@@ -150,6 +150,8 @@ export interface AgentStaffingFacts {
   /** Null when work can be assigned to the agent, else the reason it cannot. */
   unassignableReason: string | null;
   spendingClass: MissionSpendingClass;
+  /** M6 decision 5 (S33): `rejected` when the board declined this agent's hire. */
+  lifecycleState?: string;
 }
 
 export interface MissionHireInput {

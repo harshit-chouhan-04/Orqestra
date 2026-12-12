@@ -13,6 +13,8 @@ export type CreateApproval = z.infer<typeof createApprovalSchema>;
 
 export const resolveApprovalSchema = z.object({
   decisionNote: multilineTextSchema.optional().nullable(),
+  /** M6: for a `hire_agents` approval, a decision per agent id; agents it leaves out follow the approval. */
+  decisions: z.record(z.string().uuid(), z.enum(["approved", "declined"])).optional().nullable(),
 });
 
 export type ResolveApproval = z.infer<typeof resolveApprovalSchema>;

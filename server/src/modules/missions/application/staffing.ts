@@ -243,5 +243,10 @@ async function settleApproval(ports: MissionPorts, mission: MissionRecord, row: 
     await ports.updateMissionRole(row.id, "awaiting_approval", { status: "failed", failureCode: "role_agent_unavailable" }, now);
     return;
   }
+  // M6 decision 5 (S33): a team approval may decline this agent while approving the rest.
+  if (agent.lifecycleState === "rejected") {
+    await ports.updateMissionRole(row.id, "awaiting_approval", { status: "failed", failureCode: "role_hire_rejected" }, now);
+    return;
+  }
   if (agent.unassignableReason === null) await ports.updateMissionRole(row.id, "awaiting_approval", { status: "ready" }, now);
 }

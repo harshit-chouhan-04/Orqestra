@@ -4,6 +4,7 @@ import { MarkdownBody } from "./MarkdownBody";
 import { formatCents } from "../lib/utils";
 import { ANALYTICS_MASK_CLASS } from "@/lib/analytics/privacy";
 import { cn } from "@/lib/utils";
+import { Checkbox } from "@/components/ui/checkbox";
 
 export const typeLabel: Record<string, string> = {
   hire_agent: "Hire Agent",
@@ -125,20 +126,39 @@ export function teamAgents(payload?: Record<string, unknown> | null): Array<Reco
   return Array.isArray(list) ? list.filter((entry): entry is Record<string, unknown> => !!entry && typeof entry === "object") : [];
 }
 
-/** M4: one approval for a mission's new team. Approving creates every agent; rejecting declines them all. */
-export function HireTeamPayload({ payload }: { payload: Record<string, unknown> }) {
+/** Agent ids the board unticked on a pending team approval (M6), and how to tick one again. */
+export interface TeamSelection {
+  declined: ReadonlySet<string>;
+  toggle: (agentId: string) => void;
+}
+
+/**
+ * M4: one approval for a mission's new team. Approving hires every agent;
+ * rejecting declines them all. M6: with a selection, each agent can be
+ * unticked, and approving declines only those.
+ */
+export function HireTeamPayload({ payload, selection }: { payload: Record<string, unknown>; selection?: TeamSelection }) {
   const members = teamAgents(payload);
   const missionId = typeof payload.missionId === "string" ? payload.missionId : null;
   return (
     <div className="mt-3 space-y-3 text-sm">
       <p className="text-muted-foreground">
-        Approving hires all {members.length} {members.length === 1 ? "agent" : "agents"}, each with its monthly limit. Rejecting declines them all.
+        {selection
+          ? <>Approving hires the ticked agents, each with its monthly limit, and declines the others. Rejecting declines them all.</>
+          : <>Approving hires all {members.length} {members.length === 1 ? "agent" : "agents"}, each with its monthly limit. Rejecting declines them all.</>}
         {missionId ? <> For <Link to={`/missions/${missionId}`} className="underline underline-offset-4">the mission</Link>.</> : null}
       </p>
       <ul className="divide-y divide-border rounded-md border border-border">
         {members.map((member, index) => (
           <li key={typeof member.agentId === "string" ? member.agentId : index} className="space-y-1 px-3 py-2">
             <div className="flex flex-wrap items-center gap-2">
+              {selection && typeof member.agentId === "string" ? (
+                <Checkbox
+                  aria-label={`Hire ${String(member.name ?? "this agent")}`}
+                  checked={!selection.declined.has(member.agentId)}
+                  onCheckedChange={() => selection.toggle(member.agentId as string)}
+                />
+              ) : null}
               <span className="font-medium">{String(member.name ?? "New agent")}</span>
               {!!member.adapterType && <span className="font-mono text-xs bg-muted px-1.5 py-0.5 rounded">{String(member.adapterType)}</span>}
               {typeof member.budgetMonthlyCents === "number" && member.budgetMonthlyCents > 0
@@ -286,13 +306,16 @@ export function ApprovalPayloadRenderer({
   type,
   payload,
   hidePrimaryTitle = false,
+  teamSelection,
 }: {
   type: string;
   payload: Record<string, unknown>;
   hidePrimaryTitle?: boolean;
+  /** M6: lets the board decline single agents of a pending team approval. */
+  teamSelection?: TeamSelection;
 }) {
   if (type === "hire_agent") return <HireAgentPayload payload={payload} />;
-  if (type === "hire_agents") return <HireTeamPayload payload={payload} />;
+  if (type === "hire_agents") return <HireTeamPayload payload={payload} selection={teamSelection} />;
   if (type === "budget_override_required") return <BudgetOverridePayload payload={payload} />;
   if (type === "request_board_approval") {
     return <BoardApprovalPayload payload={payload} hideTitle={hidePrimaryTitle} />;

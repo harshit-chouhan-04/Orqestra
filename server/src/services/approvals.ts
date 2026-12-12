@@ -191,14 +191,16 @@ export function approvalService(db: Db) {
     return result;
   }
 
-  async function decide(id: string, status: "approved" | "rejected", userId: string, note?: string | null) {
+  async function decide(id: string, status: "approved" | "rejected", userId: string, note?: string | null,
+    decisions?: Record<string, "approved" | "declined"> | null) {
     const approval = await getExistingApproval(id);
+    if (decisions && approval.type !== TEAM_HIRE_APPROVAL_TYPE) throw unprocessable("A decision per agent applies only to a team hire approval");
     if (approval.type === "hire_agent") {
       const result = await decideHire({ approvalId: id }, status, userId, note);
       return { approval: result!.approval!, applied: result!.applied };
     }
     if (approval.type === TEAM_HIRE_APPROVAL_TYPE) {
-      const result = await createAgentLifecycle(db).decideTeamHire(id, status, userId, note);
+      const result = await createAgentLifecycle(db).decideTeamHire(id, status, userId, note, decisions);
       for (const agentId of result.hireApprovedAgentIds) {
         void notifyHireApproved(db, { companyId: result.approval.companyId, agentId, source: "approval", sourceId: result.approval.id,
           approvedAt: result.approval.decidedAt ?? new Date() }).catch(() => {});
@@ -210,7 +212,8 @@ export function approvalService(db: Db) {
   return { ...records,
     approveHire: (agentId: string, userId: string, note?: string | null) => decideHire(agentId, "approved", userId, note),
     rejectHire: (agentId: string, userId: string, note?: string | null) => decideHire(agentId, "rejected", userId, note),
-    approve: (id: string, userId: string, note?: string | null) => decide(id, "approved", userId, note),
+    approve: (id: string, userId: string, note?: string | null, decisions?: Record<string, "approved" | "declined"> | null) =>
+      decide(id, "approved", userId, note, decisions),
     reject: (id: string, userId: string, note?: string | null) => decide(id, "rejected", userId, note),
   };
 }

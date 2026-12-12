@@ -23,7 +23,7 @@ export const MISSION_STAFFING_RECHECK_MS = 15 * 60_000;
 
 /** What the reconciler read about a launched mission (M2). */
 export interface MissionExecutionFacts {
-  roles: Array<{ roleKey: string; status: MissionRoleStaffingStatus; failureCode: string | null }>;
+  roles: Array<{ roleKey: string; status: MissionRoleStaffingStatus; failureCode: string | null; mode?: "reuse" | "hire" }>;
   nodes: Array<{
     nodeKey: string;
     kind: MissionNodeKind;
@@ -106,6 +106,8 @@ export interface MissionFacts {
   billingContradiction?: boolean;
   /** M6 decision 1: a staffed role's agent was edited into another spending class. */
   agentChanged?: boolean;
+  /** M6 decision 5: the mission may revise its plan once more (replanCount is under the limit). */
+  replansLeft?: boolean;
   budget: { spentCents: number; reservationCents: number; planningBudgetCents: number; hardStop: boolean };
   /** The open or most recent mission interaction for the current phase. */
   interaction: null | {
@@ -138,7 +140,9 @@ export type MissionEffect =
 export interface MissionDecision {
   /** Unchanged when `to` equals the current phase. */
   to: MissionPhase;
-  code: MissionStopCode | "step_retry" | "plan_rejected" | "approval_reissued" | null;
+  code: MissionStopCode | "step_retry" | "plan_rejected" | "approval_reissued" | "roles_declined" | null;
+  /** M6 decision 5: with `roles_declined`, the roles the board declined. */
+  declinedRoleKeys?: string[];
   resumePhase: MissionResumePhase | null;
   effects: MissionEffect[];
   counters: Partial<Record<"stepAttempts" | "proposalRejections" | "planRejections" | "clarificationRounds" | "overCapReplans", number>>;
@@ -270,7 +274,13 @@ const isStopCode = (code: string | null): code is MissionStopCode => (MISSION_ST
 function decideStaffing(facts: MissionFacts, now: Date): MissionDecision {
   const execution = facts.execution;
   if (!execution) return stay(facts);
-  const failed = execution.roles.find((role) => role.status === "failed");
+  const failedRoles = execution.roles.filter((role) => role.status === "failed");
+  const failed = failedRoles.find((role) => role.failureCode !== "role_hire_rejected") ?? failedRoles[0];
+  // M6 decision 5: when the board declined only some hires, the plan is revised to staff that work another way.
+  if (failed && failedRoles.every((role) => role.failureCode === "role_hire_rejected")
+    && execution.roles.some((role) => role.status !== "failed" && role.mode === "hire") && facts.replansLeft) {
+    return { ...startStep(facts, now, "replanning", false, { code: "roles_declined" }), declinedRoleKeys: failedRoles.map((role) => role.roleKey) };
+  }
   if (failed) return stop(facts, "blocked", isStopCode(failed.failureCode) ? failed.failureCode : "role_hire_failed", "staffing");
   if (execution.roles.every((role) => role.status === "ready")) {
     // Tasks are created only once every role can be assigned work.

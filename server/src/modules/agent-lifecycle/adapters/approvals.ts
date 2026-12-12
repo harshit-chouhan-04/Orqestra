@@ -110,10 +110,14 @@ export function hireApprovalService(db: Db, effects: LifecycleEffects) {
    * M4: decides a `hire_agents` approval. Under one company lock and one
    * transaction it resolves the approval and, for every listed agent of this
    * company that is still pending, does what a `hire_agent` decision does:
-   * activate it with its monthly budget, or reject it. All or nothing: the
-   * board approves or declines the whole team.
+   * activate it with its monthly budget, or reject it. M6 decision 5: an
+   * approval may carry a decision per agent; an agent it declines is rejected
+   * while the rest are activated. Without it, the decision covers every agent.
    */
-  async function decideTeam(approvalId: string, status: "approved" | "rejected", userId: string, note?: string | null): Promise<TeamDecisionResult> {
+  async function decideTeam(
+    approvalId: string, status: "approved" | "rejected", userId: string, note?: string | null,
+    decisions?: Record<string, "approved" | "declined"> | null,
+  ): Promise<TeamDecisionResult> {
     const initial = await getExistingApproval(approvalId);
     if (initial.type !== TEAM_HIRE_APPROVAL_TYPE) throw unprocessable("Expected a team hire approval");
     const companyId = initial.companyId;
@@ -125,7 +129,7 @@ export function hireApprovalService(db: Db, effects: LifecycleEffects) {
       for (const entry of teamHireEntries(approval.payload)) {
         const agent = await records.getById(entry.agentId);
         if (!agent || agent.companyId !== companyId) continue;
-        if (status === "rejected") {
+        if (status === "rejected" || decisions?.[entry.agentId] === "declined") {
           await records.rejectPendingHire(entry.agentId);
           continue;
         }

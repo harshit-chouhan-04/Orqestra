@@ -469,7 +469,10 @@ export function approvalRoutes(
     const decidedByUserId = req.actor.userId ?? "board";
     // Who the card was for, read before the decision (PAP-749 plan §6).
     const handledFor = await approvalHandledFor(id, req.actor.userId);
-    const { approval, applied } = await svc.approve(id, decidedByUserId, req.body.decisionNote);
+    // M6: a decision per agent of a team approval is passed only when the request carries one.
+    const { approval, applied } = req.body.decisions
+      ? await svc.approve(id, decidedByUserId, req.body.decisionNote, req.body.decisions)
+      : await svc.approve(id, decidedByUserId, req.body.decisionNote);
 
     if (applied) {
       const linkedIssues = await issueApprovalsSvc.listIssuesForApproval(approval.id);

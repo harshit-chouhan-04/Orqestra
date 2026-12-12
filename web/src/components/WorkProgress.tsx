@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, Circle, CircleDashed, Loader2, XCircle } from "lucide-react";
 import type { MissionTeamRoleView, MissionView } from "@paperclipai/shared";
@@ -7,6 +8,7 @@ import { queryKeys } from "../lib/queryKeys";
 import { stepCounts, stepStatusLabel, TEAM_MEMBER_STATUS_LABEL } from "../lib/status";
 import { creditsUsedText } from "../lib/credits";
 import { Button } from "@paperclipai/ui-kit/button";
+import { Checkbox } from "@paperclipai/ui-kit/checkbox";
 
 function StepIcon({ status }: { status: string | null }) {
   if (status === "done") return <CheckCircle2 className="size-5 text-orq-success" aria-hidden="true" />;
@@ -62,13 +64,17 @@ function errorText(error: unknown): string {
 
 /**
  * M4: the one OK the new team needs. Every role hired in a staffing pass waits
- * on the same approval, so approving or declining here decides the whole team.
+ * on the same approval. M6: each member can be unticked; approving then
+ * declines only those, and the plan is revised to do their work another way.
  */
 function TeamDecision({ mission, approvalId, members }: { mission: MissionView; approvalId: string; members: MissionTeamRoleView[] }) {
   const queryClient = useQueryClient();
+  const [left, setLeft] = useState<ReadonlySet<string>>(() => new Set());
+  const keptCount = members.length - left.size;
   const decide = useMutation({
     mutationFn: (approve: boolean) => (approve
-      ? approvalsApi.approve(approvalId)
+      ? approvalsApi.approve(approvalId, undefined,
+        left.size ? Object.fromEntries([...left].map((agentId) => [agentId, "declined" as const])) : undefined)
       : approvalsApi.reject(approvalId, "Declined from the request page")),
     onSettled: () => {
       queryClient.invalidateQueries({ queryKey: queryKeys.missions.detail(mission.companyId, mission.id) });
@@ -86,11 +92,35 @@ function TeamDecision({ mission, approvalId, members }: { mission: MissionView; 
           Declining stops the request; you can then ask for changes.
         </p>
       </div>
+      {members.length > 1 && !decide.isSuccess ? (
+        <ul className="space-y-2">
+          {members.map((role) => role.agentId ? (
+            <li key={role.roleKey}>
+              <label className="flex min-h-11 items-center gap-3 text-sm text-orq-ink">
+                <Checkbox
+                  checked={!left.has(role.agentId)}
+                  onCheckedChange={() => setLeft((current) => {
+                    const next = new Set(current);
+                    if (next.has(role.agentId!)) next.delete(role.agentId!); else next.add(role.agentId!);
+                    return next;
+                  })}
+                />
+                <span>{role.agentName ?? role.title}</span>
+              </label>
+            </li>
+          ) : null)}
+        </ul>
+      ) : null}
+      {left.size && keptCount > 0 && !decide.isSuccess ? (
+        <p className="text-sm text-orq-ink-muted">The ones you untick are not hired. Your plan is then revised to do their work another way.</p>
+      ) : null}
       {decide.isSuccess ? (
         <p className="text-sm text-orq-ink-muted">{decide.variables ? "Approved. Your team will be ready shortly." : "Declined."}</p>
       ) : (
         <div className="flex flex-wrap gap-2">
-          <Button size="sm" variant="orq" className="min-h-11" disabled={decide.isPending} onClick={() => decide.mutate(true)}>Approve the team</Button>
+          <Button size="sm" variant="orq" className="min-h-11" disabled={decide.isPending || keptCount === 0} onClick={() => decide.mutate(true)}>
+            {left.size ? `Approve ${keptCount} of ${members.length}` : "Approve the team"}
+          </Button>
           <Button size="sm" variant="outline" className="min-h-11" disabled={decide.isPending} onClick={() => decide.mutate(false)}>Decline</Button>
         </div>
       )}

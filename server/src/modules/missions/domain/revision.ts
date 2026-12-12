@@ -41,6 +41,8 @@ export interface RevisionRules {
   frozenNodes: readonly MissionGraphNode[];
   /** Roles of the running plan that are already staffed. */
   staffedRoles: readonly MissionRole[];
+  /** M6 decision 5: roles whose hire the board declined; a revision staffs their work another way. */
+  declinedRoleKeys?: readonly string[];
 }
 
 /**
@@ -68,6 +70,13 @@ export function revisionIssues(workforce: MissionWorkforceProposal, graph: Missi
     if (next.role.kind !== staffed.kind || !sameStaffing) {
       issues.push({ code: "F2", path: `workforce.roles[${next.index}]`,
         message: `Role "${staffed.roleKey}" is already staffed, so its kind and staffing stay as they are` });
+    }
+  }
+  for (const roleKey of rules.declinedRoleKeys ?? []) {
+    const next = roles.get(roleKey);
+    if (next) {
+      issues.push({ code: "F3", path: `workforce.roles[${next.index}]`,
+        message: `The board declined the hire for role "${roleKey}", so the revision gives its work to another role, a new role key, or drops it` });
     }
   }
   return issues;

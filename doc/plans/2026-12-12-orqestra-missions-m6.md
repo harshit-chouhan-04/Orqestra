@@ -263,6 +263,14 @@ seven tests pass on the M5 code.
     clears that pause once nothing else is left to accept.
   - Migration 0544 adds `mission_roles.skills`. Hires before M6 have an
     empty list, so a change never removes their skills.
+- **Slice 4, part of a team.** Deviations from decision 5:
+  - A new rule `F3` refuses a revision that keeps a declined role's key.
+    Without it, a revision could keep the key, and the failed role row
+    would block staffing again.
+  - "Every agent declined" counts hired roles only: a mission whose reused
+    roles remain, but whose hires were all declined, stops as in M4.
+  - With no replan left, a partly declined team stops with
+    `role_hire_rejected` instead of revising.
 
 ## Slices
 

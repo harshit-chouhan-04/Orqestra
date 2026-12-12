@@ -718,6 +718,12 @@ describe("plan revisions (M3)", () => {
     expect(result.ok ? [] : result.issues).toEqual([expect.objectContaining({ code: "F2", path: "workforce.roles[1]" })]);
   });
 
+  it("rejects a revision that keeps a role whose hire the board declined (F3, M6)", () => {
+    const next = validPlan();
+    const result = validateMissionPlan(next.workforce, next.graph, { ...planContext(), revision: { frozenNodes: [], staffedRoles: [], declinedRoleKeys: ["dev"] } });
+    expect(result.ok ? [] : result.issues).toEqual([expect.objectContaining({ code: "F3", path: "workforce.roles[1]" })]);
+  });
+
   it("lists kept, changed, removed and added nodes, and new and dropped roles", () => {
     const plan = running();
     const next = validPlan();

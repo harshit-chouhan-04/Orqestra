@@ -863,7 +863,8 @@ function bindPorts(db: Db, publications: ActivityPublication[] | undefined): Mis
         unassignableReason = typeof details?.reason === "string" ? details.reason : "unassignable";
       }
       const adapterConfig = (agent.adapterConfig ?? {}) as Record<string, unknown>;
-      return { id: agent.id, name: agent.name, status: agent.status, unassignableReason, spendingClass: spendingClassOf(agent.adapterType, adapterConfig, agent.runtimeConfig) };
+      return { id: agent.id, name: agent.name, status: agent.status, unassignableReason, lifecycleState: agent.lifecycleState,
+        spendingClass: spendingClassOf(agent.adapterType, adapterConfig, agent.runtimeConfig) };
     },
     async findMissionAgent(companyId, missionId, roleKey) {
       const [agent] = await db.select({ id: agents.id, status: agents.status }).from(agents).where(and(

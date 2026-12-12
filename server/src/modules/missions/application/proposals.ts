@@ -12,7 +12,7 @@ import { resolveModelForRole } from "../domain/model-resolver.js";
 import { validateMissionPlan } from "../domain/plan-validator.js";
 import { isFrozen, type RevisionRules } from "../domain/revision.js";
 import { canonicalJson, renderBriefDocument, renderPlanDocument } from "../domain/render.js";
-import { MissionError, type CapabilitySnapshot, type MissionPorts, type MissionRecord, type MissionUnitOfWork } from "./ports.js";
+import { MissionError, type CapabilitySnapshot, type MissionPorts, type MissionRecord, type MissionRoleRecord, type MissionUnitOfWork } from "./ports.js";
 import { briefOf, executionSpentCents, missionSettingsOf } from "./reconcile.js";
 import { appliedRevisionId, approvedPlan } from "./staffing.js";
 
@@ -113,10 +113,13 @@ async function revisionContext(ports: MissionPorts, mission: MissionRecord): Pro
     changeRequest: mission.changeRequest ?? "",
     currentPlan: { workforce: plan.workforce, graph: plan.graph },
     nodes: nodes.map((node) => ({ nodeKey: node.nodeKey, status: node.status, frozen: isFrozen(node), reworkRound: node.reworkRound })),
-    staffedRoleKeys: roles.filter((role) => role.agentId !== null).map((role) => role.roleKey),
+    staffedRoleKeys: roles.filter(isStaffed).map((role) => role.roleKey),
     execution: { budgetCents: mission.executionBudgetCents ?? 0, spentCents: executionSpentCents(spend.spentCents, mission.launchSpendBaselineCents) },
   };
 }
+
+/** M6 decision 5: a role whose hire the board declined keeps its inactive agent, but is not staffed. */
+const isStaffed = (role: MissionRoleRecord) => role.agentId !== null && role.failureCode !== "role_hire_rejected";
 
 /** What a revision proposal must keep: the running plan's frozen nodes and staffed roles. */
 async function revisionRules(ports: MissionPorts, mission: MissionRecord): Promise<RevisionRules> {
@@ -126,10 +129,11 @@ async function revisionRules(ports: MissionPorts, mission: MissionRecord): Promi
     ports.missionRoles(mission.id),
   ]);
   const frozenKeys = new Set(nodes.filter((node) => isFrozen(node)).map((node) => node.nodeKey));
-  const staffedKeys = new Set(roles.filter((role) => role.agentId !== null).map((role) => role.roleKey));
+  const staffedKeys = new Set(roles.filter(isStaffed).map((role) => role.roleKey));
   return {
     frozenNodes: (plan?.graph.nodes ?? []).filter((node) => frozenKeys.has(node.key)),
     staffedRoles: (plan?.workforce.roles ?? []).filter((role) => staffedKeys.has(role.roleKey)),
+    declinedRoleKeys: roles.filter((role) => role.failureCode === "role_hire_rejected").map((role) => role.roleKey),
   };
 }
 

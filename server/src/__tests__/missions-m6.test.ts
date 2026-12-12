@@ -4,11 +4,12 @@ import os from "node:os";
 import path from "node:path";
 import { and, eq, sql } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { activityLog, agents, createDb, heartbeatRuns, missionRoles, missions, type Db } from "@paperclipai/db";
+import { activityLog, agents, approvals, budgetPolicies, createDb, heartbeatRuns, missionRoles, missions, type Db } from "@paperclipai/db";
 import { readPaperclipSkillSyncPreference, writePaperclipSkillSyncPreference } from "@paperclipai/adapter-utils/server-utils";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { MODEL, missionFixtures } from "./helpers/missions-fixtures.js";
 import { instanceSettingsService } from "../services/instance-settings.js";
+import { approvalService } from "../services/approvals.js";
 import { agentService } from "../services/agents.js";
 
 // Wakeups would start a real agent run; these tests do not need them.
@@ -227,6 +228,55 @@ const support = await getEmbeddedPostgresTestSupport();
       const m = await withCandidates();
       await db.update(missions).set({ executionBudgetCents: 1 }).where(eq(missions.id, m.mission.id));
       await expect(change(m, m.mission.phaseVersion, HAIKU)).rejects.toMatchObject({ code: "mission_budget_raise_needed" });
+    });
+  });
+
+  describe("part of a team (M6 slice 4)", () => {
+    async function staffed() {
+      const ready = await fixtures.approvedMission({ requireHireApproval: true });
+      await ready.missionsModule.launch(fixtures.launchInput(ready.companyId, ready.mission));
+      await ready.missionsModule.reconcile(ready.mission.id);
+      await ready.missionsModule.reconcile(ready.mission.id);
+      const roles = await db.select().from(missionRoles).where(eq(missionRoles.missionId, ready.mission.id));
+      const [team] = await db.select().from(approvals).where(and(eq(approvals.companyId, ready.companyId), eq(approvals.type, "hire_agents")));
+      const agentOf = (roleKey: string) => roles.find((role) => role.roleKey === roleKey)!.agentId!;
+      return { ...ready, roles, team: team!, agentOf };
+    }
+
+    it("activates the approved agents and leaves a declined one inactive, then revises the plan", async () => {
+      const m = await staffed();
+      await approvalService(db).approve(m.team.id, "local-board", null, { [m.agentOf("qa")]: "declined" });
+      const states = await db.select({ id: agents.id, lifecycleState: agents.lifecycleState }).from(agents)
+        .where(sql`${agents.id} in ${[m.agentOf("dev"), m.agentOf("qa")]}`);
+      expect(Object.fromEntries(states.map((agent) => [agent.id, agent.lifecycleState]))[m.agentOf("qa")]).toBe("rejected");
+      expect(Object.fromEntries(states.map((agent) => [agent.id, agent.lifecycleState]))[m.agentOf("dev")]).not.toBe("rejected");
+      const budgets = await db.select({ scopeId: budgetPolicies.scopeId }).from(budgetPolicies)
+        .where(and(eq(budgetPolicies.companyId, m.companyId), eq(budgetPolicies.scopeType, "agent")));
+      expect(budgets.map((policy) => policy.scopeId)).toContain(m.agentOf("dev"));
+      expect(budgets.map((policy) => policy.scopeId)).not.toContain(m.agentOf("qa"));
+
+      await fixtures.makeReady(m.agentOf("dev"));
+      await m.missionsModule.reconcile(m.mission.id);
+      const [qa] = await db.select().from(missionRoles).where(and(eq(missionRoles.missionId, m.mission.id), eq(missionRoles.roleKey, "qa")));
+      expect(qa).toMatchObject({ status: "failed", failureCode: "role_hire_rejected" });
+      const [mission] = await db.select().from(missions).where(eq(missions.id, m.mission.id));
+      expect(mission).toMatchObject({ phase: "replanning", replanCount: 1 });
+      expect(mission!.changeRequest).toContain("The board declined these roles: qa.");
+    });
+
+    it("stops as before when every agent is declined", async () => {
+      const m = await staffed();
+      await approvalService(db).approve(m.team.id, "local-board", null, { [m.agentOf("qa")]: "declined", [m.agentOf("dev")]: "declined" });
+      await m.missionsModule.reconcile(m.mission.id);
+      // The reused lead stays, but no hired role is left to keep: the mission stops as in M4.
+      expect(await view(m as never)).toMatchObject({ phase: "blocked", stop: { code: "role_hire_rejected" } });
+    });
+
+    it("refuses a decision per agent on any other approval", async () => {
+      const m = await staffed();
+      const [other] = await db.insert(approvals).values({ companyId: m.companyId, type: "hire_agent", status: "pending", payload: {} } as never).returning();
+      await expect(approvalService(db).approve(other!.id, "local-board", null, { [m.agentOf("qa")]: "declined" }))
+        .rejects.toMatchObject({ status: 422 });
     });
   });
 });

@@ -158,7 +158,7 @@ async function gatherFacts(ports: MissionPorts, mission: MissionRecord, settings
     const changes = nodes.flatMap((node) => node.updatedAt ? [node.updatedAt.getTime()] : []);
     execution = {
       roles: roles.filter((role) => !plan || planRoles.has(role.roleKey))
-        .map((role) => ({ roleKey: role.roleKey, status: role.status, failureCode: role.failureCode })),
+        .map((role) => ({ roleKey: role.roleKey, status: role.status, failureCode: role.failureCode, mode: role.mode })),
       nodes: nodes.map((node) => ({
         nodeKey: node.nodeKey,
         kind: node.kind,
@@ -199,6 +199,7 @@ async function gatherFacts(ports: MissionPorts, mission: MissionRecord, settings
     credits,
     billingContradiction: runChecks.some((check) => check.contradicts),
     agentChanged: roleAgents.some((reading) => reading.check.kind === "changed"),
+    replansLeft: mission.replanCount < settings.maxReplans,
     hasBrief: brief !== null,
     blockingAmbiguities: brief ? blockingAmbiguities(brief).length : 0,
     clarificationRounds: mission.clarificationRounds,
@@ -228,6 +229,13 @@ async function gatherFacts(ports: MissionPorts, mission: MissionRecord, settings
 function patchFor(mission: MissionRecord, decision: MissionDecision, requirements: MissionRequirementCode[], strategistAgentId: string | null, now: Date): MissionPatch {
   const patch: MissionPatch = { ...decision.counters, requirementCodes: requirements, nextCheckAt: decision.nextCheckAt };
   if (strategistAgentId && strategistAgentId !== mission.strategistAgentId) patch.strategistAgentId = strategistAgentId;
+  if (decision.code === "roles_declined" && decision.declinedRoleKeys?.length) {
+    // M6 decision 5: a system change request, counted against the replan limit as a person's is.
+    patch.changeRequest = `The board declined these roles: ${decision.declinedRoleKeys.join(", ")}. `
+      + "Staff their work another way: reuse another agent, give it to another role, or drop it.";
+    patch.replanCount = mission.replanCount + 1;
+    patch.appliedPlanRevisionId = mission.appliedPlanRevisionId ?? mission.planRevisionId;
+  }
   if (decision.to !== mission.phase) {
     patch.phase = decision.to;
     patch.phaseEnteredAt = now;

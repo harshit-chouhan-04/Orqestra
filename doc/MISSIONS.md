@@ -273,6 +273,19 @@ so the change does not pause it. Skills the mission added and the change
 drops are removed (`mission_roles.skills`); skills the agent had of its own
 stay.
 
+**Part of a team (M6).** Approving a `hire_agents` approval may carry
+`decisions: { [agentId]: "approved" | "declined" }`. Agents it declines are
+rejected, and get no budget; the rest are activated, all in one
+transaction. A decision per agent on any other approval is refused (422).
+The board's approval page and the Orqestra team card give each agent a
+tick. A role whose agent was declined fails with `role_hire_rejected`, even
+though the approval says approved. When at least one hired role is left,
+the mission revises its plan with a system change request that names the
+declined roles, counted against the replan limit. A declined role is not
+staffed for rule `F2`, and rule `F3` refuses a revision that keeps its key.
+When every hired role was declined, or no replan is left, the mission stops
+with `role_hire_rejected`, as in M4.
+
 ## Change requests (M3)
 
 `POST /companies/:id/missions/:id/changes` (`text`, `expectedPhaseVersion`) asks a

@@ -10,6 +10,7 @@ import { useBreadcrumbs } from "../context/BreadcrumbContext";
 import { queryKeys } from "../lib/queryKeys";
 import { StatusBadge } from "../components/StatusBadge";
 import { Identity } from "../components/Identity";
+import { TEAM_HIRE_APPROVAL_TYPE } from "@paperclipai/shared";
 import { approvalLabel, typeIcon, defaultTypeIcon, ApprovalPayloadRenderer } from "../components/ApprovalPayload";
 import { PageSkeleton } from "../components/PageSkeleton";
 import { Button } from "@/components/ui/button";
@@ -29,6 +30,8 @@ export function ApprovalDetail() {
   const queryClient = useQueryClient();
   const [commentBody, setCommentBody] = useState("");
   const [error, setError] = useState<string | null>(null);
+  // M6: agents of a team approval the board unticked; approving declines them.
+  const [declined, setDeclined] = useState<ReadonlySet<string>>(() => new Set());
   const [showRawPayload, setShowRawPayload] = useState(false);
 
   const { data: approval, isLoading } = useQuery({
@@ -89,7 +92,8 @@ export function ApprovalDetail() {
   };
 
   const approveMutation = useMutation({
-    mutationFn: () => approvalsApi.approve(approvalId!),
+    mutationFn: () => approvalsApi.approve(approvalId!, undefined,
+      declined.size ? Object.fromEntries([...declined].map((agentId) => [agentId, "declined" as const])) : undefined),
     onSuccess: () => {
       setError(null);
       refresh();
@@ -223,7 +227,18 @@ export function ApprovalDetail() {
               />
             </div>
           )}
-          <ApprovalPayloadRenderer type={approval.type} payload={payload} />
+          <ApprovalPayloadRenderer
+            type={approval.type}
+            payload={payload}
+            teamSelection={isActionable && (approval.type as string) === TEAM_HIRE_APPROVAL_TYPE ? {
+              declined,
+              toggle: (agentId) => setDeclined((current) => {
+                const next = new Set(current);
+                if (next.has(agentId)) next.delete(agentId); else next.add(agentId);
+                return next;
+              }),
+            } : undefined}
+          />
           <button
             type="button"
             className="flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground transition-colors mt-2"
