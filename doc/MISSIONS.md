@@ -11,12 +11,19 @@ running or stopped mission for changes (the Strategist revises the plan, the
 board approves and applies it), and a completed mission can get follow-up
 rounds in the same project.
 
+M4 removes friction around a mission: one approval hires the whole new team, a
+mission can work inside a project that already exists (with its own budget
+there), a request can carry files the Strategist reads, the list shows each
+request's status, progress and spend from one call, and drafts live on the
+server.
+
 Approving a plan spends nothing. Work starts only when the board launches the
 mission with an execution budget. Missions are an experimental feature behind
 `enableMissions` (Instance settings → Experimental). The code and its tests are
 the source of truth; see `doc/plans/2026-12-07-orqestra-missions-m1.md` and
 `doc/plans/2026-12-08-orqestra-missions-m2.md` and
-`doc/plans/2026-12-08-orqestra-missions-m3.md` for the decisions behind it.
+`doc/plans/2026-12-08-orqestra-missions-m3.md` and
+`doc/plans/2026-12-11-orqestra-missions-m4.md` for the decisions behind it.
 
 ## Where it lives
 
@@ -301,6 +308,15 @@ proposal again, it gets the first answer back.
 
 ## Not built yet
 
+M4 does not cover:
+
+- Approving some members of a team and declining others in one decision.
+- Moving a running mission to another project.
+- Editing or replacing a file after planning started (add one with a change
+  request). Neither UI sends files with a change request yet, and the admin
+  Missions page has no file control.
+- Drafts shared between people.
+
 M3 does not cover:
 
 - Rework of work whose downstream tasks already started; the mission stops for
@@ -309,7 +325,7 @@ M3 does not cover:
   back to the old plan; Retry revises again and Cancel ends the mission.
 - Changing a hired agent's model or adapter.
 
-Still not in M2 or M3:
+Still not in M2, M3 or M4:
 
 - Generic plan decomposition. `POST /issues/:id/accepted-plan-decompositions`
   refuses a mission root task with `409 mission_plan_decomposition_managed`; the

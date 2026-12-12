@@ -3,8 +3,9 @@
 Status: decisions approved by the board on 2026-12-11, all five as
 recommended. Phase 0 spikes done on 2026-12-11 (see "Phase 0 results"); they
 amend decisions 1, 5 and 7. Slices 2 (list digest and paging), 3 (server
-drafts), 4 (one team approval), 5 (launch into an existing project) and 6
-(files on a request) are built; see "Implementation notes".
+drafts), 4 (one team approval), 5 (launch into an existing project), 6
+(files on a request) and 7 (docs and e2e) are built; see "Implementation
+notes".
 Builds on M1, M2 and M3 (`doc/plans/2026-12-08-orqestra-missions-m3.md`, open
 as harshit-chouhan-04/Orqestra#12). M4 starts after M3 is merged.
 
@@ -309,6 +310,13 @@ Run on 2026-12-11 on branch `orqestra/missions-m4-plan`:
     with one yet.
   - S18 over HTTP: the Strategist's run downloads the file through the real
     attachment route and access check.
+- **Slice 7, docs and e2e.** `tests/e2e/missions-files-team.spec.ts` runs on
+  the admin e2e server, which does not serve the Orqestra web app. The file
+  part is real (a request created on hold, a file uploaded to its root task,
+  inputs-ready). The team approval is stubbed, because it needs Strategist
+  runs and real hires. The web request box was checked by hand on an
+  authenticated local instance: a file added, the request sent, the file on
+  the root task and the hold ended.
 
 ## Slices
 
