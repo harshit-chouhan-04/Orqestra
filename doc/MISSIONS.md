@@ -218,6 +218,21 @@ still pending on the mission's node tasks, and the list digest counts them. The
 consumer app shows each one with Approve and decline on the request page and
 marks the request "Needs you"; the board page links each to its task.
 
+**Export and import (M5).** Company export (bundle schema version 8) exports
+mission root, step and node tasks as ordinary tasks, with their documents. Each
+mission whose root task is exported goes in `missions/<slug>.json`, indexed by
+the `missions` section of `.paperclip.yaml`: title, prompt, phase, settings,
+brief, plan, estimate, roles (agents by slug), nodes (tasks by slug), round and
+parent round, and the goal's title. Approvals, interactions, runs, budget
+policies and the capability snapshot stay behind. Import creates each mission as
+history after the tasks: a finished mission keeps its ending, any other arrives
+`cancelled` with the stop code `imported`. Its brief and plan become accepted
+proposals with no run, bound to the imported plan document, and it gets a new
+goal with the old goal's title. It runs nothing; a person continues it with a
+follow-up round, which an imported mission allows. Imported tasks lose their
+mission origin, so they are ordinary tasks. A bundle at version 7 or lower warns
+that it predates mission transfer.
+
 Retry restarts from the stop's phase. In staffing, it hires or checks the failed
 roles again. **Cancel** cancels the open tasks and withdraws open hire approvals.
 Hired agents stay and are idle; they run only when work wakes them.
@@ -393,7 +408,6 @@ Still not in M2, M3 or M4:
 - Generic plan decomposition. `POST /issues/:id/accepted-plan-decompositions`
   refuses a mission root task with `409 mission_plan_decomposition_managed`; the
   mission creates its own tasks.
-- Exporting missions. Company export skips mission root, step and node tasks with a warning.
 - Skills for hired agents, and publishing deliverables
   outside Paperclip.
 - Checking billing after a run, model choice through AI connection bindings, and a

@@ -124,6 +124,8 @@ export const MISSION_STOP_CODES = [
   "mission_budget_reached",
   // M5: a run was billed in a way its approved spending class did not predict.
   "run_billing_unexpected",
+  // M5 decision 17: the mission came from a company bundle while it was still running; it is history.
+  "imported",
 ] as const;
 export type MissionStopCode = (typeof MISSION_STOP_CODES)[number];
 
@@ -465,6 +467,43 @@ export const missionBriefProposalSchema = z.object({
   stepSequence: z.number().int().min(1),
   brief: z.unknown(),
 }).strict();
+
+/**
+ * M5 decisions 15-18: a mission in a company bundle, as history. Agents, tasks,
+ * projects and earlier rounds are named by the bundle's slugs; approvals,
+ * interactions, runs and budget policies are not carried.
+ */
+export const portableMissionSchema = z.object({
+  slug: z.string().min(1).max(200),
+  title: z.string().min(1).max(500),
+  prompt: z.string().max(100_000),
+  constraints: z.array(z.string()).max(100).default([]),
+  phase: z.enum(MISSION_PHASES),
+  stopCode: z.string().max(100).nullable().default(null),
+  round: z.number().int().min(1).default(1),
+  parentSlug: z.string().max(200).nullable().default(null),
+  goalTitle: z.string().max(500).nullable().default(null),
+  projectSlug: z.string().max(200).nullable(),
+  rootTaskSlug: z.string().min(1).max(200),
+  planningBudgetCents: z.number().int().min(0),
+  executionBudgetCents: z.number().int().min(0).nullable().default(null),
+  settings: z.record(z.string(), z.unknown()).default({}),
+  estimate: z.record(z.string(), z.unknown()).nullable().default(null),
+  brief: missionBriefSchema.nullable().default(null),
+  plan: z.object({
+    workforce: missionWorkforceProposalSchema,
+    graph: missionGraphSchema,
+    narrativeMarkdown: z.string().max(20_000).default(""),
+  }).nullable().default(null),
+  roles: z.array(z.object({ roleKey: missionKeySchema, mode: z.string().max(50), agentSlug: z.string().max(200).nullable() })).max(50).default([]),
+  nodes: z.array(z.object({
+    nodeKey: missionKeySchema, kind: z.string().max(50), roleKey: missionKeySchema, position: z.number().int().min(0),
+    taskSlug: z.string().max(200).nullable(), retired: z.boolean().default(false),
+  })).max(200).default([]),
+  createdAt: z.string().datetime(),
+  launchedAt: z.string().datetime().nullable().default(null),
+});
+export type PortableMission = z.infer<typeof portableMissionSchema>;
 
 export const missionPlanProposalSchema = z.object({
   stepSequence: z.number().int().min(1),

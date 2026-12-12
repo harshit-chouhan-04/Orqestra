@@ -258,16 +258,18 @@ const MODEL = "claude-sonnet-5-5";
 
   // S25: company export today, with a mission in the company.
   describe("S25: export", () => {
-    it("skips the mission's tasks with a warning, and a mission row needs a goal that export does not carry", async () => {
+    // The spike found export skipped them; M5 slice 6 exports the tasks and a missions section.
+    it("exports the mission's tasks and the mission, and a mission row needs a goal, carried as its title", async () => {
       const companyId = await seedCompany();
       const { mission } = await createMission(companyId);
       await issueService(db).create(companyId, { title: "Ordinary task", status: "todo" });
       const exported = await companyPortabilityService(db).exportBundle(companyId, {
-        include: { company: true, agents: false, projects: false, issues: true, skills: false },
+        include: { company: true, agents: false, projects: true, issues: true, skills: false },
       });
-      expect(exported.manifest.issues.map((issue) => issue.title)).toEqual(["Ordinary task"]);
-      expect(exported.warnings.some((warning) => /Skipped \d+ mission tasks? from export/.test(warning))).toBe(true);
-      expect(Object.keys(exported.manifest)).not.toContain("missions");
+      expect(exported.manifest.issues.map((issue) => issue.title)).toContain("Ordinary task");
+      expect(exported.manifest.issues.length).toBeGreaterThan(1);
+      expect(exported.warnings.some((warning) => /Skipped \d+ mission tasks? from export/.test(warning))).toBe(false);
+      expect(exported.manifest.missions?.map((entry) => entry.title)).toEqual([mission.title]);
       const [row] = await db.select({ goalId: missions.goalId }).from(missions).where(eq(missions.id, mission.id));
       expect(row!.goalId).toEqual(expect.any(String));
       expect(missions.goalId.notNull).toBe(true);

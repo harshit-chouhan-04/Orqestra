@@ -120,6 +120,7 @@ const STOP_COPY: Record<MissionStopCode, string> = {
   rework_used_downstream: "A verifier rejected work that later tasks already used. Review those tasks, then retry.",
   replan_limit: "Tasks started while a revision waited, and the mission used its plan revisions. Retry to revise the plan once more.",
   run_billing_unexpected: "A run was billed differently from the class the approved estimate predicted. Check the agent's credentials, then resume to accept its billing.",
+  imported: "Imported from another company while it was running. It is history now; start a follow-up round to continue the work.",
 };
 
 const ROLE_STATUS_LABEL: Record<MissionRoleStaffingStatus, string> = {

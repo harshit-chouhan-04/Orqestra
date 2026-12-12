@@ -283,6 +283,18 @@ Run on 2026-12-12 on branch `orqestra/missions-m5-plan`:
   - Pending confirmations cover every `request_confirmation` on a node task,
     not only publishes, since a person owes each of them.
   - A frozen node keeps its publish target in a revision.
+- **Slice 6, export and import.** Deviations from decisions 15–18:
+  - Each mission is a JSON file (`missions/<slug>.json`) and the `missions`
+    section only indexes them: the YAML writer drops nulls and empty lists,
+    which the brief and plan schemas need.
+  - An active mission imports as `cancelled` with stop code `imported`, not as
+    a stopped mission, so nothing resumes it; a follow-up round may start from
+    it as from a completed one.
+  - `mission_proposals.run_id` and `agent_id` are nullable (migration 0542):
+    an imported brief or plan has no run.
+  - Imported tasks do not keep their mission origin kind, since task export
+    does not carry origin kinds. An imported task that was in progress is an
+    ordinary task in progress.
 
 ## Slices
 

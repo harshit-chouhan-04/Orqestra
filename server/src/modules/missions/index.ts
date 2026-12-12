@@ -15,6 +15,8 @@ import { missionListPage, missionView } from "./application/views.js";
 
 import { deliverableKeyRefusal, deliverablesArchive } from "./application/deliverables.js";
 export { MissionError } from "./application/ports.js";
+// M5 decisions 15-18: company portability reads and writes missions through these.
+export { exportMissionHistory, importMissionHistory } from "./adapters/portability.js";
 export type { MissionErrorKind } from "./application/ports.js";
 export type { StepActor } from "./application/proposals.js";
 

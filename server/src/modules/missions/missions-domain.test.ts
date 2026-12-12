@@ -16,6 +16,7 @@ import { canRequestChanges, decideMission, MISSION_MAX_STEP_ATTEMPTS, MISSION_ST
 import { copyCredentialEnv, nodeIssueDescription, orderNodes, renderMissionReport, roleInstructions } from "./domain/execution.js";
 import { stepIssueDescription } from "./domain/step-instructions.js";
 import { deliverableKeyRefusal, groupDeliverables } from "./domain/deliverables.js";
+import { importedEnding, planMissionImport, toPortableMission } from "./domain/portable.js";
 import { isModelPriced, priceResolvedModel } from "./adapters/pricing.js";
 import { resetOpenRouterPricesForTests, setOpenRouterPricesForTests } from "../../services/openrouter-prices.js";
 import { canonicalJson, extractMissionData, renderBriefDocument, renderPlanDocument } from "./domain/render.js";
@@ -894,6 +895,74 @@ describe("publish steps (M5)", () => {
       workProducts: [{ issueId: "i-post", id: "w1", title: "Blog post", url: "https://blog.example.test/launch", deliverableKey: "site", attachment: null }],
     });
     expect(grouped[0]!.outputs).toEqual([{ type: "link", issueId: "i-post", workProductId: "w1", title: "Blog post", url: "https://blog.example.test/launch" }]);
+  });
+});
+
+describe("portable missions (M5)", () => {
+  const plan = validPlan();
+  const portable = (overrides: Record<string, unknown> = {}) => ({
+    slug: "launch", title: "Launch page", prompt: "Build it", constraints: [], phase: "executing", stopCode: null, round: 1,
+    parentSlug: null, goalTitle: "Ship the launch", projectSlug: "site", rootTaskSlug: "pap-1",
+    planningBudgetCents: 500, executionBudgetCents: 2000, settings: {}, estimate: null, brief: brief(),
+    plan: { workforce: plan.workforce, graph: plan.graph, narrativeMarkdown: "" },
+    roles: [{ roleKey: "dev", mode: "hire", agentSlug: "dev-agent" }, { roleKey: "qa", mode: "hire", agentSlug: "gone" }],
+    nodes: [{ nodeKey: "build", kind: "production", roleKey: "dev", position: 1, taskSlug: "pap-2", retired: false }],
+    createdAt: "2026-12-01T00:00:00.000Z", launchedAt: "2026-12-02T00:00:00.000Z", ...overrides,
+  });
+  const refs = {
+    taskIdBySlug: new Map([["pap-1", "root-1"], ["pap-2", "task-2"], ["pap-9", "root-9"]]),
+    agentIdBySlug: new Map([["dev-agent", "agent-1"]]),
+    projectIdBySlug: new Map([["site", "project-1"]]),
+  };
+
+  it("keeps a finished mission's ending and stops any other as imported", () => {
+    expect(importedEnding("completed", null)).toEqual({ phase: "completed", stopCode: null });
+    expect(importedEnding("cancelled", "user_cancelled")).toEqual({ phase: "cancelled", stopCode: "user_cancelled" });
+    expect(importedEnding("executing", null)).toEqual({ phase: "cancelled", stopCode: "imported" });
+    expect(importedEnding("blocked", "stalled")).toEqual({ phase: "cancelled", stopCode: "imported" });
+  });
+
+  it("maps slugs to the new company's ids and says what it could not bring", () => {
+    const { missions, warnings } = planMissionImport([portable()], refs);
+    expect(missions[0]).toMatchObject({
+      phase: "cancelled", stopCode: "imported", rootIssueId: "root-1", projectId: "project-1", goalTitle: "Ship the launch",
+      roles: [{ roleKey: "dev", agentId: "agent-1" }, { roleKey: "qa", agentId: null }],
+      nodes: [{ nodeKey: "build", issueId: "task-2" }],
+    });
+    expect(warnings).toEqual(['Mission "Launch page": 1 role\'s agent was not imported; the role keeps no agent.']);
+  });
+
+  it("imports a round after the round it follows, and skips one whose root task did not come", () => {
+    const { missions, warnings } = planMissionImport([
+      portable({ slug: "round-2", round: 2, parentSlug: "launch", rootTaskSlug: "pap-9", roles: [] }),
+      portable({ phase: "completed", roles: [] }),
+      portable({ slug: "lost", title: "Lost", rootTaskSlug: "pap-404", roles: [] }),
+      { slug: "broken" },
+    ], refs);
+    expect(missions.map((mission) => [mission.slug, mission.parentSlug, mission.round])).toEqual([["launch", null, 1], ["round-2", "launch", 2]]);
+    expect(warnings).toEqual([
+      "Mission 4 in the package is not readable and was skipped.",
+      'Mission "Lost" was skipped because its root task was not imported.',
+    ]);
+  });
+
+  it("exports agents by slug, the estimate's too", () => {
+    const exported = toPortableMission({
+      id: "m1", title: "Launch page", prompt: "Build it", constraints: [], phase: "completed", stopCode: null, round: 1, parentMissionId: null,
+      goalTitle: "Ship the launch", projectId: "project-1", rootIssueId: "root-1", planningBudgetCents: 500, executionBudgetCents: 2000,
+      settingsSnapshot: {}, estimate: { totalCents: 900, planRoles: [{ agentId: "agent-1" }] },
+      briefPayload: { brief: brief() }, planPayload: { workforce: plan.workforce, graph: plan.graph },
+      roles: [{ roleKey: "dev", mode: "hire", agentId: "agent-1" }],
+      nodes: [{ nodeKey: "build", kind: "production", roleKey: "dev", position: 1, issueId: "task-2", retired: false }],
+      createdAt: new Date("2026-12-01T00:00:00.000Z"), launchedAt: null,
+    }, {
+      missionSlugById: new Map([["m1", "launch"]]), taskSlugByIssueId: new Map([["root-1", "pap-1"], ["task-2", "pap-2"]]),
+      agentSlugById: new Map([["agent-1", "dev-agent"]]), projectSlugById: new Map([["project-1", "site"]]),
+    });
+    expect(exported).toMatchObject({ slug: "launch", rootTaskSlug: "pap-1", projectSlug: "site",
+      estimate: { totalCents: 900, planRoles: [{ agentSlug: "dev-agent" }] }, roles: [{ agentSlug: "dev-agent" }], nodes: [{ taskSlug: "pap-2" }] });
+    expect(JSON.stringify(exported)).not.toContain("agent-1");
+    expect(planMissionImport([exported], refs).missions[0]!.estimate).toEqual({ totalCents: 900, planRoles: [{ agentId: "agent-1" }] });
   });
 });
 

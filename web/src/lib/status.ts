@@ -149,6 +149,7 @@ export const STOP_COPY: Record<MissionStopCode, string> = {
   rework_used_downstream: "A check found a problem in work that later steps already used. Review those steps, then try again.",
   replan_limit: "Some steps started while your changes waited, and this request can't be revised again. Try again to update the plan once more.",
   run_billing_unexpected: "Paused: some work was billed differently from the plan you approved. Check the AI account it used. Resume to accept the new billing and continue.",
+  imported: "This request was copied from another workspace while it was running. Start a new round to continue it.",
 };
 
 /** What the Planner still needs before planning can start. */
@@ -238,6 +239,11 @@ export function attentionReason(mission: RequestState): string | null {
   const requirement = personRequirement(mission);
   if (requirement) return REQUIREMENT_COPY[requirement];
   return null;
+}
+
+/** M3 and M5 decision 17: a finished request, or one copied in while it ran, can get a new round. */
+export function canFollowUp(mission: Pick<MissionView, "phase" | "stop">): boolean {
+  return mission.phase === "completed" || (mission.phase === "cancelled" && mission.stop?.code === "imported");
 }
 
 /** The phase headline, worded for a revision of a launched request (M3) where that differs. */

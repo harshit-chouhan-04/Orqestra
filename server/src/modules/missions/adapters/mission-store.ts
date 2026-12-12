@@ -203,8 +203,8 @@ export function missionStore(db: Client) {
         .orderBy(asc(missions.updatedAt)).limit(limit);
     },
 
-    /** Records a proposal once per (mission, run, payload); a replay returns the first row. */
-    async insertProposal(values: typeof missionProposals.$inferInsert): Promise<{ row: MissionProposalRow; replayed: boolean }> {
+    /** Records a proposal once per (mission, run, payload); a replay returns the first row. A submitted proposal always has its run. */
+    async insertProposal(values: typeof missionProposals.$inferInsert & { runId: string; agentId: string }): Promise<{ row: MissionProposalRow; replayed: boolean }> {
       const [row] = await db.insert(missionProposals).values(values).onConflictDoNothing().returning();
       if (row) return { row, replayed: false };
       const [existing] = await db.select().from(missionProposals).where(and(

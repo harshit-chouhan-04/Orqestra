@@ -161,8 +161,9 @@ export const missionProposals = pgTable(
     missionId: uuid("mission_id").notNull(),
     step: text("step").notNull(),
     stepSequence: integer("step_sequence").notNull(),
-    runId: uuid("run_id").notNull(),
-    agentId: uuid("agent_id").notNull(),
+    /** The run that submitted it; null for a proposal imported with a mission (M5 decision 17). */
+    runId: uuid("run_id"),
+    agentId: uuid("agent_id"),
     status: text("status").notNull(),
     payloadSha256: text("payload_sha256").notNull(),
     payload: jsonb("payload").$type<Record<string, unknown>>(),

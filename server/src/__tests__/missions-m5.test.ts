@@ -2,11 +2,11 @@ import { randomUUID } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   activityLog, agents, assets, authUsers, companies, companyMemberships, costEvents, createDb, heartbeatRuns, issueAttachments, missionNodes, missionRoles,
-  issueThreadInteractions, missionRunChecks, missions, toolApplications, toolCatalogEntries, toolConnectionInstalls, toolConnections, type Db,
+  issueThreadInteractions, issues, missionProposals, missionRunChecks, missions, toolApplications, toolCatalogEntries, toolConnectionInstalls, toolConnections, type Db,
 } from "@paperclipai/db";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { instanceSettingsService } from "../services/instance-settings.js";
@@ -16,6 +16,8 @@ import { aiConnectionService } from "../services/ai-connections.js";
 import { createMissionUnitOfWork } from "../modules/missions/adapters/platform.js";
 import { documentService } from "../services/documents.js";
 import { workProductService } from "../services/work-products.js";
+import { companyPortabilityService } from "../services/company-portability.js";
+import { createMissions } from "../modules/missions/index.js";
 
 // Wakeups would start a real agent run; these tests do not need them.
 vi.mock("../services/issue-assignment-wakeup.js", async (importOriginal) => ({
@@ -380,4 +382,73 @@ const support = await getEmbeddedPostgresTestSupport();
     });
   });
 
+  describe("mission export and import (M5 slice 6)", () => {
+    it("exports a running mission with its tasks and imports it as history in a new company", async () => {
+      const ready = await fixtures.approvedMission({ requireHireApproval: false });
+      await ready.missionsModule.launch(fixtures.launchInput(ready.companyId, ready.mission));
+      await ready.missionsModule.reconcile(ready.mission.id);
+      const before = await ready.missionsModule.get(ready.companyId, ready.mission.id);
+      expect(before.nodes.filter((node) => node.issueId).length).toBeGreaterThan(0);
+
+      const portability = companyPortabilityService(db);
+      const exported = await portability.exportBundle(ready.companyId, {
+        include: { company: true, agents: true, projects: true, issues: true, skills: false },
+      });
+      expect(exported.warnings.some((warning) => /mission tasks? from export/.test(warning))).toBe(false);
+      expect(exported.manifest.issues.some((issue) => issue.title === before.title || issue.title.includes(before.title))).toBe(true);
+      expect(exported.manifest.missions?.map((mission) => mission.title)).toEqual([before.title]);
+      expect(exported.manifest.schemaVersion).toBe(8);
+
+      const result = await portability.importBundle({
+        source: { type: "inline", rootPath: exported.rootPath, files: exported.files },
+        include: { company: true, agents: true, projects: true, issues: true, skills: false },
+        target: { mode: "new_company", newCompanyName: `Imported ${randomUUID()}` },
+        collisionStrategy: "rename",
+      } as never, "board-user");
+      const newCompanyId = result.company.id;
+      const [imported] = await db.select().from(missions).where(eq(missions.companyId, newCompanyId));
+      expect(imported).toMatchObject({ phase: "cancelled", stopCode: "imported", title: before.title, nextCheckAt: null });
+
+      const view = await createMissions(db).get(newCompanyId, imported!.id);
+      // The brief and plan arrive as accepted proposals with no run; the plan binds to the imported plan document.
+      const proposals = await db.select({ step: missionProposals.step, runId: missionProposals.runId, documentRevisionId: missionProposals.documentRevisionId })
+        .from(missionProposals).where(eq(missionProposals.missionId, imported!.id)).orderBy(missionProposals.stepSequence);
+      expect(proposals).toEqual([
+        { step: "brief", runId: null, documentRevisionId: null },
+        { step: "plan", runId: null, documentRevisionId: imported!.planRevisionId },
+      ]);
+      expect(imported!.planRevisionId).not.toBeNull();
+      expect(view.plan?.nodeCount).toBe(before.plan?.nodeCount);
+      expect(view.nodes.map((node) => node.nodeKey)).toEqual(before.nodes.map((node) => node.nodeKey));
+      const importedNodes = await db.select({ issueId: missionNodes.issueId }).from(missionNodes).where(eq(missionNodes.missionId, imported!.id));
+      const issueIds = importedNodes.map((node) => node.issueId).filter((id): id is string => id !== null);
+      expect(issueIds.length).toBe(before.nodes.filter((node) => node.issueId).length);
+      const owners = await db.select({ companyId: issues.companyId }).from(issues).where(inArray(issues.id, issueIds));
+      expect(owners.every((row) => row.companyId === newCompanyId)).toBe(true);
+      // History only: reconciling it changes nothing.
+      await createMissions(db).reconcile(imported!.id);
+      const [after] = await db.select({ phase: missions.phase, phaseVersion: missions.phaseVersion }).from(missions).where(eq(missions.id, imported!.id));
+      expect(after).toEqual({ phase: "cancelled", phaseVersion: imported!.phaseVersion });
+      // Decision 17: a person continues the imported work with a follow-up round.
+      const next = await createMissions(db).create({ companyId: newCompanyId, userId: "local-board", canProvisionAgents: true,
+        body: { prompt: "Carry on with the launch page", idempotencyKey: `follow-${randomUUID()}`, parentMissionId: imported!.id, planningBudgetCents: 300 } as never });
+      expect(next.mission).toMatchObject({ parentMissionId: imported!.id, round: 2 });
+    });
+
+    it("warns that a bundle older than version 8 carries no missions", async () => {
+      const companyId = (await fixtures.approvedMission({ requireHireApproval: false })).companyId;
+      const portability = companyPortabilityService(db);
+      const exported = await portability.exportBundle(companyId, { include: { company: true, agents: false, projects: true, issues: true, skills: false } });
+      const extension = exported.files[".paperclip.yaml"];
+      const older = String(typeof extension === "string" ? extension : (extension as { content?: string }).content ?? "")
+        .replace(/^schemaVersion: 8$/m, "schemaVersion: 7").replace(/^missions:[\s\S]*?(?=^\S)/m, "");
+      const preview = await portability.previewImport({
+        source: { type: "inline", rootPath: exported.rootPath, files: { ...exported.files, ".paperclip.yaml": older } },
+        include: { company: true, agents: false, projects: true, issues: true, skills: false },
+        target: { mode: "new_company", newCompanyName: `Older ${randomUUID()}` },
+      } as never);
+      expect(preview.warnings.some((warning) => /predates .*mission/.test(warning))).toBe(true);
+    });
+  });
 });
+

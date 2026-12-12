@@ -10,6 +10,7 @@ import {
 } from "@paperclipai/shared";
 import {
   attentionReason,
+  canFollowUp,
   journeyStage,
   latestUpdate,
   launchBlockerText,
@@ -154,6 +155,12 @@ describe("status vocabulary", () => {
     expect(requestStatus(row("2", "executing", "t", { launched: true, budgetPaused: true }))).toBe("needs_you");
     expect(requestStatus(row("3", "executing", "t", { launched: true }))).toBe("working");
     expect(requestStatus(row("4", "awaiting_strategist", "t", { requirementCodes: ["strategist_pending_approval"] }))).toBe("needs_you");
+  });
+
+  it("offers a new round for a finished request or one copied in while it ran (M5)", () => {
+    expect(canFollowUp({ phase: "completed", stop: null })).toBe(true);
+    expect(canFollowUp({ phase: "cancelled", stop: { code: "imported" } } as never)).toBe(true);
+    expect(canFollowUp({ phase: "cancelled", stop: { code: "user_cancelled" } } as never)).toBe(false);
   });
 
   it("raises a working request to Needs you while a step waits for a person to confirm (M5)", () => {

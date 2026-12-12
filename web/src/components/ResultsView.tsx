@@ -8,6 +8,7 @@ import { queryKeys } from "../lib/queryKeys";
 import { copyTextToClipboard } from "../lib/clipboard";
 import type { ParsedPlan } from "../lib/documents";
 import { requestResults } from "../lib/results";
+import { canFollowUp } from "../lib/status";
 import { spendCaveats, totalSpentCents, money } from "../lib/spend";
 import { creditsUsedText } from "../lib/credits";
 import { useNavigate } from "react-router-dom";
@@ -121,6 +122,7 @@ export function ResultsView({ mission, brief, plan, report }: { mission: Mission
   const notDone = results.deliverables.filter((entry) => entry.state !== "done");
   const caveats = spendCaveats(mission);
   const completed = mission.phase === "completed";
+  const followable = canFollowUp(mission);
   // A later round of this request, if one was started.
   const nextRound = mission.rounds.find((round) => round.round === mission.round + 1) ?? null;
 
@@ -147,10 +149,10 @@ export function ResultsView({ mission, brief, plan, report }: { mission: Mission
             <Button
               variant="outline"
               className="min-h-11"
-              onClick={() => navigate("/", { state: { prompt: "", ...(completed ? { followUpOf: { id: mission.id, title: mission.title } } : {}) } })}
+              onClick={() => navigate("/", { state: { prompt: "", ...(followable ? { followUpOf: { id: mission.id, title: mission.title } } : {}) } })}
             >
               <MessageSquarePlus aria-hidden="true" />
-              {completed ? "Ask for changes" : "Send a new request"}
+              {completed ? "Ask for changes" : followable ? "Continue this request" : "Send a new request"}
             </Button>
           )}
         </div>
