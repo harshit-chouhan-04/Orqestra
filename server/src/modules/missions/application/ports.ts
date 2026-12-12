@@ -152,6 +152,8 @@ export interface MissionHireInput {
   sourceAgentId: string | null;
   /** M5: the shared AI connection the role resolved to; the hire binds it and copies no key. */
   connection: ModelConnection | null;
+  /** M5 decision 20: catalog skill ids to attach to the hire. */
+  skills: readonly string[];
   expectedSpendingClass: MissionSpendingClass;
   instructions: string;
   settings: MissionSettings;
@@ -248,6 +250,8 @@ export interface CapabilitySnapshot {
   models: ModelCandidate[];
   /** M5 decision 12: write tools of enabled Apps connections; absent in snapshots taken before M5. */
   publishTools?: PublishTool[];
+  /** M5 decision 20: catalog skills a role may name. */
+  catalogSkills?: Array<{ id: string; name: string; description: string }>;
 }
 
 export interface PublishTool {
@@ -460,6 +464,8 @@ export interface MissionPorts {
   // Strategist and runs.
   strategist(companyId: string, approvalId: string | null): Promise<StrategistSnapshot>;
   applyStrategistGuards(companyId: string, agentId: string, settings: MissionSettings): Promise<boolean>;
+  /** M5 decisions 19-20: installs the catalog skills and adds them to the agent's skills; true when it changed the agent. */
+  ensureAgentSkills(companyId: string, agentId: string, catalogSkillIds: readonly string[]): Promise<boolean>;
   provisionStrategist(companyId: string, settings: MissionSettings, requestedByUserId: string | null): Promise<{ agentId: string | null; approvalId: string | null }>;
   /** The issue a live (queued or running) run of `agentId` is working on, or null. */
   liveRunIssue(companyId: string, agentId: string, runId: string): Promise<string | null>;

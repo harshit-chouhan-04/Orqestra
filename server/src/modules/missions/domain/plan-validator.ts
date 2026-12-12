@@ -29,6 +29,8 @@ export interface PlanValidationContext {
   strategistAgentId: string | null;
   /** M3: a revision of a launched mission keeps its frozen nodes and staffed roles. */
   revision?: RevisionRules;
+  /** M5 decision 20: catalog skill ids a role may name. Absent: names are not checked against a catalog. */
+  catalogSkillIds?: ReadonlySet<string>;
   /** M5: write tools of the company's Apps connections a publish node may call. */
   publishTools?: ReadonlyArray<{ connectionId: string; toolName: string }>;
 }
@@ -130,6 +132,15 @@ function workforceIssues(workforce: MissionWorkforceProposal, context: PlanValid
     } else if (!context.reusableAgentIds.has(role.staffing.agentId)) {
       issues.push({ code: "W5", path, message: "The agent is not in the capability snapshot or is not eligible" });
     }
+  });
+
+  // W8 (M5 decision 20): a role names catalog skills that exist, each once.
+  roles.forEach((role, index) => {
+    role.skills.forEach((skill, skillIndex) => {
+      const path = `workforce.roles[${index}].skills[${skillIndex}]`;
+      if (role.skills.indexOf(skill) !== skillIndex) issues.push({ code: "W8", path, message: `Skill "${skill}" is listed twice` });
+      else if (context.catalogSkillIds && !context.catalogSkillIds.has(skill)) issues.push({ code: "W8", path, message: `Unknown catalog skill "${skill}"` });
+    });
   });
 
   // W6: one agent is never both a producer-side role and a verifier.

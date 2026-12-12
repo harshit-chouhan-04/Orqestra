@@ -295,6 +295,15 @@ Run on 2026-12-12 on branch `orqestra/missions-m5-plan`:
   - Imported tasks do not keep their mission origin kind, since task export
     does not carry origin kinds. An imported task that was in progress is an
     ordinary task in progress.
+- **Slice 7, skills.** Deviations from decisions 19–20:
+  - The Strategist is not given a built-in `bundle`: that path needs a
+    routine. Reconcile installs `mission-planning` from the catalog and adds it
+    to the Strategist's desired skills instead, the same way a hire gets its
+    skills.
+  - Roles name catalog ids (`paperclipai:bundled:…`), checked by rule `W8`
+    against the snapshot's `catalogSkills`. A snapshot taken before M5 lists
+    none, so a plan for such a mission names none.
+  - A skill that fails to install is left out of the hire; the hire goes on.
 
 ## Slices
 

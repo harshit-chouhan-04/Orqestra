@@ -195,6 +195,7 @@ async function advanceHiredRole(
     model: resolved.model,
     sourceAgentId: sourceCandidate(mission, resolved.adapterType, resolved.model)?.sourceAgentId ?? null,
     connection: sourceCandidate(mission, resolved.adapterType, resolved.model)?.connection ?? null,
+    skills: role.skills ?? [],
     expectedSpendingClass: row.expectedSpendingClass ?? resolved.spendingClass,
     instructions: roleInstructions({ missionTitle: mission.title, role, brief: plan.brief }),
     settings,

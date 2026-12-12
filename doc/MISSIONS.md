@@ -374,10 +374,20 @@ The Strategist works a step through its run-scoped agent token:
    `X-Paperclip-Run-Id`.
 
 A `replan` step submits the whole revised plan to `/plan-proposals`, not a
-diff. The Strategist's instructions
-(`server/src/built-ins/agents/strategist/AGENTS.md`) and the step task's text
-spell out the revision rules (keep frozen nodes and staffed roles) and how to
-build on a follow-up round's `parent` block.
+diff. The step task's text names the schemas and the revision rules (keep frozen
+nodes and staffed roles).
+
+**Skills (M5).** The protocol lives in the bundled catalog skill
+`mission-planning` (`packages/skills-catalog/catalog/bundled/paperclip-operations/`):
+the context, each step's rules, submitting, fixing a `422`, follow-up rounds and
+files. The Strategist's `AGENTS.md` keeps its role, a pointer to the skill and
+its boundaries. While a mission waits on the Strategist and it meets every
+requirement, reconcile installs the skill into the company and adds it to the
+Strategist's desired skills (a no-op once there). A plan role may name up to five
+catalog skill ids in `skills`, chosen from the capability snapshot's
+`catalogSkills`; rule `W8` refuses an unknown or repeated id. The hire installs
+each and adds it to the new agent's desired skills, as a skill edit does. A
+reused agent's skills are not changed.
 
 A proposal is accepted only from the Strategist, during a live run on the current
 step task. It is validated against the schemas and the mission rules. A rejected

@@ -898,6 +898,30 @@ describe("publish steps (M5)", () => {
   });
 });
 
+describe("role skills (M5)", () => {
+  const PLANNING = "paperclipai:bundled:paperclip-operations:task-planning";
+  const withSkills = (skills: string[]) => {
+    const plan = validPlan();
+    (plan.workforce.roles[1] as Record<string, unknown>).skills = skills;
+    return plan;
+  };
+  const issues = (plan: ReturnType<typeof validPlan>, catalog?: Set<string>) => {
+    const result = validateMissionPlan(plan.workforce, plan.graph, { ...planContext(), ...(catalog ? { catalogSkillIds: catalog } : {}) });
+    return result.ok ? [] : result.issues.map((issue) => `${issue.code} ${issue.path}: ${issue.message}`);
+  };
+
+  it("lets a role name catalog skills, and a role without any hires as before", () => {
+    expect(issues(withSkills([PLANNING]), new Set([PLANNING]))).toEqual([]);
+    expect(issues(validPlan(), new Set())).toEqual([]);
+  });
+
+  it("refuses a skill the catalog does not have, a repeat, and more than five", () => {
+    expect(issues(withSkills(["made-up"]), new Set([PLANNING]))).toEqual(['W8 workforce.roles[1].skills[0]: Unknown catalog skill "made-up"']);
+    expect(issues(withSkills([PLANNING, PLANNING]), new Set([PLANNING]))).toEqual([`W8 workforce.roles[1].skills[1]: Skill "${PLANNING}" is listed twice`]);
+    expect(issues(withSkills(["a", "b", "c", "d", "e", "f"]))).toHaveLength(1);
+  });
+});
+
 describe("portable missions (M5)", () => {
   const plan = validPlan();
   const portable = (overrides: Record<string, unknown> = {}) => ({

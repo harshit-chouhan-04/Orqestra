@@ -31,6 +31,7 @@ import {
   aiConnectionMetadataSchema,
   isAgentUsingPlatformInference,
   MISSION_NODE_ORIGIN_KIND,
+  MISSION_PLANNING_SKILL_ID,
   MISSION_STEP_ORIGIN_KIND,
   MISSION_STRATEGIST_BUILT_IN_KEY,
   type MissionSettings,
@@ -48,6 +49,9 @@ import { issueThreadInteractionService } from "../../../services/issue-thread-in
 import { approvalService } from "../../../services/approvals.js";
 import { builtInAgentService } from "../../../services/built-in-agents.js";
 import { agentService } from "../../../services/agents.js";
+import { companySkillService } from "../../../services/company-skills.js";
+import { readPaperclipSkillSyncPreference, writePaperclipSkillSyncPreference } from "@paperclipai/adapter-utils/server-utils";
+import { catalogSkills, getCatalogSkill } from "@paperclipai/skills-catalog";
 import { budgetService, budgetServiceInTransaction } from "../../../services/budgets.js";
 import { computeObservedSpend, computeObservedSpends } from "../../../services/budget-exposure.js";
 import { heartbeatService } from "../../../services/heartbeat.js";
@@ -609,6 +613,17 @@ function bindPorts(db: Db, publications: ActivityPublication[] | undefined): Mis
     },
 
     strategist,
+    async ensureAgentSkills(companyId, agentId, catalogIds) {
+      const [agent] = await db.select().from(agents).where(and(eq(agents.companyId, companyId), eq(agents.id, agentId)));
+      if (!agent || agent.status === "terminated") return false;
+      const result = await withCatalogSkills(db, companyId, (agent.adapterConfig ?? {}) as Record<string, unknown>, catalogIds);
+      if (!result.changed) return false;
+      const updated = await agentService(db).update(agent.id, { adapterConfig: result.adapterConfig } as never, {
+        expectedConfigurationRevision: agentConfigurationRevision(agent as never),
+        recordRevision: { source: "missions" },
+      } as never).catch(() => null);
+      return updated !== null;
+    },
     async applyStrategistGuards(companyId, agentId, settings: MissionSettings) {
       const [agent] = await db.select().from(agents).where(and(eq(agents.companyId, companyId), eq(agents.id, agentId)));
       if (!agent || agent.status === "terminated") return false;
@@ -707,7 +722,11 @@ function bindPorts(db: Db, publications: ActivityPublication[] | undefined): Mis
         ))
         .orderBy(toolConnections.name, toolCatalogEntries.toolName)
         .limit(200);
-      return { takenAt: now.toISOString(), agents: capabilityAgents, models: [...models.values()], publishTools };
+      // M5 decision 20: catalog skills a role may name, for the Strategist to choose from.
+      const roleSkills = catalogSkills
+        .filter((skill) => skill.compatibility === "compatible" && skill.id !== MISSION_PLANNING_SKILL_ID)
+        .map((skill) => ({ id: skill.id, name: skill.name, description: skill.description }));
+      return { takenAt: now.toISOString(), agents: capabilityAgents, models: [...models.values()], publishTools, catalogSkills: roleSkills };
     },
     pricer: priceResolvedModel,
 
@@ -983,7 +1002,9 @@ async function hireMissionAgent(db: Db, input: MissionHireInput): Promise<Missio
     const bundle = await agentInstructionsService(db).materializeManagedBundle(created as never, { "AGENTS.md": input.instructions }, {
       entryFile: "AGENTS.md", replaceExisting: false,
     } as never) as { adapterConfig: Record<string, unknown> };
-    await agentService(db).update(created.id, { adapterConfig: bundle.adapterConfig } as never, {
+    // M5 decision 20: the role's catalog skills, attached as a skill edit would.
+    const withSkills = await withCatalogSkills(db, input.companyId, bundle.adapterConfig, input.skills ?? []);
+    await agentService(db).update(created.id, { adapterConfig: withSkills.adapterConfig } as never, {
       allowPendingApprovalConfigUpdate: true, recordRevision: { source: "missions" },
     } as never);
     // M4: a pending hire waits for the one team approval staffing asks for once every role is hired.
@@ -991,6 +1012,27 @@ async function hireMissionAgent(db: Db, input: MissionHireInput): Promise<Missio
   } catch (error) {
     return { ok: false, code: "role_hire_failed", detail: error instanceof Error ? error.message : "The hire failed" };
   }
+}
+
+/**
+ * M5 decisions 19-20: installs each catalog skill into the company (a no-op when
+ * it is there) and adds it to the agent's desired skills, as a skill edit does.
+ * A skill that cannot be installed is left out and reported.
+ */
+async function withCatalogSkills(db: Db, companyId: string, adapterConfig: Record<string, unknown>, catalogIds: readonly string[]) {
+  const entries = [...readPaperclipSkillSyncPreference(adapterConfig).desiredSkillEntries];
+  const unavailable: string[] = [];
+  let changed = false;
+  for (const catalogId of catalogIds) {
+    const catalogSkill = getCatalogSkill(catalogId);
+    if (!catalogSkill) { unavailable.push(catalogId); continue; }
+    if (entries.some((entry) => entry.key === catalogSkill.key)) continue;
+    const installed = await companySkillService(db).installFromCatalog(companyId, { catalogSkillId: catalogId }).catch(() => null);
+    if (!installed) { unavailable.push(catalogId); continue; }
+    entries.push({ key: installed.skill.key, versionId: null });
+    changed = true;
+  }
+  return { adapterConfig: changed ? writePaperclipSkillSyncPreference(adapterConfig, entries) : adapterConfig, changed, unavailable };
 }
 
 /** Lifetime spend of the whole project, and whether its hard stop blocks the Strategist. */

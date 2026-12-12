@@ -58,6 +58,8 @@ export const MISSION_DATA_FENCE = "mission-data";
 
 /** The built-in agent key of the missions planner. */
 export const MISSION_STRATEGIST_BUILT_IN_KEY = "strategist";
+/** M5 decision 19: the catalog skill that holds the Strategist's step protocol. */
+export const MISSION_PLANNING_SKILL_ID = "paperclipai:bundled:paperclip-operations:mission-planning";
 
 /**
  * Built-in agents that stay hidden until their experimental flag is on (an
@@ -253,6 +255,8 @@ export const missionRoleSchema = z.object({
   requiresTools: z.array(z.enum(MISSION_TOOL_REQUIREMENTS)).max(5).default([]),
   reportsToRoleKey: missionKeySchema.nullable(),
   staffing: missionRoleStaffingSchema,
+  /** M5 decision 20: catalog skill ids the hire gets attached (from the snapshot's `catalogSkills`). */
+  skills: z.array(z.string().trim().min(1).max(200)).max(5).default([]),
 }).strict();
 export type MissionRole = z.infer<typeof missionRoleSchema>;
 

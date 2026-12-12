@@ -11,7 +11,9 @@ import {
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { instanceSettingsService } from "../services/instance-settings.js";
 import { MODEL, missionFixtures } from "./helpers/missions-fixtures.js";
-import { MISSION_NODE_ORIGIN_KIND } from "@paperclipai/shared";
+import { MISSION_NODE_ORIGIN_KIND, MISSION_PLANNING_SKILL_ID } from "@paperclipai/shared";
+import { readPaperclipSkillSyncPreference } from "@paperclipai/adapter-utils/server-utils";
+import { builtInAgentService } from "../services/built-in-agents.js";
 import { aiConnectionService } from "../services/ai-connections.js";
 import { createMissionUnitOfWork } from "../modules/missions/adapters/platform.js";
 import { documentService } from "../services/documents.js";
@@ -448,6 +450,46 @@ const support = await getEmbeddedPostgresTestSupport();
         target: { mode: "new_company", newCompanyName: `Older ${randomUUID()}` },
       } as never);
       expect(preview.warnings.some((warning) => /predates .*mission/.test(warning))).toBe(true);
+    });
+  });
+
+  describe("planning and role skills (M5 slice 7)", () => {
+    const TASK_PLANNING = "paperclipai:bundled:paperclip-operations:task-planning";
+    const desiredSkills = async (agentId: string) => {
+      const [agent] = await db.select({ adapterConfig: agents.adapterConfig }).from(agents).where(eq(agents.id, agentId));
+      return readPaperclipSkillSyncPreference((agent!.adapterConfig ?? {}) as Record<string, unknown>).desiredSkills;
+    };
+
+    it("lists catalog skills a role may name in the snapshot, not the Strategist's own", async () => {
+      const ready = await fixtures.approvedMission({ requireHireApproval: false });
+      const { catalogSkills } = await createMissionUnitOfWork(db).root.capabilitySnapshot(ready.companyId, null, new Date());
+      expect(catalogSkills?.map((skill) => skill.id)).toContain(TASK_PLANNING);
+      expect(catalogSkills?.map((skill) => skill.id)).not.toContain(MISSION_PLANNING_SKILL_ID);
+    });
+
+    it("gives the Strategist the mission-planning skill once", async () => {
+      const ready = await fixtures.approvedMission({ requireHireApproval: false });
+      const strategist = await builtInAgentService(db).ensure(ready.companyId, "strategist");
+      const ports = createMissionUnitOfWork(db).root;
+      expect(await ports.ensureAgentSkills(ready.companyId, strategist.agent!.id, [MISSION_PLANNING_SKILL_ID])).toBe(true);
+      expect(await desiredSkills(strategist.agent!.id)).toContain("paperclipai/bundled/paperclip-operations/mission-planning");
+      expect(await ports.ensureAgentSkills(ready.companyId, strategist.agent!.id, [MISSION_PLANNING_SKILL_ID])).toBe(false);
+    });
+
+    it("attaches a role's catalog skills to its hire", async () => {
+      const ready = await fixtures.approvedMission({ requireHireApproval: false });
+      const [plan] = await db.select().from(missionProposals)
+        .where(and(eq(missionProposals.missionId, ready.mission.id), eq(missionProposals.step, "plan")));
+      const payload = plan!.payload as { workforce: { roles: Array<Record<string, unknown>> } };
+      payload.workforce.roles = payload.workforce.roles.map((role) => (role.roleKey === "dev" ? { ...role, skills: [TASK_PLANNING] } : role));
+      await db.update(missionProposals).set({ payload: payload as never }).where(eq(missionProposals.id, plan!.id));
+      await ready.missionsModule.launch(fixtures.launchInput(ready.companyId, ready.mission));
+      await ready.missionsModule.reconcile(ready.mission.id);
+      const roles = await db.select({ roleKey: missionRoles.roleKey, agentId: missionRoles.agentId }).from(missionRoles).where(eq(missionRoles.missionId, ready.mission.id));
+      const dev = roles.find((role) => role.roleKey === "dev")!;
+      const qa = roles.find((role) => role.roleKey === "qa")!;
+      expect(await desiredSkills(dev.agentId!)).toContain("paperclipai/bundled/paperclip-operations/task-planning");
+      expect(await desiredSkills(qa.agentId!)).not.toContain("paperclipai/bundled/paperclip-operations/task-planning");
     });
   });
 });

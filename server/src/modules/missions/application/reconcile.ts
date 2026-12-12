@@ -2,6 +2,7 @@ import { canonicalJson } from "../domain/render.js";
 import {
   isMissionTerminalPhase,
   MISSION_NODE_ORIGIN_KIND,
+  MISSION_PLANNING_SKILL_ID,
   MISSION_STEP_ORIGIN_KIND,
   missionBriefSchema,
   type MissionBrief,
@@ -71,6 +72,8 @@ export async function strategistState(ports: MissionPorts, mission: MissionRecor
     snapshot = await ports.strategist(mission.companyId, mission.strategistApprovalId);
     requirements = requirementsFor(snapshot, settings);
   }
+  // M5 decision 19: the Strategist's step protocol is the mission-planning skill. A no-op once attached.
+  if (snapshot.agent && !requirements.length) await ports.ensureAgentSkills(mission.companyId, snapshot.agent.id, [MISSION_PLANNING_SKILL_ID]);
   return { snapshot, requirements };
 }
 

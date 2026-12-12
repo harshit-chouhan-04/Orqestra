@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "packageName": "@paperclipai/skills-catalog",
   "packageVersion": "0.3.1",
-  "generatedAt": "2026-11-09T20:56:52.178Z",
+  "generatedAt": "2026-12-12T09:58:32.302Z",
   "skills": [
     {
       "id": "paperclipai:bundled:docs:doc-maintenance",
@@ -72,6 +72,38 @@
         }
       ],
       "contentHash": "sha256:88dc13560371fb364963782cb4f6eeb4090fcde92ee3774479428ed6b90e11c1"
+    },
+    {
+      "id": "paperclipai:bundled:paperclip-operations:mission-planning",
+      "key": "paperclipai/bundled/paperclip-operations/mission-planning",
+      "kind": "bundled",
+      "category": "paperclip-operations",
+      "slug": "mission-planning",
+      "name": "mission-planning",
+      "description": "The Strategist's protocol for a mission step: read the context, write the brief or plan, submit it, and fix every 422 issue. Use on a mission brief, plan or replan step task.",
+      "path": "catalog/bundled/paperclip-operations/mission-planning",
+      "entrypoint": "SKILL.md",
+      "trustLevel": "markdown_only",
+      "compatibility": "compatible",
+      "defaultInstall": false,
+      "recommendedForRoles": [
+        "strategist"
+      ],
+      "requires": [],
+      "tags": [
+        "paperclip",
+        "missions",
+        "planning"
+      ],
+      "files": [
+        {
+          "path": "SKILL.md",
+          "kind": "skill",
+          "sizeBytes": 6967,
+          "sha256": "991cafab32419435554e8b67531b5afabf4b3fcb031ac8f5f0c0dc9dfbc3ba84"
+        }
+      ],
+      "contentHash": "sha256:f9c5432f1a61f512fadf11d1c7663acfcbd0114430283557b834c7f4012af996"
     },
     {
       "id": "paperclipai:bundled:paperclip-operations:reflection-coach",

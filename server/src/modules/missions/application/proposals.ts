@@ -231,6 +231,8 @@ export async function submitPlanProposal(
       reusableAgentIds: new Set(snapshot.agents.map((agent) => agent.agentId)),
       strategistAgentId: mission.strategistAgentId,
       publishTools: snapshot.publishTools ?? [],
+      // A snapshot taken before M5 lists no catalog skills; its plans name none.
+      catalogSkillIds: new Set((snapshot.catalogSkills ?? []).map((skill) => skill.id)),
       ...(step === "replan" ? { revision: await revisionRules(tx, mission) } : {}),
     });
     if (!result.ok) return { ok: false, issues: result.issues };
