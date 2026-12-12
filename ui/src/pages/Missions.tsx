@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Rocket } from "lucide-react";
 import type {
   MissionPhase,
@@ -12,6 +12,7 @@ import type {
 } from "@paperclipai/shared";
 import { MISSION_PROMPT_MAX_LENGTH, suggestedRevisionBudgetCents } from "@paperclipai/shared";
 import { missionsApi } from "../api/missions";
+import { projectsApi } from "../api/projects";
 import { ApiError } from "../api/client";
 import { useCompany } from "../context/CompanyContext";
 import { useBreadcrumbs } from "../context/BreadcrumbContext";
@@ -28,6 +29,7 @@ import { StatusBadge } from "../components/StatusBadge";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Input } from "@/components/ui/input";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Checkbox } from "@/components/ui/checkbox";
 
 /** Mission phases mapped onto the shared status vocabulary so badges read the same everywhere. */
@@ -103,6 +105,7 @@ const STOP_COPY: Record<MissionStopCode, string> = {
   role_agent_unavailable: "An agent the plan uses cannot take work (paused, removed or not approved).",
   role_hire_failed: "A hire could not be created. Retry, or check the activity log for the reason.",
   execution_budget_reached: "The execution budget is used up. Raise it from the project's budget incident; the mission resumes on its own.",
+  mission_budget_reached: "The mission spent its own execution budget. The shared project keeps running other work. Raise the mission's budget to resume.",
   credits_exhausted: "The workspace is out of credits. The mission resumes on its own once credits are added.",
   node_cancelled: "A mission task was cancelled. Reopen it, then retry.",
   verification_failed: "A verifier did not accept the work. Review its task, reopen it when fixed, then retry.",
@@ -128,7 +131,6 @@ const SPENDING_CLASS_LABEL: Record<MissionSpendingClass, string> = {
 };
 
 const LAUNCH_BLOCKER_COPY: Record<string, string> = {
-  mission_launch_attached_project: "This mission uses an existing project. Launching is only available for missions that created their own project.",
   mission_plan_missing: "The approved plan could not be read.",
   estimate_over_cap: "The estimate is over the execution budget cap.",
   role_model_unset: "No eligible model for role",
@@ -153,14 +155,21 @@ function PhaseBadge({ phase }: { phase: MissionPhase }) {
   return <StatusBadge status={PHASE_STATUS[phase] ?? "pending"} label={PHASE_LABEL[phase] ?? phase} />;
 }
 
-function NewMissionForm({ companyId }: { companyId: string }) {
+export function NewMissionForm({ companyId }: { companyId: string }) {
   const queryClient = useQueryClient();
   const { pushToast } = useToastActions();
   const [prompt, setPrompt] = useState("");
   // One key per draft: a retried submit of the same draft returns the same mission.
   const [idempotencyKey, setIdempotencyKey] = useState(newIdempotencyKey);
+  // M4: a mission may work in a project the company already has; "new" creates one.
+  const [projectChoice, setProjectChoice] = useState("new");
+  const projects = useQuery({ queryKey: queryKeys.projects.list(companyId), queryFn: () => projectsApi.list(companyId) });
   const create = useMutation({
-    mutationFn: () => missionsApi.create(companyId, { prompt: prompt.trim(), idempotencyKey, project: { mode: "create" } }),
+    mutationFn: () => missionsApi.create(companyId, {
+      prompt: prompt.trim(),
+      idempotencyKey,
+      project: projectChoice === "new" ? { mode: "create" } : { mode: "attach", projectId: projectChoice },
+    }),
     onSuccess: (mission) => {
       setPrompt("");
       setIdempotencyKey(newIdempotencyKey());
@@ -186,6 +195,24 @@ function NewMissionForm({ companyId }: { companyId: string }) {
         placeholder="Describe the outcome you want. The Strategist writes a brief, proposes a team and a plan, and estimates the cost for you to approve."
         aria-label="Mission prompt"
       />
+      <div className="flex flex-wrap items-center gap-2">
+        <Select value={projectChoice} onValueChange={setProjectChoice}>
+          <SelectTrigger className="w-64" aria-label="Mission project">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="new">A new project</SelectItem>
+            {(projects.data ?? []).map((project) => <SelectItem key={project.id} value={project.id}>{project.name}</SelectItem>)}
+          </SelectContent>
+        </Select>
+        <p className="text-xs text-muted-foreground">
+          {projects.isError
+            ? `Projects did not load (${errorMessage(projects.error)}); the mission gets a new project.`
+            : projectChoice === "new"
+              ? "The mission creates its own project."
+              : "Launch adds the mission's execution budget to this project's budget. The mission stops at its own budget."}
+        </p>
+      </div>
       <div className="flex items-center justify-between gap-2">
         <p className="text-xs text-muted-foreground">Nothing is hired and no work starts until you approve the plan and launch it.</p>
         <Button type="submit" size="sm" disabled={tooShort || create.isPending}>
@@ -214,9 +241,12 @@ export function Missions() {
     setBreadcrumbs([{ label: "Missions" }]);
   }, [setBreadcrumbs]);
 
-  const missionsQuery = useQuery({
-    queryKey: queryKeys.missions.list(selectedCompanyId ?? ""),
-    queryFn: () => missionsApi.list(selectedCompanyId!),
+  // Newest first, a page at a time (M4).
+  const missionsQuery = useInfiniteQuery({
+    queryKey: queryKeys.missions.page(selectedCompanyId ?? "", {}),
+    queryFn: ({ pageParam }) => missionsApi.list(selectedCompanyId!, pageParam ? { cursor: pageParam } : {}),
+    initialPageParam: null as string | null,
+    getNextPageParam: (page) => page.nextCursor,
     enabled: !!selectedCompanyId,
   });
   const view = useQueryView(missionsQuery);
@@ -228,16 +258,23 @@ export function Missions() {
   if (view.kind === "error") {
     return <QueryErrorState size="page" error={view.error} action="load missions" onRetry={view.retry} retrying={view.isFetching} />;
   }
-  const missions = missionsQuery.data ?? [];
+  const missions = missionsQuery.data?.pages.flatMap((page) => page.items) ?? [];
   return (
     <div className="space-y-6">
       <NewMissionForm companyId={selectedCompanyId} />
       {missions.length === 0 ? (
         <EmptyState placement="upper" icon={Rocket} message="No missions yet. Describe an outcome above to plan your first one." />
       ) : (
-        <ul className="space-y-1">
-          {missions.map((mission) => <MissionRow key={mission.id} mission={mission} />)}
-        </ul>
+        <>
+          <ul className="space-y-1">
+            {missions.map((mission) => <MissionRow key={mission.id} mission={mission} />)}
+          </ul>
+          {missionsQuery.hasNextPage ? (
+            <Button variant="outline" size="sm" onClick={() => void missionsQuery.fetchNextPage()} disabled={missionsQuery.isFetchingNextPage}>
+              {missionsQuery.isFetchingNextPage ? "Loading…" : "Load more"}
+            </Button>
+          ) : null}
+        </>
       )}
     </div>
   );
@@ -271,11 +308,53 @@ function MissionActions({ mission }: { mission: MissionView }) {
         <Button size="sm" onClick={() => run.mutate("retry")} disabled={run.isPending}>Retry</Button>
       ) : null}
       {/* Budget and credits pauses end on their own; the server refuses a manual resume. */}
-      {mission.phase === "paused" && mission.stop?.code !== "execution_budget_reached" && mission.stop?.code !== "credits_exhausted" ? (
+      {mission.phase === "paused" && mission.stop?.code !== "execution_budget_reached" && mission.stop?.code !== "credits_exhausted"
+        && mission.stop?.code !== "mission_budget_reached" ? (
         <Button size="sm" onClick={() => run.mutate("resume")} disabled={run.isPending}>Resume</Button>
       ) : null}
+      {mission.phase === "paused" && mission.stop?.code === "mission_budget_reached" ? <RaiseMissionBudget mission={mission} /> : null}
       <Button size="sm" variant="outline" onClick={() => run.mutate("cancel")} disabled={run.isPending}>Cancel mission</Button>
     </div>
+  );
+}
+
+/** M4: a mission stopped at its own budget in a shared project resumes with a larger execution budget. */
+export function RaiseMissionBudget({ mission }: { mission: MissionView }) {
+  const queryClient = useQueryClient();
+  const { pushToast } = useToastActions();
+  const current = mission.execution?.budgetCents ?? 0;
+  const spent = Number(mission.execution?.spentCents ?? "0");
+  const floor = Math.max(current, spent);
+  const [dollars, setDollars] = useState(() => (Math.ceil((floor * 1.5) / 100)).toFixed(2));
+  const cents = /^\d+(\.\d{1,2})?$/.test(dollars.trim()) ? Math.round(Number(dollars.trim()) * 100) : null;
+  const valid = cents !== null && cents > floor;
+  const raise = useMutation({
+    mutationFn: (budgetCents: number) => missionsApi.resumeWithBudget(mission.companyId, mission.id, mission.phaseVersion, budgetCents),
+    onSuccess: (next) => {
+      queryClient.setQueryData(queryKeys.missions.detail(mission.companyId, mission.id), next);
+      queryClient.invalidateQueries({ queryKey: queryKeys.missions.list(mission.companyId) });
+    },
+    onError: (error) => pushToast({ title: "The mission did not resume", body: errorMessage(error), tone: "error" }),
+  });
+  return (
+    <form
+      className="flex items-center gap-2"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (valid) raise.mutate(cents!);
+      }}
+    >
+      <Input
+        value={dollars}
+        onChange={(event) => setDollars(event.target.value)}
+        inputMode="decimal"
+        aria-label="New execution budget in dollars"
+        aria-invalid={!valid || undefined}
+        title={`More than ${formatCents(floor)}`}
+        className="h-8 w-28 font-mono"
+      />
+      <Button type="submit" size="sm" disabled={!valid || raise.isPending}>Raise budget and resume</Button>
+    </form>
   );
 }
 

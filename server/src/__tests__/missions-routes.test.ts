@@ -14,11 +14,14 @@ const mockMissions = vi.hoisted(() => ({
   updateSettings: vi.fn(),
   create: vi.fn(),
   list: vi.fn(),
+  drafts: { list: vi.fn(), save: vi.fn(), delete: vi.fn() },
   get: vi.fn(),
   cancel: vi.fn(),
   retry: vi.fn(),
   resume: vi.fn(),
   launch: vi.fn(),
+  inputsReady: vi.fn(),
+  requestChanges: vi.fn(),
   context: vi.fn(),
   submitBrief: vi.fn(),
   submitPlan: vi.fn(),
@@ -56,7 +59,7 @@ describe("mission routes", () => {
     vi.clearAllMocks();
     mockMissions.missionsEnabled.mockResolvedValue(true);
     mockAccessService.decide.mockResolvedValue({ allowed: true });
-    mockMissions.list.mockResolvedValue([]);
+    mockMissions.list.mockResolvedValue({ items: [], nextCursor: null, counts: { active: 0, completed: 0, stopped: 0 } });
     mockMissions.create.mockResolvedValue({ mission: { id: missionId }, replayed: false });
   });
 
@@ -71,6 +74,94 @@ describe("mission routes", () => {
     const res = await request(await createApp(board([otherCompanyId]))).get(`/api/companies/${companyId}/missions`);
     expect(res.status).toBe(403);
     expect(mockMissions.list).not.toHaveBeenCalled();
+  });
+
+  it("passes the list query through, with the limit as a number (M4)", async () => {
+    const res = await request(await createApp(board())).get(`/api/companies/${companyId}/missions`)
+      .query({ state: "active", q: "pricing", cursor: missionId, limit: "20" });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(res.body).toEqual({ items: [], nextCursor: null, counts: { active: 0, completed: 0, stopped: 0 } });
+    expect(mockMissions.list).toHaveBeenCalledWith(companyId, { state: "active", q: "pricing", cursor: missionId, limit: 20 });
+  });
+
+  it("rejects an unknown list state or a limit over 100 before the module runs", async () => {
+    for (const query of [{ state: "paused" }, { limit: "101" }, { sort: "title" }]) {
+      const res = await request(await createApp(board())).get(`/api/companies/${companyId}/missions`).query(query);
+      expect(res.status, JSON.stringify(query)).toBe(400);
+    }
+    expect(mockMissions.list).not.toHaveBeenCalled();
+  });
+
+  describe("files on a request (M4)", () => {
+    it("ends the hold for a board member, and passes attachmentsPending through create and change requests", async () => {
+      mockMissions.inputsReady.mockResolvedValue({ id: missionId, inputsHeldUntil: null });
+      mockMissions.requestChanges.mockResolvedValue({ id: missionId });
+      const app = await createApp(board());
+      const ready = await request(app).post(`/api/companies/${companyId}/missions/${missionId}/inputs-ready`).send({});
+      expect(ready.status, JSON.stringify(ready.body)).toBe(200);
+      expect(mockMissions.inputsReady).toHaveBeenCalledWith({ companyId, missionId, userId: "board-user" });
+
+      const created = await request(app).post(`/api/companies/${companyId}/missions`).send({ ...createBody, attachmentsPending: true });
+      expect(created.status, JSON.stringify(created.body)).toBeLessThan(300);
+      expect(mockMissions.create).toHaveBeenCalledWith(expect.objectContaining({ body: expect.objectContaining({ attachmentsPending: true }) }));
+
+      const changes = await request(app).post(`/api/companies/${companyId}/missions/${missionId}/changes`)
+        .send({ expectedPhaseVersion: 3, text: "Use the attached logo", attachmentsPending: true });
+      expect(changes.status, JSON.stringify(changes.body)).toBe(200);
+      expect(mockMissions.requestChanges).toHaveBeenCalledWith(expect.objectContaining({ attachmentsPending: true, text: "Use the attached logo" }));
+    });
+
+    it("refuses inputs-ready from an agent or another company", async () => {
+      const fromAgent = await request(await createApp(agentActor())).post(`/api/companies/${companyId}/missions/${missionId}/inputs-ready`).send({});
+      expect(fromAgent.status).toBe(403);
+      const elsewhere = await request(await createApp(board([otherCompanyId]))).post(`/api/companies/${companyId}/missions/${missionId}/inputs-ready`).send({});
+      expect(elsewhere.status).toBe(403);
+      expect(mockMissions.inputsReady).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("drafts (M4)", () => {
+    const draftId = "55555555-5555-4555-8555-555555555555";
+
+    it("lists, saves and deletes the signed-in person's drafts", async () => {
+      mockMissions.drafts.list.mockResolvedValue([]);
+      mockMissions.drafts.save.mockResolvedValue({ id: draftId, prompt: "Plan a launch email" });
+      const app = await createApp(board());
+      expect((await request(app).get(`/api/companies/${companyId}/mission-drafts`)).status).toBe(200);
+      expect(mockMissions.drafts.list).toHaveBeenCalledWith(companyId, "board-user");
+
+      const saved = await request(app).put(`/api/companies/${companyId}/mission-drafts/${draftId}`).send({ prompt: "  Plan a launch email  ", parentMissionId: missionId });
+      expect(saved.status, JSON.stringify(saved.body)).toBe(200);
+      expect(mockMissions.drafts.save).toHaveBeenCalledWith({ companyId, userId: "board-user", draftId, prompt: "Plan a launch email", parentMissionId: missionId });
+
+      expect((await request(app).delete(`/api/companies/${companyId}/mission-drafts/${draftId}`)).status).toBe(204);
+      expect(mockMissions.drafts.delete).toHaveBeenCalledWith({ companyId, userId: "board-user", draftId });
+    });
+
+    it("keeps drafts from agents, other companies and people with no user id", async () => {
+      for (const actor of [agentActor(), board([otherCompanyId]), { ...board(), userId: null }]) {
+        const res = await request(await createApp(actor)).get(`/api/companies/${companyId}/mission-drafts`);
+        expect(res.status, JSON.stringify(actor)).toBe(403);
+      }
+      expect(mockMissions.drafts.list).not.toHaveBeenCalled();
+    });
+
+    it("rejects an empty prompt, an unknown key or a malformed id before the module runs", async () => {
+      const app = await createApp(board());
+      for (const [id, body] of [[draftId, { prompt: "   " }], [draftId, { prompt: "Plan", title: "x" }], ["not-a-uuid", { prompt: "Plan" }]] as const) {
+        const res = await request(app).put(`/api/companies/${companyId}/mission-drafts/${id}`).send(body);
+        expect(res.status, JSON.stringify(body)).toBe(400);
+      }
+      expect(mockMissions.drafts.save).not.toHaveBeenCalled();
+    });
+
+    it("answers someone else's draft as not found", async () => {
+      const { MissionError } = await import("../modules/missions/application/ports.js");
+      mockMissions.drafts.delete.mockRejectedValue(new MissionError("not_found", "mission_draft_not_found", "Draft not found"));
+      const res = await request(await createApp(board())).delete(`/api/companies/${companyId}/mission-drafts/${draftId}`);
+      expect(res.status).toBe(404);
+      expect(res.body).toMatchObject({ details: { code: "mission_draft_not_found" } });
+    });
   });
 
   it("creates a mission for a board user and passes the add-agent decision through", async () => {

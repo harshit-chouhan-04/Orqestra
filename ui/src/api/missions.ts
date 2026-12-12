@@ -1,10 +1,19 @@
-import type { CreateMission, MissionSettingsView, MissionSummary, MissionView, UpdateMissionSettings } from "@paperclipai/shared";
+import type { CreateMission, MissionListPage, MissionListQuery, MissionSettingsView, MissionView, UpdateMissionSettings } from "@paperclipai/shared";
 import { api } from "./client";
 
 const base = (companyId: string) => `/companies/${companyId}/missions`;
 
+/** The list query as a query string, leaving out what is not set. */
+function listQuery(query: MissionListQuery): string {
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(query)) if (value !== undefined && value !== "") params.set(key, String(value));
+  const text = params.toString();
+  return text ? `?${text}` : "";
+}
+
 export const missionsApi = {
-  list: (companyId: string) => api.get<MissionSummary[]>(base(companyId)),
+  /** A page of missions, newest first, each with its status digest (M4). */
+  list: (companyId: string, query: MissionListQuery = {}) => api.get<MissionListPage>(`${base(companyId)}${listQuery(query)}`),
   get: (companyId: string, missionId: string) => api.get<MissionView>(`${base(companyId)}/${missionId}`),
   create: (companyId: string, body: CreateMission) => api.post<MissionView>(base(companyId), body),
   cancel: (companyId: string, missionId: string, expectedPhaseVersion: number) =>
@@ -18,6 +27,9 @@ export const missionsApi = {
       expectedPhaseVersion,
       ...(planningBudgetCents !== undefined ? { planningBudgetCents } : {}),
     }),
+  /** M4: a mission stopped at its own budget in a shared project continues with a larger execution budget. */
+  resumeWithBudget: (companyId: string, missionId: string, expectedPhaseVersion: number, executionBudgetCents: number) =>
+    api.post<MissionView>(`${base(companyId)}/${missionId}/resume`, { expectedPhaseVersion, executionBudgetCents }),
   /** M3: ask a launched mission for changes; the Strategist revises its plan. */
   requestChanges: (companyId: string, missionId: string, expectedPhaseVersion: number, text: string) =>
     api.post<MissionView>(`${base(companyId)}/${missionId}/changes`, { expectedPhaseVersion, text }),

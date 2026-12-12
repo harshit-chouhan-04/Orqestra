@@ -843,6 +843,7 @@ export function ApprovalResolver({ item, companyId, toggle, onResolved, shareDra
 
   if (presentation === "card") {
     const hire = item.subject.metadata?.type === "hire_agent";
+    const team = item.subject.metadata?.type === "hire_agents";
     return <>
       <ApprovalCardPanel item={item} companyId={companyId} artifactRow={artifactRow} onViewDetails={onViewDetails} />
       {footerContext}
@@ -855,7 +856,7 @@ export function ApprovalResolver({ item, companyId, toggle, onResolved, shareDra
         </Button>
         <Button size="sm" onClick={() => approve.mutate()} disabled={pending}>
           {working === "accept" && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-          {hire ? "Approve hire" : "Approve"}
+          {hire ? "Approve hire" : team ? "Approve team" : "Approve"}
         </Button>
       </DecisionCardFooter>
     </>;

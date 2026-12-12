@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { expect } from "vitest";
-import { agents, companies, issues, missionNodes, missionProposals, missions, type Db } from "@paperclipai/db";
+import { agents, companies, issues, missionNodes, missionProposals, missions, projects, type Db } from "@paperclipai/db";
 import { documentService } from "../../services/documents.js";
 import { createMissions } from "../../modules/missions/index.js";
 
@@ -52,7 +52,9 @@ export function missionFixtures(db: Db) {
    * model was seen on), a hired producer and a hired verifier, and three tasks
    * plan -> build -> check.
    */
-  async function approvedMission(options: { requireHireApproval: boolean; capCents?: number | null; completeness?: "complete" | "partial"; nodes?: PlanNode[]; settings?: Record<string, unknown> }) {
+  async function approvedMission(options: { requireHireApproval: boolean; capCents?: number | null; completeness?: "complete" | "partial"; nodes?: PlanNode[]; settings?: Record<string, unknown>;
+    /** M4: plan in a project the company already has, with this name. */
+    attachProjectName?: string }) {
     const companyId = randomUUID();
     await db.insert(companies).values({ id: companyId, name: "Missions M2", issuePrefix: `X${companyId.slice(0, 4).toUpperCase()}`,
       requireBoardApprovalForNewAgents: false });
@@ -60,10 +62,15 @@ export function missionFixtures(db: Db) {
     await db.insert(agents).values({ id: leadId, companyId, name: "Lead", role: "pm", status: "idle", lifecycleState: "ready",
       adapterType: "claude_local", adapterConfig: { model: MODEL } });
     const missionsModule = createMissions(db);
+    let attachedProjectId: string | null = null;
+    if (options.attachProjectName) {
+      attachedProjectId = randomUUID();
+      await db.insert(projects).values({ id: attachedProjectId, companyId, name: options.attachProjectName, status: "in_progress" });
+    }
     const { mission } = await missionsModule.create({ companyId, userId: "local-board", canProvisionAgents: true, body: {
       prompt: "Build a landing page for the spring launch with a signup form",
       idempotencyKey: `mission-${randomUUID()}`,
-      project: { mode: "create" },
+      project: attachedProjectId ? { mode: "attach", projectId: attachedProjectId } : { mode: "create" },
       ...(options.capCents ? { executionBudgetCapCents: options.capCents } : {}),
     } });
     if (options.requireHireApproval) {

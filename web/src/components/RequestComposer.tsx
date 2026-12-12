@@ -1,13 +1,13 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowRight, ChevronDown } from "lucide-react";
-import { MISSION_PROMPT_MAX_LENGTH } from "@paperclipai/shared";
+import { MISSION_PROMPT_MAX_LENGTH, type MissionView } from "@paperclipai/shared";
 import { missionsApi } from "../api/missions";
+import { projectsApi } from "../api/projects";
 import { ApiError } from "../api/client";
 import { queryKeys } from "../lib/queryKeys";
 import { createUuid } from "../lib/uuid";
 import { cn } from "../lib/utils";
-import { deleteDraft, saveDraft } from "../lib/drafts";
 import { parseDollars } from "../lib/spend";
 import { useNavigate } from "react-router-dom";
 import { Button } from "@paperclipai/ui-kit/button";
@@ -15,6 +15,7 @@ import { Textarea } from "@paperclipai/ui-kit/textarea";
 import { Input } from "@paperclipai/ui-kit/input";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@paperclipai/ui-kit/collapsible";
 import { OutOfCreditsNotice, useOutOfCredits } from "./CreditBalance";
+import { MAX_REQUEST_FILES, RequestFileList, type RequestFile } from "./RequestFiles";
 
 /** The server's minimum prompt length (`createMissionSchema`). */
 export const MIN_REQUEST_LENGTH = 10;
@@ -67,46 +68,125 @@ export function RequestComposer({
   const [idempotencyKey] = useState(() => `orqestra-${createUuid()}`);
   const followUpOf = seed?.followUpOf ?? null;
 
+  // Whether the server holds a draft with this id, and the save in flight, which a send waits for.
+  const draftSaved = useRef(Boolean(seed?.draftId));
+  const pendingSave = useRef<Promise<unknown>>(Promise.resolve());
+  const sending = useRef(false);
+  const [draftError, setDraftError] = useState<string | null>(null);
+
   useEffect(() => {
     if (!seed) return;
     setPrompt(seed.prompt);
     if (seed.draftId) {
       setDraftId(seed.draftId);
+      draftSaved.current = true;
       setEdited(true);
     }
     textareaRef.current?.focus();
   }, [seed]);
 
-  // Keep the unsent request on this device so a closed tab does not lose it.
+  // Keep the unsent request on the server (M4), so a closed tab or another device does not lose it.
   useEffect(() => {
     if (!edited) return;
     const handle = window.setTimeout(() => {
-      saveDraft(companyId, { id: draftId, prompt, updatedAt: new Date().toISOString() });
+      if (sending.current) return;
+      const text = prompt.trim();
+      if (!text && !draftSaved.current) return;
+      const save = text
+        ? missionsApi.saveDraft(companyId, draftId, { prompt: text, parentMissionId: followUpOf?.id ?? null }).then(() => {
+          draftSaved.current = true;
+        })
+        : missionsApi.deleteDraft(companyId, draftId).then(() => {
+          draftSaved.current = false;
+        });
+      pendingSave.current = save.then(
+        () => {
+          setDraftError(null);
+          void queryClient.invalidateQueries({ queryKey: queryKeys.missions.drafts(companyId) });
+        },
+        (failure: unknown) => setDraftError(errorText(failure)),
+      );
     }, 600);
     return () => window.clearTimeout(handle);
-  }, [companyId, draftId, prompt, edited]);
+  }, [companyId, draftId, prompt, edited, followUpOf?.id, queryClient]);
+
+  // M4: a request may do its work in a project the workspace already has. "" is a new project.
+  const [projectId, setProjectId] = useState("");
+  const projects = useQuery({
+    queryKey: queryKeys.projects.summaries(companyId),
+    queryFn: () => projectsApi.summaries(companyId),
+    enabled: !followUpOf,
+  });
+  const existingProjects = (projects.data?.projects ?? []).filter((project) => project.status !== "archived");
 
   const limitCents = limit.trim() ? parseDollars(limit) : null;
   const limitInvalid = limit.trim() !== "" && (limitCents === null || limitCents <= 0);
 
+  // M4: files go on the request's root task after it is created; planning waits until they are in.
+  const [files, setFiles] = useState<RequestFile[]>([]);
+  const [sent, setSent] = useState<MissionView | null>(null);
+  const setFile = (key: string, patch: Partial<RequestFile>) =>
+    setFiles((current) => current.map((item) => (item.key === key ? { ...item, ...patch } : item)));
+
+  const done = (mission: MissionView) => {
+    // The server deleted the draft with the request.
+    queryClient.invalidateQueries({ queryKey: queryKeys.missions.list(companyId) });
+    navigate(`/work/${mission.id}`);
+  };
+
   const create = useMutation({
-    mutationFn: () => missionsApi.create(companyId, {
-      prompt: prompt.trim(),
-      idempotencyKey,
-      // A follow-up is a new round in the earlier request's project (M3); otherwise the request gets its own.
-      ...(followUpOf ? { parentMissionId: followUpOf.id } : { project: { mode: "create" as const } }),
-      ...(limitCents ? { executionBudgetCapCents: limitCents } : {}),
-    }),
-    onSuccess: (mission) => {
-      deleteDraft(companyId, draftId);
-      queryClient.invalidateQueries({ queryKey: queryKeys.missions.list(companyId) });
-      navigate(`/work/${mission.id}`);
+    mutationFn: async () => {
+      sending.current = true;
+      let mission = sent;
+      if (!mission) {
+        // A save still in flight lands first, so the send deletes the draft after it, not before.
+        await pendingSave.current;
+        mission = await missionsApi.create(companyId, {
+          prompt: prompt.trim(),
+          idempotencyKey,
+          draftId,
+          // A follow-up is a new round in the earlier request's project (M3); otherwise a new project or one picked (M4).
+          ...(followUpOf ? { parentMissionId: followUpOf.id }
+            : { project: projectId ? { mode: "attach" as const, projectId } : { mode: "create" as const } }),
+          ...(limitCents ? { executionBudgetCapCents: limitCents } : {}),
+          ...(files.length ? { attachmentsPending: true } : {}),
+        });
+        setSent(mission);
+      }
+      if (!files.length) return { mission, complete: true };
+      let failed = 0;
+      for (const item of files) {
+        if (item.status === "uploaded") continue;
+        setFile(item.key, { status: "uploading", error: null });
+        try {
+          await missionsApi.uploadFile(companyId, mission.rootIssueId, item.file);
+          setFile(item.key, { status: "uploaded" });
+        } catch (failure) {
+          failed += 1;
+          setFile(item.key, { status: "failed", error: errorText(failure) });
+        }
+      }
+      if (failed) return { mission, complete: false };
+      return { mission: await missionsApi.inputsReady(companyId, mission.id), complete: true };
     },
+    onError: () => {
+      if (!sent) sending.current = false;
+    },
+    onSuccess: ({ mission, complete }) => {
+      if (complete) done(mission);
+    },
+  });
+
+  // Planning starts without the files that did not upload.
+  const sendWithout = useMutation({
+    mutationFn: () => missionsApi.inputsReady(companyId, sent!.id),
+    onSuccess: done,
   });
 
   const error = requestPromptError(prompt);
   const outOfCredits = useOutOfCredits();
-  const canSend = prompt.trim().length >= MIN_REQUEST_LENGTH && !error && !limitInvalid && !create.isPending && !outOfCredits;
+  const canSend = prompt.trim().length >= MIN_REQUEST_LENGTH && !error && !limitInvalid && !create.isPending && !outOfCredits && !sent;
+  const failedFiles = files.filter((item) => item.status === "failed");
   const hero = size === "hero";
 
   return (
@@ -130,6 +210,7 @@ export function RequestComposer({
             setPrompt(event.target.value);
             setEdited(true);
           }}
+          readOnly={sent !== null}
           onKeyDown={(event) => {
             if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && canSend) {
               event.preventDefault();
@@ -151,17 +232,56 @@ export function RequestComposer({
             {error ?? "You'll see a plan and a cost estimate before any work starts."}
           </p>
           <Button type="submit" variant="orq" size="lg" disabled={!canSend} className="min-h-11">
-            {create.isPending ? "Sending…" : "Get started"}
+            {create.isPending ? (sent ? "Uploading files…" : "Sending…") : "Get started"}
             {create.isPending ? null : <ArrowRight aria-hidden="true" />}
           </Button>
         </div>
       </div>
 
+      <RequestFileList
+        files={files}
+        disabled={create.isPending || sent !== null}
+        onAdd={(picked) => setFiles((current) => [
+          ...current,
+          ...picked.slice(0, MAX_REQUEST_FILES - current.length)
+            .map((file) => ({ key: createUuid(), file, status: "waiting" as const, error: null })),
+        ])}
+        onRemove={(key) => setFiles((current) => current.filter((item) => item.key !== key))}
+      />
+
+      {sent && !create.isPending && (failedFiles.length || files.every((item) => item.status === "uploaded")) ? (
+        <div role="alert" className="space-y-2 rounded-lg bg-orq-danger-soft px-3 py-2 text-sm text-orq-danger">
+          {failedFiles.length ? (
+            <>
+              <p>Your request was sent, but {failedFiles.length === 1 ? "a file" : `${failedFiles.length} files`} didn't upload. Planning waits until you choose.</p>
+              <ul className="list-disc pl-5">
+                {failedFiles.map((item) => <li key={item.key}>{item.file.name}: {item.error}</li>)}
+              </ul>
+            </>
+          ) : <p>Your request was sent and its files are uploaded.</p>}
+          <div className="flex flex-wrap gap-2">
+            {failedFiles.length ? (
+              <Button type="button" variant="orq" className="min-h-11" onClick={() => create.mutate()}>Try again</Button>
+            ) : null}
+            <Button type="button" variant="outline" className="min-h-11" disabled={sendWithout.isPending} onClick={() => sendWithout.mutate()}>
+              {failedFiles.length ? "Send without them" : "Start planning"}
+            </Button>
+          </div>
+          {sendWithout.isError ? <p>{errorText(sendWithout.error)}</p> : null}
+        </div>
+      ) : null}
+
       {outOfCredits ? <OutOfCreditsNotice /> : null}
+
+      {draftError ? (
+        <p role="status" className="text-sm text-orq-warn">Your draft wasn't saved: {draftError}</p>
+      ) : null}
 
       {create.isError ? (
         <p role="alert" className="rounded-lg bg-orq-danger-soft px-3 py-2 text-sm text-orq-danger">
-          Your request wasn't sent: {errorText(create.error)} Your text is still here.
+          {sent
+            ? `Your request was sent, but planning didn't start: ${errorText(create.error)}`
+            : `Your request wasn't sent: ${errorText(create.error)} Your text is still here.`}
         </p>
       ) : null}
 
@@ -190,6 +310,28 @@ export function RequestComposer({
               ? "Enter an amount in dollars, like 25 or 25.50."
               : "Plans that would cost more than this are flagged before you approve them. You set the exact limit when you start work."}
           </p>
+          {followUpOf ? null : (
+            <div className="mt-4 space-y-1.5">
+              <label htmlFor={`${fieldId}-project`} className="block text-sm text-orq-ink">Where the work goes</label>
+              <select
+                id={`${fieldId}-project`}
+                className="orq-focus min-h-11 rounded-lg border border-orq-border bg-orq-surface px-3 text-sm text-orq-ink"
+                value={projectId}
+                onChange={(event) => setProjectId(event.target.value)}
+                aria-describedby={`${fieldId}-project-hint`}
+              >
+                <option value="">A new project</option>
+                {existingProjects.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}
+              </select>
+              <p id={`${fieldId}-project-hint`} className="text-sm text-orq-ink-muted">
+                {projects.isError
+                  ? `Your projects didn't load, so this request gets a new one: ${errorText(projects.error)}`
+                  : projectId
+                    ? "Your team works alongside what's already there. Starting work adds this request's spending limit to that project's limit."
+                    : "This request gets a project of its own."}
+              </p>
+            </div>
+          )}
         </CollapsibleContent>
       </Collapsible>
 

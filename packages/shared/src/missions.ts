@@ -120,6 +120,8 @@ export const MISSION_STOP_CODES = [
   "rework_used_downstream",
   // M3: a stale revision would go back to replanning, but the mission used its revisions.
   "replan_limit",
+  // M4: an attached mission spent its own execution budget; the shared project's stop still has room.
+  "mission_budget_reached",
 ] as const;
 export type MissionStopCode = (typeof MISSION_STOP_CODES)[number];
 
@@ -412,6 +414,13 @@ export const createMissionSchema = z.object({
   ]).optional(),
   /** M3: a follow-up round of a completed mission, in the same project. */
   parentMissionId: z.string().uuid().optional(),
+  /** M4: the sender's draft this request was written in; it is deleted with the create. */
+  draftId: z.string().uuid().optional(),
+  /**
+   * M4 decision 11: files follow on the root task. Planning waits for the
+   * `inputs-ready` command, or MISSION_INPUTS_HOLD_MS at most.
+   */
+  attachmentsPending: z.boolean().optional(),
   planningBudgetCents: cents(1_000_000).optional(),
   executionBudgetCapCents: cents(100_000_000).optional(),
   constraints: z.array(shortText(1000)).max(20).optional(),
@@ -420,6 +429,26 @@ export const createMissionSchema = z.object({
   path: ["project"],
 });
 export type CreateMission = z.infer<typeof createMissionSchema>;
+
+/** M4: how many unsent drafts one person keeps in one company. */
+export const MISSION_DRAFT_LIMIT = 50;
+
+/** M4: an unsent request, private to the person who wrote it. */
+export interface MissionDraft {
+  id: string;
+  prompt: string;
+  /** Set when the draft is a follow-up round of this mission. */
+  parentMissionId: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** M4: autosave of one draft. The id comes from the client, so a retried save changes nothing. */
+export const saveMissionDraftSchema = z.object({
+  prompt: z.string().trim().min(1).max(MISSION_PROMPT_MAX_LENGTH),
+  parentMissionId: z.string().uuid().nullable().optional(),
+}).strict();
+export type SaveMissionDraft = z.infer<typeof saveMissionDraftSchema>;
 
 export const missionBriefProposalSchema = z.object({
   stepSequence: z.number().int().min(1),
@@ -440,6 +469,8 @@ export const missionPhaseCommandSchema = z.object({
 export const resumeMissionSchema = z.object({
   expectedPhaseVersion: z.number().int().min(0),
   planningBudgetCents: cents(1_000_000).optional(),
+  /** M4: a mission stopped at its own budget resumes with a larger execution budget. */
+  executionBudgetCents: cents(100_000_000).optional(),
 }).strict();
 
 /** Starts execution of an approved plan (M2). Approving a plan never spends money; launching does. */
@@ -456,7 +487,12 @@ export const MISSION_CHANGE_REQUEST_MAX_LENGTH = 5_000;
 export const missionChangeRequestSchema = z.object({
   expectedPhaseVersion: z.number().int().min(0),
   text: z.string().trim().min(1).max(MISSION_CHANGE_REQUEST_MAX_LENGTH),
+  /** M4: files for the change follow on the root task; the revision waits for them as a new request does. */
+  attachmentsPending: z.boolean().optional(),
 }).strict();
+
+/** M4 decision 11: the longest a request waits for its files before planning starts anyway. */
+export const MISSION_INPUTS_HOLD_MS = 30 * 60_000;
 export type MissionChangeRequest = z.infer<typeof missionChangeRequestSchema>;
 
 export const cancelMissionSchema = z.object({
@@ -542,6 +578,53 @@ export interface MissionSummary {
   projectId: string;
   createdAt: string;
   updatedAt: string;
+  /** M4: what a list row needs to show status, progress and spend without the full view. */
+  digest: MissionDigest;
+}
+
+/**
+ * M4 decision 13: the inputs a request's status, progress and cost need, built
+ * by one server function for both the list and the full view, so a card and
+ * its page cannot disagree. Wording stays in the clients.
+ */
+export interface MissionDigest {
+  /** The kind of the interaction waiting on a person, if any. */
+  openInteraction: string | null;
+  /** A launched mission's plan revision is up for review or apply (M3). */
+  revision: boolean;
+  /** Approved changes of a launched mission wait to be applied (M3). */
+  revisionPending: boolean;
+  stopCode: MissionStopCode | null;
+  requirementCodes: MissionRequirementCode[];
+  terminal: boolean;
+  launched: boolean;
+  budgetPaused: boolean;
+  team: { total: number; ready: number; awaitingApproval: number };
+  /** Live steps; `withTask` of them have a task. `activeTitle` names the step when exactly one is active. */
+  steps: { total: number; withTask: number; done: number; active: number; blocked: number; activeTitle: string | null };
+  /** Planning plus work spend, as an exact decimal string of cents. */
+  spentCents: string;
+}
+
+/** M4 decision 15: list filters. Active is every unfinished phase. */
+export const MISSION_LIST_STATES = ["active", "completed", "stopped"] as const;
+export type MissionListState = (typeof MISSION_LIST_STATES)[number];
+
+export const missionListQuerySchema = z.object({
+  state: z.enum(MISSION_LIST_STATES).optional(),
+  q: z.string().trim().min(1).max(200).optional(),
+  cursor: z.string().min(1).max(200).optional(),
+  limit: z.coerce.number().int().min(1).max(100).optional(),
+}).strict();
+export type MissionListQuery = z.infer<typeof missionListQuerySchema>;
+
+export interface MissionListPage {
+  /** Newest first. */
+  items: MissionSummary[];
+  /** Pass as `cursor` for the next page; null on the last page. */
+  nextCursor: string | null;
+  /** Missions in each state, with the same title filter, across all pages. */
+  counts: Record<MissionListState, number>;
 }
 
 export const MISSION_ROLE_STAFFING_STATUSES = ["pending", "hiring", "awaiting_approval", "ready", "failed"] as const;
@@ -653,6 +736,8 @@ export interface MissionView extends MissionSummary {
   rework: { max: number };
   /** M3: the difference a revision makes, while it waits for approval or to be applied. */
   revision: MissionRevisionView | null;
+  /** M4: planning waits for files until this time (ISO), or null. */
+  inputsHeldUntil: string | null;
 }
 
 export interface MissionContext {
@@ -671,6 +756,16 @@ export interface MissionContext {
   revision: MissionRevisionContext | null;
   /** M3 decision 16: present for a follow-up round. */
   parent: MissionParentContext | null;
+  /** M4 decision 12: files on the root task, oldest first. Read each from `contentPath` with the run token. */
+  attachments: MissionAttachmentContext[];
+}
+
+export interface MissionAttachmentContext {
+  id: string;
+  name: string;
+  contentType: string;
+  byteSize: number;
+  contentPath: string;
 }
 
 /** M3 decision 16: what the earlier round produced, for a follow-up round to build on. */

@@ -2,6 +2,7 @@ import { notifyToolReviewChange } from "./tool-review-work-notifications.js";
 import { writeApprovalChange } from "./approval-work-notifications.js";
 import { approvalResolutionRecords, resolvableApprovalStatuses as resolvableStatuses } from "../lib/approval-records.js";
 import { notifyHireApproved } from "./hire-hook.js";
+import { TEAM_HIRE_APPROVAL_TYPE } from "@paperclipai/shared";
 
 import { and, asc, eq, inArray, sql, type SQL } from "drizzle-orm";
 import type { Db } from "@paperclipai/db";
@@ -195,6 +196,14 @@ export function approvalService(db: Db) {
     if (approval.type === "hire_agent") {
       const result = await decideHire({ approvalId: id }, status, userId, note);
       return { approval: result!.approval!, applied: result!.applied };
+    }
+    if (approval.type === TEAM_HIRE_APPROVAL_TYPE) {
+      const result = await createAgentLifecycle(db).decideTeamHire(id, status, userId, note);
+      for (const agentId of result.hireApprovedAgentIds) {
+        void notifyHireApproved(db, { companyId: result.approval.companyId, agentId, source: "approval", sourceId: result.approval.id,
+          approvedAt: result.approval.decidedAt ?? new Date() }).catch(() => {});
+      }
+      return { approval: result.approval, applied: result.applied };
     }
     return resolveApproval(id, status, userId, note);
   }

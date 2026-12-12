@@ -13,9 +13,8 @@ import { approvedPlan, type ApprovedPlan } from "./staffing.js";
 export function launchBlockers(mission: MissionRecord, plan: ApprovedPlan | null, settings: MissionSettings): string[] {
   if (!canLaunch(mission.phase as MissionPhase)) return [];
   const blockers: string[] = [];
-  // An attached project's budget belongs to its owner; M2 does not raise it. A follow-up round (M3)
-  // continues a project an earlier round created, so it may.
-  if (mission.projectMode !== "created" && mission.projectMode !== "continued") blockers.push("mission_launch_attached_project");
+  // M4 decisions 5 and 6: an attached project's hard stop is added to, never replaced, and Launch
+  // already needs budget permission, which covers a project budget edit. So attach needs no blocker.
   if (!plan) return [...blockers, "mission_plan_missing"];
   const estimate = mission.estimate as MissionEstimate | null;
   if (estimate?.capCheck?.withinCap === false) blockers.push("estimate_over_cap");
@@ -24,6 +23,35 @@ export function launchBlockers(mission: MissionRecord, plan: ApprovedPlan | null
     if (settings.requirePricedModelsForRoles && role.resolvedModel?.spendingClass === "unpriced") blockers.push(`role_unpriced:${role.roleKey}`);
   }
   return blockers;
+}
+
+/**
+ * M4 decision 5: adds to an attached project's lifetime hard stop. The new
+ * amount is max(current amount, project spend) + `addCents` (S17: an overspent
+ * project must end up with room), or spend + `addCents` when it has no stop.
+ * Never lowers it. Logged on the project, naming the mission.
+ */
+export async function raiseAttachedProjectBudget(
+  tx: MissionPorts,
+  mission: MissionRecord,
+  input: { addCents: number; executionBudgetCents: number; userId: string | null },
+): Promise<number | null> {
+  if (mission.projectMode !== "attached" || input.addCents <= 0) return null;
+  const [current, project] = await Promise.all([
+    tx.projectBudgetAmount(mission.companyId, mission.projectId),
+    tx.planningSpend(mission.companyId, mission.projectId, null),
+  ]);
+  const toCents = Math.max(current ?? 0, project.spentWholeCents) + input.addCents;
+  await tx.setAttachedProjectBudget(mission.companyId, mission.projectId, toCents, input.userId);
+  await tx.logActivity({
+    companyId: mission.companyId,
+    actor: { type: "user", id: input.userId ?? "board" },
+    action: "mission.project_budget_raised",
+    entity: { type: "project", id: mission.projectId },
+    issueId: mission.rootIssueId,
+    details: { missionId: mission.id, fromCents: current, toCents, addedCents: input.addCents, executionBudgetCents: input.executionBudgetCents },
+  });
+  return toCents;
 }
 
 export interface LaunchInput {
@@ -76,7 +104,7 @@ export async function launchMission(uow: MissionUnitOfWork, input: LaunchInput):
     // M3: once launched, Launch applies the approved revision.
     if (mission.launchedAt) return applyRevision(tx, mission, plan, input, settings);
 
-    const spend = await tx.planningSpend(mission.companyId, mission.projectId, mission.strategistAgentId);
+    const spend = await tx.missionSpend(mission, mission.strategistAgentId);
     const views = new Map(plan.roleViews.map((view) => [view.roleKey, view]));
     await tx.insertMissionRoles(plan.workforce.roles.map((role) => ({
       companyId: mission.companyId,
@@ -94,8 +122,12 @@ export async function launchMission(uow: MissionUnitOfWork, input: LaunchInput):
       roleKey: node.ownerRoleKey,
       position,
     })));
-    await tx.updateProjectBudget(mission.companyId, mission.projectId, spend.spentWholeCents + input.executionBudgetCents,
-      settings.executionRunReservationCents, input.userId);
+    const projectBudgetCents = mission.projectMode === "attached"
+      ? await raiseAttachedProjectBudget(tx, mission, { addCents: input.executionBudgetCents, executionBudgetCents: input.executionBudgetCents, userId: input.userId })
+      : spend.spentWholeCents + input.executionBudgetCents;
+    if (mission.projectMode !== "attached") {
+      await tx.updateProjectBudget(mission.companyId, mission.projectId, projectBudgetCents!, settings.executionRunReservationCents, input.userId);
+    }
     const next = await tx.compareAndSet(mission.id, mission.phaseVersion, {
       phase: "staffing",
       phaseEnteredAt: input.now,
@@ -117,7 +149,7 @@ export async function launchMission(uow: MissionUnitOfWork, input: LaunchInput):
       issueId: mission.rootIssueId,
       details: {
         executionBudgetCents: input.executionBudgetCents,
-        projectBudgetCents: spend.spentWholeCents + input.executionBudgetCents,
+        projectBudgetCents,
         acknowledgeUnpricedWork: input.acknowledgeUnpricedWork,
         completeness: estimate?.completeness ?? null,
       },
@@ -236,10 +268,16 @@ async function applyRevision(
     addedInRevisionId: mission.planRevisionId!,
   })));
 
-  // The project hard stop: spend before the first launch plus the new execution total.
-  const baselineWholeCents = Math.ceil(Number(mission.launchSpendBaselineCents ?? "0"));
-  await tx.updateProjectBudget(mission.companyId, mission.projectId, baselineWholeCents + input.executionBudgetCents,
-    settings.executionRunReservationCents, input.userId);
+  if (mission.projectMode === "attached") {
+    // M4: a shared project's stop grows by a raise of the execution budget and never shrinks.
+    await raiseAttachedProjectBudget(tx, mission, { addCents: input.executionBudgetCents - (mission.executionBudgetCents ?? 0),
+      executionBudgetCents: input.executionBudgetCents, userId: input.userId });
+  } else {
+    // The project hard stop: spend before the first launch plus the new execution total.
+    const baselineWholeCents = Math.ceil(Number(mission.launchSpendBaselineCents ?? "0"));
+    await tx.updateProjectBudget(mission.companyId, mission.projectId, baselineWholeCents + input.executionBudgetCents,
+      settings.executionRunReservationCents, input.userId);
+  }
   const next = await tx.compareAndSet(mission.id, mission.phaseVersion, {
     ...base,
     phase: allReady ? "executing" : "staffing",

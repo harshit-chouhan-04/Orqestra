@@ -46,6 +46,8 @@ export interface MissionExecutionFacts {
   nodesCreated: boolean;
   /** The mission project is paused by its hard stop. */
   budgetPaused: boolean;
+  /** M4 decision 8: an attached mission spent its own execution budget. */
+  ownBudgetReached?: boolean;
   /** The latest change to any node task, or when the phase began if later. */
   lastChangeAt: Date;
   stallTimeoutMs: number;
@@ -64,6 +66,8 @@ export interface MissionFacts {
   stopCode: MissionStopCode | null;
   /** Where a paused or blocked mission continues. */
   resumePhase?: MissionResumePhase | null;
+  /** M4: no first brief or revision starts before this time (files are uploading). */
+  inputsHeldUntil?: Date | null;
   hasBrief: boolean;
   /** Blocking ambiguities in the current brief revision. */
   blockingAmbiguities: number;
@@ -162,6 +166,11 @@ function startStep(
   retry: boolean,
   extra: Partial<MissionDecision> = {},
 ): MissionDecision {
+  // M4 decision 11: a first brief or a revision waits while the person uploads its files.
+  if (!retry && !facts.step && (phase === "understanding" || phase === "replanning")
+    && facts.inputsHeldUntil && now < facts.inputsHeldUntil) {
+    return stay(facts, facts.inputsHeldUntil);
+  }
   const { spentCents, reservationCents, planningBudgetCents } = facts.budget;
   if (phase !== "replanning" && spentCents + reservationCents > planningBudgetCents) {
     return { ...stop(facts, "paused", "planning_budget_exhausted", phase), effects: facts.step ? [{ kind: "close_step" }] : [] };
@@ -294,6 +303,9 @@ function decideExecuting(facts: MissionFacts, now: Date): MissionDecision {
       nextCheckAt: new Date(now.getTime() + execution.stallTimeoutMs) };
   }
   if (execution.budgetPaused) return stop(facts, "paused", "execution_budget_reached", "executing");
+  // M4 decision 8: the shared project's stop cannot hold the mission to its own budget, so the mission stops itself
+  // and starts no new task. Runs under way finish.
+  if (execution.ownBudgetReached) return stop(facts, "paused", "mission_budget_reached", "executing");
   if (execution.nodes.some((node) => node.issueStatus === null || node.issueStatus === "cancelled")) {
     return stop(facts, "blocked", "node_cancelled", "executing");
   }

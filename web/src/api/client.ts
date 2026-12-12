@@ -35,9 +35,10 @@ export async function request<T>(method: string, url: string, body?: unknown): P
       cache: "no-store",
       headers: {
         Accept: "application/json",
-        ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
+        // A FormData body sets its own multipart content type, with the boundary.
+        ...(body !== undefined && !(body instanceof FormData) ? { "Content-Type": "application/json" } : {}),
       },
-      body: body !== undefined ? JSON.stringify(body) : undefined,
+      body: body instanceof FormData ? body : body !== undefined ? JSON.stringify(body) : undefined,
     });
   } catch {
     throw new ApiError("Can't reach Orqestra. Check your connection and try again.", 0, "network", null);

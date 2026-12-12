@@ -493,6 +493,9 @@ describe("mission state machine", () => {
       const run = (execution: MissionExecutionFacts, now = at(1)) => decideMission(facts({ phase: "executing", execution }), now);
       expect(run(executing({ nodesCreated: false }))).toMatchObject({ to: "executing", effects: [{ kind: "create_nodes" }] });
       expect(run(executing({ budgetPaused: true }))).toMatchObject({ to: "paused", code: "execution_budget_reached", resumePhase: "executing" });
+      // M4: an attached mission stops at its own budget; the project's stop wins when both hold.
+      expect(run(executing({ ownBudgetReached: true }))).toMatchObject({ to: "paused", code: "mission_budget_reached", resumePhase: "executing" });
+      expect(run(executing({ budgetPaused: true, ownBudgetReached: true }))).toMatchObject({ code: "execution_budget_reached" });
       expect(run(executing({ nodes: [{ nodeKey: "build", kind: "production", issueStatus: "cancelled", started: true, blockersOpen: false }] })))
         .toMatchObject({ to: "blocked", code: "node_cancelled" });
       expect(run(executing({ nodes: [{ nodeKey: "build", kind: "production", issueStatus: null, started: false, blockersOpen: false }] })))

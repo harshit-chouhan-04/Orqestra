@@ -22,6 +22,7 @@ import { Link, useParams } from "react-router-dom";
 import { Button } from "@paperclipai/ui-kit/button";
 import { Skeleton } from "@paperclipai/ui-kit/skeleton";
 import { Textarea } from "@paperclipai/ui-kit/textarea";
+import { RaiseLimit } from "../components/RaiseLimit";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@paperclipai/ui-kit/collapsible";
 import {
   AlertDialog,
@@ -203,6 +204,8 @@ function RequestActions({ mission }: { mission: MissionView }) {
   if (mission.terminalAt) return null;
   // These pauses end on their own: the budget incident or new credits continue the work.
   const budgetPause = mission.stop?.code === "execution_budget_reached" || mission.stop?.code === "credits_exhausted";
+  // M4: a request in a shared project stops at its own limit; it continues with a larger one.
+  const ownLimit = mission.phase === "paused" && mission.stop?.code === "mission_budget_reached";
   return (
     <div className="space-y-2">
       <div className="flex flex-wrap gap-2">
@@ -212,7 +215,7 @@ function RequestActions({ mission }: { mission: MissionView }) {
           </Button>
         ) : null}
         {mission.canRequestChanges ? <ChangeRequestDialog mission={mission} /> : null}
-        {mission.phase === "paused" && !budgetPause ? (
+        {mission.phase === "paused" && !budgetPause && !ownLimit ? (
           <Button variant="orq" className="min-h-11" onClick={() => run.mutate("resume")} disabled={run.isPending}>Resume</Button>
         ) : null}
         <AlertDialog>
@@ -234,9 +237,11 @@ function RequestActions({ mission }: { mission: MissionView }) {
         </AlertDialog>
       </div>
       {run.isError ? <p role="alert" className="text-sm text-orq-danger">Nothing changed: {errorText(run.error)}</p> : null}
+      {ownLimit ? <RaiseLimit mission={mission} /> : null}
     </div>
   );
 }
+
 
 /** Approve or decline what planning is waiting on, right here. */
 function RequirementDecision({ mission, approvalId }: { mission: MissionView; approvalId: string }) {

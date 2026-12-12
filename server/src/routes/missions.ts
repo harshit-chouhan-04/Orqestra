@@ -9,10 +9,12 @@ import {
   missionPlanProposalSchema,
   resumeMissionSchema,
   missionChangeRequestSchema,
+  missionListQuerySchema,
+  saveMissionDraftSchema,
   updateMissionSettingsSchema,
 } from "@paperclipai/shared";
 import { validate } from "../middleware/validate.js";
-import { conflict, forbidden, notFound, unprocessable } from "../errors.js";
+import { badRequest, conflict, forbidden, notFound, unprocessable } from "../errors.js";
 import { accessService } from "../services/index.js";
 import { createMissions, MissionError, type StepActor } from "../modules/missions/index.js";
 import { assertBoard, assertCompanyAccess, COMPANY_BUDGETS_PAGE } from "./authz.js";
@@ -41,6 +43,8 @@ const handle = (fn: (req: Request, res: Response) => Promise<void>) => async (re
     throw toHttpError(error);
   }
 };
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function boardUserId(req: Request): string | null {
   const actor = req.actor as { type?: string; userId?: string | null };
@@ -95,7 +99,10 @@ export function missionRoutes(db: Db) {
   }));
 
   router.get("/companies/:companyId/missions", handle(async (req, res) => {
-    res.json(await missions.list(await boardScope(req)));
+    const companyId = await boardScope(req);
+    const query = missionListQuerySchema.safeParse(req.query);
+    if (!query.success) throw badRequest("Invalid mission list query", query.error.issues);
+    res.json(await missions.list(companyId, query.data));
   }));
 
   router.post("/companies/:companyId/missions", validate(createMissionSchema), handle(async (req, res) => {
@@ -104,6 +111,33 @@ export function missionRoutes(db: Db) {
     const decision = await access.decide({ actor: req.actor, action: "agents:create", resource: { type: "company", companyId } });
     const { mission, replayed } = await missions.create({ companyId, body: req.body, userId: boardUserId(req), canProvisionAgents: decision.allowed });
     res.status(replayed ? 200 : 201).json(mission);
+  }));
+
+  /** M4: drafts belong to a signed-in person; an agent or an anonymous board has none. */
+  function draftAuthor(req: Request): string {
+    const userId = boardUserId(req);
+    if (!userId) throw forbidden("Drafts belong to a signed-in person");
+    return userId;
+  }
+
+  router.get("/companies/:companyId/mission-drafts", handle(async (req, res) => {
+    const companyId = await boardScope(req, { write: true });
+    res.json(await missions.drafts.list(companyId, draftAuthor(req)));
+  }));
+
+  router.put("/companies/:companyId/mission-drafts/:draftId", validate(saveMissionDraftSchema), handle(async (req, res) => {
+    const companyId = await boardScope(req, { write: true });
+    const draftId = req.params.draftId as string;
+    if (!UUID.test(draftId)) throw badRequest("A draft id is a UUID");
+    res.json(await missions.drafts.save({ companyId, userId: draftAuthor(req), draftId, ...req.body }));
+  }));
+
+  router.delete("/companies/:companyId/mission-drafts/:draftId", handle(async (req, res) => {
+    const companyId = await boardScope(req, { write: true });
+    const draftId = req.params.draftId as string;
+    if (!UUID.test(draftId)) throw badRequest("A draft id is a UUID");
+    await missions.drafts.delete({ companyId, userId: draftAuthor(req), draftId });
+    res.status(204).end();
   }));
 
   router.get("/companies/:companyId/missions/:missionId", handle(async (req, res) => {
@@ -142,8 +176,15 @@ export function missionRoutes(db: Db) {
       missionId: req.params.missionId as string,
       expectedPhaseVersion: req.body.expectedPhaseVersion,
       text: req.body.text,
+      attachmentsPending: req.body.attachmentsPending,
       userId: boardUserId(req),
     }));
+  }));
+
+  // M4 decision 11: the request's files are on its root task; planning may start.
+  router.post("/companies/:companyId/missions/:missionId/inputs-ready", handle(async (req, res) => {
+    const companyId = await boardScope(req, { write: true });
+    res.json(await missions.inputsReady({ companyId, missionId: req.params.missionId as string, userId: boardUserId(req) }));
   }));
 
   router.post("/companies/:companyId/missions/:missionId/resume", validate(resumeMissionSchema), handle(async (req, res) => {
@@ -153,6 +194,7 @@ export function missionRoutes(db: Db) {
       missionId: req.params.missionId as string,
       expectedPhaseVersion: req.body.expectedPhaseVersion,
       planningBudgetCents: req.body.planningBudgetCents,
+      executionBudgetCents: req.body.executionBudgetCents,
       userId: boardUserId(req),
       canManageBudgets: canManageBudgets(req),
     }));

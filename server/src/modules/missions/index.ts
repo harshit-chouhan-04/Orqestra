@@ -1,16 +1,17 @@
 import type { Db } from "@paperclipai/db";
-import type { CreateMission, MissionSettingsOverride } from "@paperclipai/shared";
+import type { CreateMission, MissionListQuery, MissionSettingsOverride, SaveMissionDraft } from "@paperclipai/shared";
 import type { createDeliveryWorkCoordinator } from "../../services/delivery-work-coordinator.js";
 import { createMissionUnitOfWork } from "./adapters/platform.js";
 import { registerMissionWork } from "./adapters/worker.js";
-import { cancelMission, requestChanges, resumeMission, retryMission } from "./application/commands.js";
+import { cancelMission, inputsReady, requestChanges, resumeMission, retryMission } from "./application/commands.js";
 import { createMission } from "./application/create-mission.js";
+import { deleteDraft, listDrafts, saveDraft } from "./application/drafts.js";
 import { launchMission } from "./application/launch.js";
 import { MissionError } from "./application/ports.js";
 import { missionContext, submitBriefProposal, submitPlanProposal, type StepActor } from "./application/proposals.js";
 import { reconcileMission } from "./application/reconcile.js";
 import { missionSettingsView, updateMissionSettings } from "./application/settings.js";
-import { missionSummary, missionView } from "./application/views.js";
+import { missionListPage, missionView } from "./application/views.js";
 
 export { MissionError } from "./application/ports.js";
 export type { MissionErrorKind } from "./application/ports.js";
@@ -34,8 +35,13 @@ export function createMissions(db: Db) {
       const { mission, replayed } = await createMission(uow, { ...input, now: now() });
       return { mission: await missionView(uow.root, mission), replayed };
     },
-    async list(companyId: string) {
-      return (await uow.root.listMissions(companyId, 100)).map(missionSummary);
+    list: (companyId: string, query: MissionListQuery) => missionListPage(uow.root, companyId, query),
+    drafts: {
+      list: (companyId: string, userId: string) => listDrafts(uow.root, companyId, userId),
+      save: (input: { companyId: string; userId: string; draftId: string } & SaveMissionDraft) =>
+        saveDraft(uow, { companyId: input.companyId, userId: input.userId, draftId: input.draftId,
+          body: { prompt: input.prompt, parentMissionId: input.parentMissionId ?? null }, now: now() }),
+      delete: (input: { companyId: string; userId: string; draftId: string }) => deleteDraft(uow, input),
     },
     async get(companyId: string, missionId: string) {
       return missionView(uow.root, await requireMission(companyId, missionId));
@@ -49,10 +55,14 @@ export function createMissions(db: Db) {
     async launch(input: { companyId: string; missionId: string; expectedPhaseVersion: number; executionBudgetCents: number; acknowledgeUnpricedWork: boolean; userId: string | null; canManageBudgets: boolean }) {
       return missionView(uow.root, await launchMission(uow, { ...input, now: now() }));
     },
-    async requestChanges(input: { companyId: string; missionId: string; expectedPhaseVersion: number; text: string; userId: string | null }) {
+    /** M4: the request's files are uploaded; planning may start. */
+    async inputsReady(input: { companyId: string; missionId: string; userId: string | null }) {
+      return missionView(uow.root, await inputsReady(uow, { ...input, now: now() }));
+    },
+    async requestChanges(input: { companyId: string; missionId: string; expectedPhaseVersion: number; text: string; userId: string | null; attachmentsPending?: boolean }) {
       return missionView(uow.root, await requestChanges(uow, { ...input, now: now() }));
     },
-    async resume(input: { companyId: string; missionId: string; expectedPhaseVersion: number; userId: string | null; planningBudgetCents?: number; canManageBudgets: boolean }) {
+    async resume(input: { companyId: string; missionId: string; expectedPhaseVersion: number; userId: string | null; planningBudgetCents?: number; executionBudgetCents?: number; canManageBudgets: boolean }) {
       return missionView(uow.root, await resumeMission(uow, { ...input, now: now() }));
     },
     context: (actor: StepActor, missionId: string) => missionContext(uow, actor, missionId),

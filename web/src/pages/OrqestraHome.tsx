@@ -14,6 +14,8 @@ import { RequestCard } from "../components/RequestCard";
 import { RequestComposer, type RequestComposerSeed } from "../components/RequestComposer";
 
 const RECENT_LIMIT = 6;
+/** How many of the newest requests Home reads to pick the recent ones from. */
+const RECENT_POOL = 50;
 
 /** Router state other pages pass to prefill the request box (Discover, "Ask for changes", drafts). */
 export function seedFromLocation(state: unknown): RequestComposerSeed | null {
@@ -29,12 +31,13 @@ export function seedFromLocation(state: unknown): RequestComposerSeed | null {
 }
 
 function RecentWork({ companyId }: { companyId: string }) {
+  // The newest requests, with what needs you first among them.
   const listQuery = useQuery({
-    queryKey: queryKeys.missions.list(companyId),
-    queryFn: () => missionsApi.list(companyId),
+    queryKey: queryKeys.missions.page(companyId, { limit: RECENT_POOL }),
+    queryFn: () => missionsApi.list(companyId, { limit: RECENT_POOL }),
   });
   const view = useQueryView(listQuery);
-  const recent = useMemo(() => sortRequests(listQuery.data ?? []).slice(0, RECENT_LIMIT), [listQuery.data]);
+  const recent = useMemo(() => sortRequests(listQuery.data?.items ?? []).slice(0, RECENT_LIMIT), [listQuery.data]);
 
   if (listQuery.isLoading) {
     return <div className="grid gap-3 md:grid-cols-2">{[0, 1].map((key) => <Skeleton key={key} className="h-32 rounded-xl" />)}</div>;

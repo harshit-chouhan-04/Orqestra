@@ -3,7 +3,10 @@ import type {
   MissionNodeView,
   MissionTeamRoleView,
   MissionComplexityTier,
+  MissionDigest,
   MissionEstimate,
+  MissionListPage,
+  MissionListQuery,
   MissionPhase,
   MissionPlanRoleView,
   MissionRequirementCode,
@@ -16,7 +19,7 @@ import type {
   MissionWorkType,
 } from "@paperclipai/shared";
 import type { MissionGraphStats } from "../domain/plan-validator.js";
-import type { MissionPorts, MissionRecord } from "./ports.js";
+import { MissionError, type MissionDigestFacts, type MissionPorts, type MissionRecord } from "./ports.js";
 import { briefOf, executionSpentCents, missionSettingsOf, planningSpentCents } from "./reconcile.js";
 import { launchBlockers } from "./launch.js";
 import { appliedRevisionId, approvedPlan, type ApprovedPlan } from "./staffing.js";
@@ -24,7 +27,7 @@ import type { RunningEstimate } from "./proposals.js";
 import { diffPlans } from "../domain/revision.js";
 import { canRequestChanges } from "../domain/state-machine.js";
 
-export function missionSummary(mission: MissionRecord): MissionSummary {
+export function missionSummary(mission: MissionRecord, digest: MissionDigest): MissionSummary {
   return {
     id: mission.id,
     companyId: mission.companyId,
@@ -37,6 +40,76 @@ export function missionSummary(mission: MissionRecord): MissionSummary {
     projectId: mission.projectId,
     createdAt: mission.createdAt.toISOString(),
     updatedAt: mission.updatedAt.toISOString(),
+    digest,
+  };
+}
+
+const ACTIVE_STEP_STATUSES = new Set(["in_progress", "in_review"]);
+const DEFAULT_LIST_LIMIT = 50;
+const CURSOR = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * M4 decisions 13 and 15: a page of missions, newest first, each with its
+ * digest. The page and its digests take a fixed number of queries. The cursor
+ * is the last mission of the previous page.
+ */
+export async function missionListPage(ports: MissionPorts, companyId: string, query: MissionListQuery): Promise<MissionListPage> {
+  if (query.cursor !== undefined && !CURSOR.test(query.cursor)) {
+    throw new MissionError("invalid", "mission_list_cursor_invalid", "The list cursor is not valid");
+  }
+  const limit = query.limit ?? DEFAULT_LIST_LIMIT;
+  const [rows, counts] = await Promise.all([
+    ports.listMissionPage(companyId, { state: query.state, q: query.q, afterId: query.cursor, limit: limit + 1 }),
+    ports.countMissionStates(companyId, query.q),
+  ]);
+  const page = rows.slice(0, limit);
+  const facts = await ports.missionDigestFacts(companyId, page);
+  const empty: MissionDigestFacts = { missionSpentCents: "0", budgetPaused: false, roles: [], nodes: [] };
+  return {
+    items: page.map((mission) => missionSummary(mission, buildMissionDigest(mission, facts.get(mission.id) ?? empty))),
+    nextCursor: rows.length > limit ? page[page.length - 1]!.id : null,
+    counts,
+  };
+}
+
+/**
+ * M4 decision 13: the one place a mission's digest is built. The list and the
+ * full view both call it, so a card and its page cannot disagree.
+ */
+export function buildMissionDigest(mission: MissionRecord, facts: MissionDigestFacts): MissionDigest {
+  const launched = mission.launchedAt !== null;
+  const phase = mission.phase as MissionPhase;
+  const nodes = launched ? facts.nodes.map((node) => ({ ...node, status: node.issueId ? node.status : null })) : [];
+  const roles = launched ? facts.roles : [];
+  const active = nodes.filter((node) => node.status !== null && ACTIVE_STEP_STATUSES.has(node.status));
+  // The same arithmetic as the view's planning and execution spend.
+  const planning = planningSpentCents(mission, mission.launchSpendBaselineCents ?? facts.missionSpentCents);
+  const execution = launched ? executionSpentCents(facts.missionSpentCents, mission.launchSpendBaselineCents) : "0";
+  return {
+    openInteraction: phase === "clarifying" && mission.clarificationInteractionId
+      ? "ask_user_questions"
+      : phase === "awaiting_approval" && mission.approvalInteractionId ? "request_confirmation" : null,
+    revision: launched && (phase === "awaiting_approval" || phase === "approved") && mission.planRevisionId !== appliedRevisionId(mission),
+    revisionPending: phase === "approved" && launched,
+    stopCode: (mission.stopCode as MissionStopCode | null) ?? null,
+    requirementCodes: mission.requirementCodes as MissionRequirementCode[],
+    terminal: phase === "completed" || phase === "cancelled" || phase === "failed",
+    launched,
+    budgetPaused: launched && facts.budgetPaused,
+    team: {
+      total: roles.length,
+      ready: roles.filter((role) => role.status === "ready").length,
+      awaitingApproval: roles.filter((role) => role.status === "awaiting_approval").length,
+    },
+    steps: {
+      total: nodes.length,
+      withTask: nodes.filter((node) => node.issueId !== null).length,
+      done: nodes.filter((node) => node.status === "done").length,
+      active: active.length,
+      blocked: nodes.filter((node) => node.status === "blocked").length,
+      activeTitle: active.length === 1 ? active[0]!.title : null,
+    },
+    spentCents: String(Math.round((Number(planning) + Number(execution)) * 1_000_000) / 1_000_000),
   };
 }
 
@@ -45,7 +118,7 @@ type StoredEstimate = MissionEstimate & { planRoles?: MissionPlanRoleView[]; pla
 export async function missionView(ports: MissionPorts, mission: MissionRecord): Promise<MissionView> {
   const [strategist, spend, briefProposal, creditsUsed] = await Promise.all([
     ports.strategist(mission.companyId, mission.strategistApprovalId),
-    ports.planningSpend(mission.companyId, mission.projectId, mission.strategistAgentId),
+    ports.missionSpend(mission, mission.strategistAgentId),
     ports.latestAcceptedProposal(mission.id, "brief"),
     ports.creditsUsed(mission.companyId, mission.projectId),
   ]);
@@ -72,8 +145,14 @@ export async function missionView(ports: MissionPorts, mission: MissionRecord): 
     for (const key of check.verifiesNodeKeys ?? []) reworkOfChecked.set(key, Math.max(round, reworkOfChecked.get(key) ?? 0));
   }
   launched.nodes = launched.nodes.map((node) => ({ ...node, reworkRound: Math.max(node.reworkRound, reworkOfChecked.get(node.nodeKey) ?? 0) }));
+  const digest = buildMissionDigest(mission, {
+    missionSpentCents: spend.spentCents,
+    budgetPaused: launched.execution?.budgetPaused ?? false,
+    roles: launched.team,
+    nodes: launched.nodes,
+  });
   return {
-    ...missionSummary(mission),
+    ...missionSummary(mission, digest),
     prompt: mission.prompt,
     creditsUsedMicro: creditsUsed === null ? null : creditsUsed.toString(),
     goalId: mission.goalId,
@@ -130,6 +209,7 @@ export async function missionView(ports: MissionPorts, mission: MissionRecord): 
     canRequestChanges: canRequestChanges(mission.phase as MissionPhase, mission.launchedAt !== null),
     rework: { max: settings.maxReworkRounds },
     revision: await revisionView(ports, mission, plan, mission.phase === "approved" ? launchPlan : null),
+    inputsHeldUntil: mission.inputsHeldUntil?.toISOString() ?? null,
   };
 }
 
@@ -183,7 +263,7 @@ async function executionView(
   const [roles, nodes, spend, budgetPaused] = await Promise.all([
     ports.missionRoles(mission.id),
     ports.listMissionNodes(mission.companyId, mission.id),
-    ports.planningSpend(mission.companyId, mission.projectId, null),
+    ports.missionSpend(mission, null),
     ports.projectBudgetPaused(mission.companyId, mission.projectId),
   ]);
   const order = (roleKey: string) => {

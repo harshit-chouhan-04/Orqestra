@@ -1,7 +1,8 @@
-import { isMissionTerminalPhase, type MissionPhase } from "@paperclipai/shared";
+import { isMissionTerminalPhase, MISSION_INPUTS_HOLD_MS, type MissionPhase } from "@paperclipai/shared";
 import { canRequestChanges, resumeTarget, retryTarget } from "../domain/state-machine.js";
-import { MissionError, type MissionPatch, type MissionRecord, type MissionUnitOfWork } from "./ports.js";
-import { missionSettingsOf, withdrawOpenHires } from "./reconcile.js";
+import { MissionError, type MissionPatch, type MissionPorts, type MissionRecord, type MissionUnitOfWork } from "./ports.js";
+import { raiseAttachedProjectBudget } from "./launch.js";
+import { executionSpentCents, missionSettingsOf, withdrawOpenHires } from "./reconcile.js";
 
 interface CommandInput {
   companyId: string;
@@ -15,7 +16,7 @@ async function command(
   uow: MissionUnitOfWork,
   input: CommandInput,
   action: string,
-  build: (mission: MissionRecord) => Promise<MissionPatch> | MissionPatch,
+  build: (mission: MissionRecord, tx: MissionPorts) => Promise<MissionPatch> | MissionPatch,
   details: Record<string, unknown> = {},
 ): Promise<MissionRecord> {
   const result = await uow.transaction(async (tx) => {
@@ -25,7 +26,7 @@ async function command(
     if (mission.phaseVersion !== input.expectedPhaseVersion) {
       throw new MissionError("conflict", "mission_version_conflict", "The mission changed since it was read", { phaseVersion: mission.phaseVersion, phase: mission.phase });
     }
-    const patch = await build(mission);
+    const patch = await build(mission, tx);
     const next = await tx.compareAndSet(mission.id, mission.phaseVersion, { ...patch, phaseEnteredAt: input.now, nextCheckAt: input.now }, input.now);
     if (!next) throw new MissionError("conflict", "mission_version_conflict", "The mission changed since it was read");
     if (patch.phase === "cancelled") {
@@ -96,7 +97,7 @@ export function retryMission(uow: MissionUnitOfWork, input: CommandInput) {
  * moves to `replanning` and the Strategist revises the plan; running work is
  * not stopped. Each request counts against `maxReplans`.
  */
-export function requestChanges(uow: MissionUnitOfWork, input: CommandInput & { text: string }) {
+export function requestChanges(uow: MissionUnitOfWork, input: CommandInput & { text: string; attachmentsPending?: boolean }) {
   return command(uow, input, "mission.changes_requested", (mission) => {
     if (!canRequestChanges(mission.phase as MissionPhase, mission.launchedAt !== null)) {
       throw new MissionError("conflict", "mission_changes_unavailable",
@@ -112,15 +113,72 @@ export function requestChanges(uow: MissionUnitOfWork, input: CommandInput & { t
       // A mission launched before M3 runs its current plan revision; pin it before a revision replaces planRevisionId.
       appliedPlanRevisionId: mission.appliedPlanRevisionId ?? mission.planRevisionId,
       stepAttempts: 0, proposalRejections: 0, planRejections: 0, overCapReplans: 0, ...clearedStep,
+      // M4 decision 12: the change's files follow; the revision waits for them as a new request does.
+      ...(input.attachmentsPending ? { inputsHeldUntil: new Date(input.now.getTime() + MISSION_INPUTS_HOLD_MS) } : {}),
     };
-  }, { textLength: input.text.length });
+  }, { textLength: input.text.length, attachmentsPending: input.attachmentsPending === true });
+}
+
+/**
+ * M4 decision 11: the person's files are on the root task, so planning may
+ * start. Needs no phase version: it only ends the hold, and sending it twice,
+ * or after the hold ended on its own, changes nothing.
+ */
+export async function inputsReady(uow: MissionUnitOfWork, input: Omit<CommandInput, "expectedPhaseVersion">): Promise<MissionRecord> {
+  return uow.transaction(async (tx) => {
+    const found = await tx.getMission(input.companyId, input.missionId);
+    if (!found) throw new MissionError("not_found", "mission_not_found", "Mission not found");
+    const mission = (await tx.lockMission(found.id))!;
+    if (!mission.inputsHeldUntil) return mission;
+    const next = await tx.compareAndSet(mission.id, mission.phaseVersion, { inputsHeldUntil: null, nextCheckAt: input.now }, input.now);
+    if (!next) throw new MissionError("conflict", "mission_version_conflict", "The mission changed since it was read");
+    const attachments = await tx.issueAttachments(mission.companyId, mission.rootIssueId);
+    await tx.logActivity({
+      companyId: mission.companyId,
+      actor: { type: "user", id: input.userId ?? "board" },
+      action: "mission.inputs_ready",
+      entity: { type: "mission", id: mission.id },
+      issueId: mission.rootIssueId,
+      details: { attachmentCount: attachments.length, heldUntil: mission.inputsHeldUntil.toISOString() },
+    });
+    await tx.notify(mission.companyId, mission.id);
+    return next;
+  });
+}
+
+/**
+ * M4 decision 8: a mission stopped at its own budget resumes only with a
+ * larger execution budget than it has spent. The shared project's stop grows
+ * by the raise.
+ */
+async function resumeWithLargerBudget(
+  tx: MissionPorts,
+  mission: MissionRecord,
+  target: MissionPhase,
+  input: CommandInput & { executionBudgetCents?: number; canManageBudgets: boolean },
+): Promise<MissionPatch> {
+  if (!input.canManageBudgets) throw new MissionError("forbidden", "mission_budget_permission", "Raising the execution budget needs budget permission");
+  const spend = await tx.missionSpend(mission, null);
+  const spent = Number(executionSpentCents(spend.spentCents, mission.launchSpendBaselineCents));
+  const current = mission.executionBudgetCents ?? 0;
+  if (input.executionBudgetCents === undefined || input.executionBudgetCents <= Math.max(current, spent)) {
+    throw new MissionError("conflict", "mission_budget_raise_needed",
+      "This mission spent its execution budget; resume it with a larger one", { executionBudgetCents: current, spentCents: String(spent) });
+  }
+  if (mission.executionBudgetCapCents !== null && input.executionBudgetCents > mission.executionBudgetCapCents) {
+    throw new MissionError("invalid", "execution_budget_exceeds_cap",
+      `The execution budget can be at most ${mission.executionBudgetCapCents} cents, the cap set for this mission`);
+  }
+  await raiseAttachedProjectBudget(tx, mission, { addCents: input.executionBudgetCents - current, executionBudgetCents: input.executionBudgetCents, userId: input.userId });
+  return { phase: target, stopCode: null, resumePhase: null, executionBudgetCents: input.executionBudgetCents, ...clearedStep };
 }
 
 /** A paused mission resumes; the requester may raise the planning budget up to the configured maximum. */
-export function resumeMission(uow: MissionUnitOfWork, input: CommandInput & { planningBudgetCents?: number; canManageBudgets: boolean }) {
-  return command(uow, input, "mission.resumed", async (mission) => {
+export function resumeMission(uow: MissionUnitOfWork, input: CommandInput & { planningBudgetCents?: number; executionBudgetCents?: number; canManageBudgets: boolean }) {
+  return command(uow, input, "mission.resumed", async (mission, tx) => {
     const target = resumeTarget(mission.phase as MissionPhase, mission.resumePhase as never);
     if (!target) throw new MissionError("conflict", "mission_not_paused", "Only a paused mission can be resumed");
+    if (mission.stopCode === "mission_budget_reached") return resumeWithLargerBudget(tx, mission, target, input);
     if (mission.stopCode === "execution_budget_reached") {
       // The decision to spend more is recorded on the project's budget incident; the mission follows it.
       throw new MissionError("conflict", "mission_resume_via_budget_incident",

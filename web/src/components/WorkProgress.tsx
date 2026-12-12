@@ -60,49 +60,70 @@ function errorText(error: unknown): string {
   return error instanceof ApiError || error instanceof Error ? error.message : "Something went wrong.";
 }
 
-function HireDecision({ mission, role }: { mission: MissionView; role: MissionTeamRoleView }) {
+/**
+ * M4: the one OK the new team needs. Every role hired in a staffing pass waits
+ * on the same approval, so approving or declining here decides the whole team.
+ */
+function TeamDecision({ mission, approvalId, members }: { mission: MissionView; approvalId: string; members: MissionTeamRoleView[] }) {
   const queryClient = useQueryClient();
   const decide = useMutation({
     mutationFn: (approve: boolean) => (approve
-      ? approvalsApi.approve(role.hireApprovalId!)
-      : approvalsApi.reject(role.hireApprovalId!, "Declined from the request page")),
+      ? approvalsApi.approve(approvalId)
+      : approvalsApi.reject(approvalId, "Declined from the request page")),
     onSettled: () => {
       queryClient.invalidateQueries({ queryKey: queryKeys.missions.detail(mission.companyId, mission.id) });
       // Every approvals list of the company (any status filter).
       queryClient.invalidateQueries({ queryKey: ["approvals", mission.companyId] });
     },
   });
-  if (decide.isSuccess) {
-    return <p className="text-sm text-orq-ink-muted">{decide.variables ? "Approved. They'll join shortly." : "Declined."}</p>;
-  }
+  const names = members.map((role) => role.agentName ?? role.title);
   return (
-    <div className="space-y-1">
-      <div className="flex flex-wrap gap-2">
-        <Button size="sm" variant="orq" className="min-h-11" disabled={decide.isPending} onClick={() => decide.mutate(true)}>Add to team</Button>
-        <Button size="sm" variant="outline" className="min-h-11" disabled={decide.isPending} onClick={() => decide.mutate(false)}>Decline</Button>
+    <div className="space-y-3 rounded-xl border border-orq-accent bg-orq-raised p-4">
+      <div className="space-y-1">
+        <p className="text-base font-semibold text-orq-ink">{members.length === 1 ? "Approve your new team member" : "Approve your new team"}</p>
+        <p className="text-sm text-orq-ink-muted">
+          {members.length === 1 ? "This person joins" : `These ${members.length} join`} your team for this request: {names.join(", ")}.
+          Declining stops the request; you can then ask for changes.
+        </p>
       </div>
-      {decide.isError ? <p role="alert" className="text-sm text-orq-danger">{errorText(decide.error)}</p> : null}
+      {decide.isSuccess ? (
+        <p className="text-sm text-orq-ink-muted">{decide.variables ? "Approved. Your team will be ready shortly." : "Declined."}</p>
+      ) : (
+        <div className="flex flex-wrap gap-2">
+          <Button size="sm" variant="orq" className="min-h-11" disabled={decide.isPending} onClick={() => decide.mutate(true)}>Approve the team</Button>
+          <Button size="sm" variant="outline" className="min-h-11" disabled={decide.isPending} onClick={() => decide.mutate(false)}>Decline</Button>
+        </div>
+      )}
+      {decide.isError ? <p role="alert" className="text-sm text-orq-danger">Nothing changed: {errorText(decide.error)}</p> : null}
     </div>
   );
 }
 
-/** The team on this request, with the OK each new member needs. */
+/** The team on this request, with one OK for the new members. */
 export function TeamList({ mission }: { mission: MissionView }) {
   const roles = mission.team.length ? mission.team : [];
   if (!roles.length) return null;
+  // Roles waiting on the same approval are decided together.
+  const waiting = new Map<string, MissionTeamRoleView[]>();
+  for (const role of roles) {
+    if (role.status !== "awaiting_approval" || !role.hireApprovalId) continue;
+    waiting.set(role.hireApprovalId, [...(waiting.get(role.hireApprovalId) ?? []), role]);
+  }
   return (
-    <ul className="grid gap-3 sm:grid-cols-2">
-      {roles.map((role) => (
-        <li key={role.roleKey} className="space-y-3 rounded-xl border border-orq-border bg-orq-raised p-4">
-          <div className="space-y-0.5">
+    <div className="space-y-4">
+      {[...waiting].map(([approvalId, members]) => (
+        <TeamDecision key={approvalId} mission={mission} approvalId={approvalId} members={members} />
+      ))}
+      <ul className="grid gap-3 sm:grid-cols-2">
+        {roles.map((role) => (
+          <li key={role.roleKey} className="space-y-0.5 rounded-xl border border-orq-border bg-orq-raised p-4">
             <p className="text-base font-medium text-orq-ink">{role.agentName ?? role.title}</p>
             <p className="text-sm text-orq-ink-muted">
               {role.title} · {role.mode === "hire" ? "new" : "already on your team"} · {TEAM_MEMBER_STATUS_LABEL[role.status]}
             </p>
-          </div>
-          {role.status === "awaiting_approval" && role.hireApprovalId ? <HireDecision mission={mission} role={role} /> : null}
-        </li>
-      ))}
-    </ul>
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }

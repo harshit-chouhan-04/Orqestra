@@ -8,6 +8,7 @@ import { getAdapterLabel } from "../adapters/adapter-display-registry";
 import { queryKeys } from "../lib/queryKeys";
 import { formatCents } from "../lib/utils";
 import { NeedsYouPanel, NeedsYouPanelNote, NeedsYouPanelRow } from "./coordinator/NeedsYouCardKit";
+import { teamAgents } from "./ApprovalPayload";
 
 function payloadString(payload: Record<string, unknown> | undefined, key: string): string | null {
   const value = payload?.[key];
@@ -53,6 +54,21 @@ export function ApprovalCardPanel({ item, companyId, artifactRow, onViewDetails 
     return <NeedsYouPanel>
       <NeedsYouPanelRow icon={<UserRound />} title={budget ? `${name} · ${wholeDollars(budget)} / month` : name} meta={meta || undefined} onOpen={onViewDetails} label="View configuration" />
       <NeedsYouPanelNote>{budget ? "Approval creates the agent with this monthly spending limit." : "Approval creates the agent."}</NeedsYouPanelNote>
+    </NeedsYouPanel>;
+  }
+  if (item.subject.metadata?.type === "hire_agents") {
+    // M4: one approval for a mission's whole new team.
+    const members = teamAgents(payload);
+    return <NeedsYouPanel>
+      {members.map((member, index) => {
+        const name = typeof member.name === "string" ? member.name : "New agent";
+        const budget = typeof member.budgetMonthlyCents === "number" && member.budgetMonthlyCents > 0 ? member.budgetMonthlyCents : null;
+        const adapter = typeof member.adapterType === "string" ? member.adapterType : null;
+        const meta = [typeof member.title === "string" ? member.title : null, adapter ? getAdapterLabel(adapter) : null].filter(Boolean).join(" · ");
+        return <NeedsYouPanelRow key={typeof member.agentId === "string" ? member.agentId : index} icon={<UserRound />}
+          title={budget ? `${name} · ${wholeDollars(budget)} / month` : name} meta={meta || undefined} onOpen={onViewDetails} label="View team" />;
+      })}
+      <NeedsYouPanelNote>Approval creates every agent on this team, each with its monthly spending limit. Rejecting declines them all.</NeedsYouPanelNote>
     </NeedsYouPanel>;
   }
   // The ask above already says the request's title and summary, so the panel

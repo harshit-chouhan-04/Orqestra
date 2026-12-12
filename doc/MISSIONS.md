@@ -11,12 +11,19 @@ running or stopped mission for changes (the Strategist revises the plan, the
 board approves and applies it), and a completed mission can get follow-up
 rounds in the same project.
 
+M4 removes friction around a mission: one approval hires the whole new team, a
+mission can work inside a project that already exists (with its own budget
+there), a request can carry files the Strategist reads, the list shows each
+request's status, progress and spend from one call, and drafts live on the
+server.
+
 Approving a plan spends nothing. Work starts only when the board launches the
 mission with an execution budget. Missions are an experimental feature behind
 `enableMissions` (Instance settings → Experimental). The code and its tests are
 the source of truth; see `doc/plans/2026-12-07-orqestra-missions-m1.md` and
 `doc/plans/2026-12-08-orqestra-missions-m2.md` and
-`doc/plans/2026-12-08-orqestra-missions-m3.md` for the decisions behind it.
+`doc/plans/2026-12-08-orqestra-missions-m3.md` and
+`doc/plans/2026-12-11-orqestra-missions-m4.md` for the decisions behind it.
 
 ## Where it lives
 
@@ -48,10 +55,19 @@ A mission adds no parallel task, approval, or execution system:
   revision. Both live on the root task.
 - **Budgets.** In created-project mode, the planning budget is a lifetime hard stop
   on the mission's project, with a per-run reservation. In attach mode the cap is
-  checked before each step but not enforced mid-run (a soft cap).
+  checked before each step but not enforced mid-run (a soft cap). An attached
+  mission counts only its own spend (M4): cost events on its task tree, which is
+  the root task, its descendants, and any task whose `originIssueId` is in the
+  tree. Created and continued projects count all project spend.
 - **Hiring.** A launched mission hires each `hire` role through the normal
-  lifecycle (`requestHire`) and, when the organization requires it, one
-  `hire_agent` approval per agent in the Approvals inbox.
+  lifecycle (`requestHire`). When the organization requires approval, the
+  agents stay pending and the staffing pass asks once for all of them with one
+  `hire_agents` approval (M4), which every hired role waits on. Approving it
+  activates every listed agent of the company with its monthly limit; rejecting
+  it declines them all, and the mission stops with `role_hire_rejected`. Like
+  `hire_agent`, it cannot be withdrawn from the inbox, only decided. Other hire
+  flows keep `hire_agent`. `hire_agents` is made only by the server, so it is
+  not in `APPROVAL_TYPES` and the create-approval route refuses it.
 - **Tasks and dependencies.** Each plan node becomes an ordinary visible task
   (`mission_node`) under the root task, assigned to its role's agent, with the
   node's dependencies as `blocks` relations. Agents check tasks out as usual; the
@@ -85,11 +101,14 @@ The Strategist runs a step only when every guard holds:
 **Launch** (`POST /companies/:id/missions/:id/launch`, board, budget permission):
 `expectedPhaseVersion`, `executionBudgetCents`, and `acknowledgeUnpricedWork`,
 which is required when the estimate is not `complete`. Launch is refused over
-the mission's execution cap, and for missions attached to an existing project,
-whose budget belongs to its owner. Launch records one `mission_roles` row per role
-and one `mission_nodes` row per node (in dependency order). It raises the
-project's lifetime hard stop to planning spend plus the execution budget, with
-the `executionRunReservationCents` reservation.
+the mission's execution cap. Launch records one `mission_roles` row per role
+and one `mission_nodes` row per node (in dependency order). For a project the
+mission created, it raises the project's lifetime hard stop to planning spend
+plus the execution budget, with the `executionRunReservationCents` reservation.
+For an attached project (M4) it adds to the owner's hard stop instead: the new
+amount is max(current amount, project spend) + the execution budget, and the
+owner's other policy settings stay. The change is logged as
+`mission.project_budget_raised` on the project.
 
 **Staffing.** A `reuse` role is ready when its agent can take work. A `hire`
 role is claimed (`pending → hiring`) before the hire. The hired agent carries
@@ -111,6 +130,11 @@ class differs from the approved estimate stops the mission as
 - the project paused by its hard stop → `paused` (`execution_budget_reached`). The
   board raises the budget from the project's budget incident, and the mission
   continues on its own. The mission's Resume refuses this stop;
+- an attached mission whose own spend reached its execution budget → `paused`
+  (`mission_budget_reached`, M4). The shared project keeps running other work.
+  Resume needs a larger `executionBudgetCents` than the budget and the spend,
+  and adds the raise to the project's hard stop. Runs under way finish, so the
+  overrun is at most one run per active task;
 - a task cancelled or missing → `blocked` (`node_cancelled`);
 - a verification task the verifier blocked after its inputs were done is a failed
   check. **Rework (M3):** the reconciler reads the verifier's reason (its latest
@@ -227,13 +251,34 @@ plan approval are answered inline through `AttentionInteractionResolver`), its
 `approvals` (hire OKs), `agents`, and `artifacts` filtered by the mission's own
 project (files with Open and Download). Nothing here is new backend behavior:
 
-- A request cannot take attachments yet; the request box has no file control.
+- **Files (M4).** The request box takes up to 10 files. Sending creates the
+  request with `attachmentsPending: true`, uploads each file to the root task
+  (issue-level attachments, the normal upload limits and types), then sends
+  `POST /companies/:id/missions/:id/inputs-ready`. No brief or revision step
+  starts while the hold is on (`missions.inputs_held_until`), and the hold ends
+  on its own after 30 minutes. When an upload fails, the request stays held;
+  the person can try again, remove the file, or send without it. A change
+  request may set `attachmentsPending` the same way.
 - "Ask for changes" sends a change request while work runs or is stopped, and
   starts a follow-up round of the request once it is done (see "Board pages for
   M3"). Finished steps are never changed in place.
-- Drafts live in the browser (`localStorage`), and the UI says so.
-- The list API carries only the phase, so My Work reads each unfinished
-  request (at most 30) for its status, progress and cost.
+- Drafts live on the server (M4), private to the person who wrote them:
+  `GET /companies/:id/mission-drafts`, and `PUT` or `DELETE
+  /companies/:id/mission-drafts/:draftId` with an id the page makes. The
+  composer saves 600 ms after the last keystroke; an emptied box deletes the
+  draft, and sending the request with `draftId` deletes it with the create.
+  At most 50 per person per company. Drafts kept in a browser before M4 move
+  to the server the first time My Work opens.
+- The list API (`GET /companies/:id/missions`) returns a page of requests,
+  newest first, each with a `digest`: the open interaction, waiting hires,
+  budget pause, stop and requirement codes, step and team counts, and spend
+  (M4). The same server function builds the digest of the full request, so a
+  card and its page cannot disagree. Query: `state` (`active`, `completed`,
+  `stopped`), `q` (a title match), `cursor` (the previous page's
+  `nextCursor`) and `limit` (default 50, at most 100). `counts` gives the
+  requests in each state with the same `q`. My Work reads every active page and
+  splits Needs you from In progress in the browser; finished and stopped
+  requests load a page at a time. The status wording stays in `web/src/lib/status.ts`.
 - Progress is shown as step counts and a sentence built from the current
   state; there are no percentages and no invented events.
 
@@ -245,7 +290,8 @@ The Strategist works a step through its run-scoped agent token:
    errors, and the capability snapshot. On a `replan` step (M3), `revision` adds
    the change request, the running plan, each node's status and whether it is
    frozen, the staffed roles, and execution spend so far. For a follow-up round,
-   `parent` adds the earlier round's results.
+   `parent` adds the earlier round's results. `attachments` (M4) lists the
+   files on the root task, each with a `contentPath` the run token can read.
 2. `POST /api/missions/:id/brief-proposals` or `/plan-proposals`, sending
    `X-Paperclip-Run-Id`.
 
@@ -262,6 +308,15 @@ proposal again, it gets the first answer back.
 
 ## Not built yet
 
+M4 does not cover:
+
+- Approving some members of a team and declining others in one decision.
+- Moving a running mission to another project.
+- Editing or replacing a file after planning started (add one with a change
+  request). Neither UI sends files with a change request yet, and the admin
+  Missions page has no file control.
+- Drafts shared between people.
+
 M3 does not cover:
 
 - Rework of work whose downstream tasks already started; the mission stops for
@@ -270,14 +325,13 @@ M3 does not cover:
   back to the old plan; Retry revises again and Cancel ends the mission.
 - Changing a hired agent's model or adapter.
 
-Still not in M2 or M3:
+Still not in M2, M3 or M4:
 
 - Generic plan decomposition. `POST /issues/:id/accepted-plan-decompositions`
   refuses a mission root task with `409 mission_plan_decomposition_managed`; the
   mission creates its own tasks.
 - Exporting missions. Company export skips mission root, step and node tasks with a warning.
-- Launching a mission attached to an existing project.
-- A batch hire approval, skills for hired agents, and publishing deliverables
+- Skills for hired agents, and publishing deliverables
   outside Paperclip.
 - Checking billing after a run, model choice through AI connection bindings, and a
   mission-planning skill in the skills catalog.

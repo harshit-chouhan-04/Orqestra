@@ -1,5 +1,5 @@
 import type { CreateMission } from "@paperclipai/shared";
-import { isMissionTerminalPhase, MISSION_ROOT_ORIGIN_KIND } from "@paperclipai/shared";
+import { isMissionTerminalPhase, MISSION_INPUTS_HOLD_MS, MISSION_ROOT_ORIGIN_KIND } from "@paperclipai/shared";
 import { canonicalJson } from "../domain/render.js";
 import { resolvePlanningBudget } from "../domain/settings.js";
 import { MissionError, type MissionPorts, type MissionRecord, type MissionUnitOfWork } from "./ports.js";
@@ -95,7 +95,8 @@ export async function createMission(
       if (projectMode === "continued") {
         await tx.updateProjectBudget(companyId, projectId, spend.spentWholeCents + budget.cents, settings.strategistRunReservationCents, input.userId);
       }
-      followUp = { parentMissionId: parent.id, round: parent.round + 1, planningSpendBaselineCents: spend.spentCents };
+      // M4: an attached round counts its own task tree, which starts empty.
+      followUp = { parentMissionId: parent.id, round: parent.round + 1, planningSpendBaselineCents: projectMode === "attached" ? "0" : spend.spentCents };
     } else {
       const project = body.project!;
       goalId = (await tx.createGoal(companyId, { title, description: `Mission goal. Prompt:\n\n${body.prompt.slice(0, 2_000)}` })).id;
@@ -142,8 +143,12 @@ export async function createMission(
       requestFingerprint: fingerprint,
       createdByUserId: input.userId,
       nextCheckAt: input.now,
+      // M4 decision 11: the files follow; planning waits for inputs_ready, or the hold's end.
+      ...(body.attachmentsPending ? { inputsHeldUntil: new Date(input.now.getTime() + MISSION_INPUTS_HOLD_MS) } : {}),
     });
     const patched = policyId ? await tx.compareAndSet(mission.id, mission.phaseVersion, { projectBudgetPolicyId: policyId }, input.now) : mission;
+    // M4: the sender's draft became this request. Someone else's draft, or none, is left alone.
+    const draftDeleted = body.draftId && input.userId ? await tx.deleteDraft(companyId, input.userId, body.draftId) : false;
     await tx.logActivity({
       companyId,
       actor: { type: "user", id: input.userId ?? "board" },
@@ -151,7 +156,8 @@ export async function createMission(
       entity: { type: "mission", id: missionId },
       issueId: rootIssue.id,
       details: { projectId, projectMode: mission.projectMode, planningBudgetCents: budget.cents, strategistAgentId: strategist.agentId,
-        ...(followUp ? { parentMissionId: followUp.parentMissionId, round: followUp.round } : {}) },
+        ...(followUp ? { parentMissionId: followUp.parentMissionId, round: followUp.round } : {}),
+        ...(draftDeleted ? { draftId: body.draftId } : {}) },
     });
     await tx.notify(companyId, missionId);
     return { mission: patched ?? mission, replayed: false };

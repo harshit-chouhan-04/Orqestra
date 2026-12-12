@@ -3,16 +3,19 @@ import { and, desc, eq, gte, inArray, isNull, ne, notInArray, or, sql } from "dr
 import {
   agents,
   approvals,
+  assets,
   budgetPolicies,
   companies,
   documents,
   heartbeatRuns,
+  issueAttachments,
   issueComments,
   issueDocuments,
   issueRelations,
   issues,
   creditLedgerEntries,
   missionNodes,
+  missionRoles as missionRoleRows,
   projects,
   type Db,
 } from "@paperclipai/db";
@@ -20,6 +23,7 @@ import {
   MISSION_STRATEGIST_BUILT_IN_KEY,
   type MissionSettings,
   type MissionSettingsOverride,
+  TEAM_HIRE_APPROVAL_TYPE,
 } from "@paperclipai/shared";
 import { resolveClaudeModel } from "@paperclipai/adapter-claude-local";
 import { goalService } from "../../../services/goals.js";
@@ -31,7 +35,7 @@ import { approvalService } from "../../../services/approvals.js";
 import { builtInAgentService } from "../../../services/built-in-agents.js";
 import { agentService } from "../../../services/agents.js";
 import { budgetService, budgetServiceInTransaction } from "../../../services/budgets.js";
-import { computeObservedSpend } from "../../../services/budget-exposure.js";
+import { computeObservedSpend, computeObservedSpends } from "../../../services/budget-exposure.js";
 import { heartbeatService } from "../../../services/heartbeat.js";
 import { queueIssueAssignmentWakeup } from "../../../services/issue-assignment-wakeup.js";
 import { instanceSettingsService } from "../../../services/instance-settings.js";
@@ -52,6 +56,8 @@ import type { ModelCandidate } from "../domain/model-resolver.js";
 import type {
   CapabilityAgent,
   InteractionFacts,
+  MissionDigestFacts,
+  PlanningSpend,
   MissionHireInput,
   MissionHireResult,
   MissionNodeState,
@@ -159,7 +165,51 @@ function bindPorts(db: Db, publications: ActivityPublication[] | undefined): Mis
     getMission: (companyId, id) => store.get(companyId, id),
     getMissionById: (id) => store.getById(id),
     lockMission: (id) => store.lock(id),
-    listMissions: (companyId, limit) => store.list(companyId, limit),
+    listMissionPage: (companyId, query) => store.listPage(companyId, query) as never,
+    countMissionStates: (companyId, q) => store.countStates(companyId, q),
+    listDrafts: (companyId, userId) => store.listDrafts(companyId, userId),
+    getDraft: (companyId, draftId) => store.getDraft(companyId, draftId),
+    countDrafts: (companyId, userId) => store.countDrafts(companyId, userId),
+    insertDraft: ({ now, ...values }) => store.insertDraft({ ...values, createdAt: now, updatedAt: now }),
+    updateDraft: (companyId, userId, draftId, patch) => store.updateDraft(companyId, userId, draftId, patch),
+    deleteDraft: (companyId, userId, draftId) => store.deleteDraft(companyId, userId, draftId),
+    async missionDigestFacts(companyId, page) {
+      const facts = new Map<string, MissionDigestFacts>();
+      if (!page.length) return facts;
+      const missionIds = page.map((mission) => mission.id);
+      const projectIds = [...new Set(page.map((mission) => mission.projectId))];
+      // Four reads for the whole page, whatever its size (M4 decision 13).
+      const [nodeRows, roleRows, spends, pausedRows] = await Promise.all([
+        db.select({ missionId: missionNodes.missionId, nodeKey: missionNodes.nodeKey, issueId: missionNodes.issueId, title: issues.title, status: issues.status })
+          .from(missionNodes)
+          .leftJoin(issues, and(eq(issues.id, missionNodes.issueId), eq(issues.companyId, missionNodes.companyId)))
+          .where(and(eq(missionNodes.companyId, companyId), inArray(missionNodes.missionId, missionIds), isNull(missionNodes.retiredAt)))
+          .orderBy(missionNodes.position),
+        db.select({ missionId: missionRoleRows.missionId, status: missionRoleRows.status }).from(missionRoleRows)
+          .where(and(eq(missionRoleRows.companyId, companyId), inArray(missionRoleRows.missionId, missionIds))),
+        computeObservedSpends(db, projectIds.map((projectId) => ({
+          companyId, scopeType: "project", scopeId: projectId, windowKind: "lifetime", metric: "billed_cents",
+        }) as never)),
+        db.select({ id: projects.id }).from(projects).where(and(
+          eq(projects.companyId, companyId), inArray(projects.id, projectIds), eq(projects.pauseReason, "budget"), sql`${projects.pausedAt} is not null`)),
+      ]);
+      const spentByProject = new Map(projectIds.map((projectId, index) => [projectId, String(spends[index]!.totalExact)]));
+      // M4 decision 7: an attached mission counts its own task tree; one more read for all of them.
+      const attached = page.filter((mission) => mission.projectMode === "attached");
+      const trees = await treeSpends(db, companyId, attached.map((mission) => mission.rootIssueId));
+      const spentByRoot = new Map(attached.map((mission, index) => [mission.rootIssueId, trees[index]!.spentCents]));
+      const paused = new Set(pausedRows.map((row) => row.id));
+      for (const mission of page) {
+        facts.set(mission.id, {
+          missionSpentCents: (mission.projectMode === "attached" ? spentByRoot.get(mission.rootIssueId) : spentByProject.get(mission.projectId)) ?? "0",
+          budgetPaused: paused.has(mission.projectId),
+          roles: roleRows.filter((row) => row.missionId === mission.id),
+          nodes: nodeRows.filter((row) => row.missionId === mission.id)
+            .map((row) => ({ title: row.title ?? row.nodeKey, issueId: row.issueId, status: row.status })),
+        });
+      }
+      return facts;
+    },
     countActiveMissions: (companyId) => store.countActive(companyId),
     followUps: (companyId, parentMissionId) => store.followUps(companyId, parentMissionId) as never,
     compareAndSet: (id, expectedVersion, patch, now) => store.compareAndSet(id, expectedVersion, patch, now),
@@ -216,17 +266,42 @@ function bindPorts(db: Db, publications: ActivityPublication[] | undefined): Mis
         reservationCents: String(reservationCents), hardStopEnabled: true, unpricedUsagePolicy: "block",
       }, actorUserId);
     },
-    async planningSpend(companyId, projectId, strategistAgentId) {
-      const observed = await computeObservedSpend(db, { companyId, scopeType: "project", scopeId: projectId, windowKind: "lifetime", metric: "billed_cents" } as never);
-      const block = await budgetService(db).getInvocationBlock(companyId, strategistAgentId, { projectId } as never);
+    async missionSpend(mission, strategistAgentId) {
+      if (mission.projectMode !== "attached") return projectSpend(db, mission.companyId, mission.projectId, strategistAgentId);
+      const [tree] = await treeSpends(db, mission.companyId, [mission.rootIssueId]);
+      const block = await budgetService(db).getInvocationBlock(mission.companyId, strategistAgentId, { projectId: mission.projectId } as never);
       return {
-        spentCents: String(observed.totalExact),
-        spentWholeCents: Math.ceil(Number(observed.totalExact)),
-        includesUnpricedUsage: observed.unpricedEventCount > 0,
-        accountingPending: observed.pendingRunCount > 0,
+        spentCents: tree!.spentCents,
+        spentWholeCents: Math.ceil(Number(tree!.spentCents)),
+        includesUnpricedUsage: tree!.unpricedCount > 0,
+        accountingPending: tree!.runningCount > 0,
         hardStop: block !== null,
       };
     },
+    async issueAttachments(companyId, issueId) {
+      const rows = await db.select({ id: issueAttachments.id, name: assets.originalFilename, contentType: assets.contentType, byteSize: assets.byteSize })
+        .from(issueAttachments)
+        .innerJoin(assets, eq(issueAttachments.assetId, assets.id))
+        .where(and(eq(issueAttachments.companyId, companyId), eq(issueAttachments.issueId, issueId)))
+        .orderBy(issueAttachments.createdAt, issueAttachments.id);
+      // The path the attachment routes serve; the run token reads it (S18).
+      return rows.map((row) => ({ id: row.id, name: row.name ?? "file", contentType: row.contentType, byteSize: Number(row.byteSize),
+        contentPath: `/api/attachments/${row.id}/content` }));
+    },
+    async projectBudgetAmount(companyId, projectId) {
+      const [policy] = await db.select({ amount: budgetPolicies.amount }).from(budgetPolicies).where(and(
+        eq(budgetPolicies.companyId, companyId), eq(budgetPolicies.scopeType, "project"), eq(budgetPolicies.scopeId, projectId),
+        eq(budgetPolicies.windowKind, "lifetime")));
+      return policy ? Number(policy.amount) : null;
+    },
+    async setAttachedProjectBudget(companyId, projectId, amountCents, actorUserId) {
+      const budgets = publications ? budgetServiceInTransaction(db, publications) : budgetService(db);
+      // Only the amount and the hard stop; the owner's reservation and unpriced-usage choices stay.
+      await budgets.upsertPolicy(companyId, {
+        scopeType: "project", scopeId: projectId, windowKind: "lifetime", amount: amountCents, hardStopEnabled: true,
+      }, actorUserId);
+    },
+    planningSpend: (companyId, projectId, strategistAgentId) => projectSpend(db, companyId, projectId, strategistAgentId),
 
     async createIssue(companyId, draft) {
       const issue = await issueService(db).create(companyId, {
@@ -537,10 +612,47 @@ function bindPorts(db: Db, publications: ActivityPublication[] | undefined): Mis
         sql`${agents.metadata} ->> 'missionRoleKey' = ${roleKey}`,
       )).limit(1);
       if (!agent) return null;
-      const approval = agent.status === "pending_approval" ? await approvalService(db).findOpenHireApprovalForAgent(companyId, agent.id) : null;
-      return { id: agent.id, status: agent.status, approvalId: (approval as { id?: string } | null)?.id ?? null };
+      // M4: the team approval that lists the agent, if one is open; asking for the team adopts it otherwise.
+      const [team] = agent.status === "pending_approval" ? await db.select({ id: approvals.id }).from(approvals).where(and(
+        eq(approvals.companyId, companyId), eq(approvals.type, TEAM_HIRE_APPROVAL_TYPE),
+        inArray(approvals.status, ["pending", "revision_requested"]),
+        sql`${approvals.payload} @> ${JSON.stringify({ missionId, agents: [{ agentId: agent.id }] })}::jsonb`,
+      )).limit(1) : [];
+      return { id: agent.id, status: agent.status, approvalId: team?.id ?? null };
     },
     hireMissionAgent: (input) => hireMissionAgent(db, input),
+    async openTeamHireApproval(companyId, missionId) {
+      const [row] = await db.select({ id: approvals.id, payload: approvals.payload }).from(approvals).where(and(
+        eq(approvals.companyId, companyId), eq(approvals.type, TEAM_HIRE_APPROVAL_TYPE),
+        inArray(approvals.status, ["pending", "revision_requested"]),
+        sql`${approvals.payload} ->> 'missionId' = ${missionId}`,
+      )).orderBy(desc(approvals.createdAt)).limit(1);
+      const listed = Array.isArray(row?.payload?.agents) ? row.payload.agents as Array<{ agentId?: unknown }> : [];
+      return row ? { id: row.id, agentIds: listed.flatMap((entry) => typeof entry?.agentId === "string" ? [entry.agentId] : []) } : null;
+    },
+    async requestTeamHire(input) {
+      // Each entry carries what a `hire_agent` payload carries, read from the pending agent.
+      const pending = await db.select().from(agents).where(and(eq(agents.companyId, input.companyId), inArray(agents.id, input.agentIds),
+        eq(agents.status, "pending_approval")));
+      const byId = new Map(pending.map((agent) => [agent.id, agent]));
+      const entries = input.agentIds.flatMap((agentId) => {
+        const agent = byId.get(agentId);
+        return agent ? [{
+          agentId, name: agent.name, role: agent.role, title: agent.title, capabilities: agent.capabilities,
+          adapterType: agent.adapterType, adapterConfig: agent.adapterConfig, runtimeConfig: agent.runtimeConfig,
+          budgetMonthlyCents: agent.budgetMonthlyCents, metadata: agent.metadata,
+        }] : [];
+      });
+      const approval = await approvalService(db).create(input.companyId, {
+        type: TEAM_HIRE_APPROVAL_TYPE,
+        requestedByAgentId: null,
+        requestedByUserId: input.requestedByUserId,
+        status: "pending",
+        payload: { missionId: input.missionId, agents: entries },
+        decisionNote: null, decidedByUserId: null, decidedAt: null, updatedAt: new Date(),
+      }) as { id: string };
+      return approval.id;
+    },
     async approvalStatus(companyId, approvalId) {
       const [row] = await db.select({ status: approvals.status }).from(approvals)
         .where(and(eq(approvals.companyId, companyId), eq(approvals.id, approvalId)));
@@ -605,9 +717,9 @@ function bindPorts(db: Db, publications: ActivityPublication[] | undefined): Mis
 }
 
 /**
- * Hires the agent for one mission role through the normal lifecycle and, when
- * the company requires it, a `hire_agent` approval the board decides in the
- * Approvals inbox. The configuration comes from settings and the source
+ * Hires the agent for one mission role through the normal lifecycle. When the
+ * company requires approval the agent stays pending; staffing then asks for
+ * the whole team with one `hire_agents` approval (M4). The configuration comes from settings and the source
  * agent, never from the model: the adapter and model the plan resolved, the
  * source agent's company secret references and non-secret flags, the
  * Strategist's run limits and a monthly hard stop. The spending class is
@@ -671,24 +783,61 @@ async function hireMissionAgent(db: Db, input: MissionHireInput): Promise<Missio
     await agentService(db).update(created.id, { adapterConfig: bundle.adapterConfig } as never, {
       allowPendingApprovalConfigUpdate: true, recordRevision: { source: "missions" },
     } as never);
-    if (!pending) return { ok: true, agentId: created.id, approvalId: null, pending: false };
-    const approval = await approvalService(db).create(input.companyId, {
-      type: "hire_agent",
-      requestedByAgentId: null,
-      requestedByUserId: input.requestedByUserId,
-      status: "pending",
-      payload: {
-        name: created.name, role: created.role, title: created.title, capabilities: input.capabilities,
-        adapterType: created.adapterType, adapterConfig: bundle.adapterConfig, runtimeConfig: created.runtimeConfig,
-        budgetMonthlyCents: created.budgetMonthlyCents, metadata: created.metadata, agentId: created.id,
-        missionId: input.missionId, missionRoleKey: input.roleKey,
-      },
-      decisionNote: null, decidedByUserId: null, decidedAt: null, updatedAt: new Date(),
-    }) as { id: string };
-    return { ok: true, agentId: created.id, approvalId: approval.id, pending: true };
+    // M4: a pending hire waits for the one team approval staffing asks for once every role is hired.
+    return { ok: true, agentId: created.id, approvalId: null, pending };
   } catch (error) {
     return { ok: false, code: "role_hire_failed", detail: error instanceof Error ? error.message : "The hire failed" };
   }
+}
+
+/** Lifetime spend of the whole project, and whether its hard stop blocks the Strategist. */
+async function projectSpend(db: Db, companyId: string, projectId: string, strategistAgentId: string | null): Promise<PlanningSpend> {
+  const observed = await computeObservedSpend(db, { companyId, scopeType: "project", scopeId: projectId, windowKind: "lifetime", metric: "billed_cents" } as never);
+  const block = await budgetService(db).getInvocationBlock(companyId, strategistAgentId, { projectId } as never);
+  return {
+    spentCents: String(observed.totalExact),
+    spentWholeCents: Math.ceil(Number(observed.totalExact)),
+    includesUnpricedUsage: observed.unpricedEventCount > 0,
+    accountingPending: observed.pendingRunCount > 0,
+    hardStop: block !== null,
+  };
+}
+
+/**
+ * M4 decision 7: the spend of each mission's task tree, in the order of the
+ * roots: the root task, its descendants, and any task whose origin is in the
+ * tree, recursively (S16: an agent's sub-task placed at the top level keeps its
+ * origin). `union` drops repeats, so a cycle ends. Also counts unpriced cost
+ * events and runs still going, which the report and the stop show.
+ */
+async function treeSpends(db: Db, companyId: string, rootIssueIds: readonly string[]) {
+  if (!rootIssueIds.length) return [];
+  const roots = sql.join(rootIssueIds.map((id) => sql`${id}::uuid`), sql`, `);
+  const rows = await db.execute(sql`
+    with recursive tree(root_id, id) as (
+      select id, id from issues where company_id = ${companyId} and id in (${roots})
+      union
+      select tree.root_id, child.id from issues child
+        join tree on child.parent_id = tree.id or child.origin_issue_id = tree.id
+        where child.company_id = ${companyId}
+    )
+    select tree.root_id::text as root_id,
+      coalesce((select sum(ce.cost_cents) from cost_events ce
+        where ce.company_id = ${companyId} and ce.issue_id in (select t.id from tree t where t.root_id = tree.root_id)), 0)::text as spent,
+      (select count(*) from cost_events ce
+        where ce.company_id = ${companyId} and ce.cost_status = 'unpriced' and ce.billing_type <> 'subscription_included'
+          and ce.issue_id in (select t.id from tree t where t.root_id = tree.root_id))::int as unpriced,
+      (select count(*) from heartbeat_runs run
+        where run.company_id = ${companyId} and run.status in ('queued', 'running')
+          and run.issue_id in (select t.id from tree t where t.root_id = tree.root_id))::int as running
+    from tree group by tree.root_id
+  `);
+  const list = (Array.isArray(rows) ? rows : (rows as { rows: unknown[] }).rows) as Array<{ root_id: string; spent: string; unpriced: number; running: number }>;
+  const byRoot = new Map(list.map((row) => [row.root_id, row]));
+  return rootIssueIds.map((id) => {
+    const row = byRoot.get(id);
+    return { spentCents: row ? String(Number(row.spent)) : "0", unpricedCount: Number(row?.unpriced ?? 0), runningCount: Number(row?.running ?? 0) };
+  });
 }
 
 function isUniqueViolation(error: unknown): boolean {

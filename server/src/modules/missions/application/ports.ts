@@ -1,4 +1,5 @@
 import type {
+  MissionAttachmentContext,
   MissionNodeKind,
   MissionPhase,
   MissionRoleStaffingStatus,
@@ -10,7 +11,7 @@ import type {
 import type { TokenPricer } from "../domain/estimator.js";
 import type { ModelCandidate } from "../domain/model-resolver.js";
 import type { StrategistAgentFacts, StrategistBudgetFacts, StrategistProvisioningState } from "../domain/strategist-guards.js";
-import type { MissionSettings } from "@paperclipai/shared";
+import type { MissionListState, MissionSettings } from "@paperclipai/shared";
 
 /** A mission row as the use cases see it. */
 export interface MissionRecord {
@@ -69,6 +70,8 @@ export interface MissionRecord {
   /** M3: the board's open change request while the plan is revised. */
   changeRequest: string | null;
   replanCount: number;
+  /** M4: no new Strategist step starts before this time, while files upload. */
+  inputsHeldUntil: Date | null;
   /** M3: the completed mission this one follows up, and this round's number. */
   parentMissionId: string | null;
   round: number;
@@ -157,7 +160,7 @@ export type MissionHireResult =
 export type NewMission = Pick<MissionRecord, "id" | "companyId" | "goalId" | "projectId" | "projectMode" | "rootIssueId" | "title"
   | "prompt" | "constraints" | "strategistAgentId" | "strategistApprovalId" | "planningBudgetCents" | "executionBudgetCapCents"
   | "settingsSnapshot" | "idempotencyKey" | "requestFingerprint" | "createdByUserId" | "nextCheckAt">
-  & Partial<Pick<MissionRecord, "parentMissionId" | "round" | "planningSpendBaselineCents">>;
+  & Partial<Pick<MissionRecord, "parentMissionId" | "round" | "planningSpendBaselineCents" | "inputsHeldUntil">>;
 
 export type MissionPatch = Partial<Omit<MissionRecord, "id" | "companyId" | "createdAt" | "phaseVersion" | "updatedAt">>;
 
@@ -205,6 +208,8 @@ export interface PlanningSpend {
   accountingPending: boolean;
   hardStop: boolean;
 }
+
+export type MissionSpendScope = Pick<MissionRecord, "companyId" | "projectId" | "projectMode" | "rootIssueId">;
 
 export interface StepRunFacts {
   issueStatus: string | null;
@@ -263,12 +268,22 @@ export interface NodeIssueRevision {
   status?: "todo" | "blocked";
 }
 
+export interface MissionDraftRecord {
+  id: string;
+  companyId: string;
+  userId: string;
+  prompt: string;
+  parentMissionId: string | null;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
 export interface ActivityInput {
   companyId: string;
   actor: { type: "user" | "agent" | "system"; id: string; agentId?: string | null; runId?: string | null };
   action: string;
   /** The logged entity: a mission, or the company for settings changes. */
-  entity: { type: "mission" | "company"; id: string };
+  entity: { type: "mission" | "mission_draft" | "project" | "company"; id: string };
   issueId?: string | null;
   details?: Record<string, unknown>;
 }
@@ -278,6 +293,16 @@ export interface ClarificationQuestion {
   prompt: string;
   options: string[];
   defaultAssumption: string | null;
+}
+
+/** What a mission digest reads besides the mission row (M4 decision 13). */
+export interface MissionDigestFacts {
+  /** What the mission spent (see `missionSpend`), as an exact decimal string of cents. */
+  missionSpentCents: string;
+  budgetPaused: boolean;
+  roles: ReadonlyArray<{ status: string }>;
+  /** Live (not retired) nodes, with their task's title and status when the task exists. */
+  nodes: ReadonlyArray<{ title: string; issueId: string | null; status: string | null }>;
 }
 
 /**
@@ -291,7 +316,23 @@ export interface MissionPorts {
   getMission(companyId: string, id: string): Promise<MissionRecord | null>;
   getMissionById(id: string): Promise<MissionRecord | null>;
   lockMission(id: string): Promise<MissionRecord | null>;
-  listMissions(companyId: string, limit: number): Promise<MissionRecord[]>;
+  /**
+   * M4: one page of missions, newest first. `afterId` is the last mission of
+   * the previous page, in the same company; another company's id gives no rows.
+   */
+  listMissionPage(companyId: string, query: { state?: MissionListState; q?: string; afterId?: string; limit: number }): Promise<MissionRecord[]>;
+  /** M4: a person's drafts, newest first, and the draft operations. Every one is scoped to the company and the author. */
+  listDrafts(companyId: string, userId: string): Promise<MissionDraftRecord[]>;
+  getDraft(companyId: string, draftId: string): Promise<MissionDraftRecord | null>;
+  countDrafts(companyId: string, userId: string): Promise<number>;
+  /** Null when the id is taken, in this company or another. */
+  insertDraft(values: { id: string; companyId: string; userId: string; prompt: string; parentMissionId: string | null; now: Date }): Promise<MissionDraftRecord | null>;
+  updateDraft(companyId: string, userId: string, draftId: string, patch: { prompt: string; parentMissionId: string | null; updatedAt: Date }): Promise<MissionDraftRecord | null>;
+  deleteDraft(companyId: string, userId: string, draftId: string): Promise<boolean>;
+  /** M4: missions in each list state, with the same title filter. */
+  countMissionStates(companyId: string, q?: string): Promise<Record<MissionListState, number>>;
+  /** M4: the digest facts of a page of missions, with a fixed number of queries. */
+  missionDigestFacts(companyId: string, missions: ReadonlyArray<Pick<MissionRecord, "id" | "projectId" | "projectMode" | "rootIssueId">>): Promise<Map<string, MissionDigestFacts>>;
   countActiveMissions(companyId: string): Promise<number>;
   /** M3: the follow-up rounds of a mission, oldest first. */
   followUps(companyId: string, parentMissionId: string): Promise<MissionRecord[]>;
@@ -318,7 +359,24 @@ export interface MissionPorts {
   getProject(companyId: string, id: string): Promise<{ id: string; archived: boolean } | null>;
   createProjectBudget(companyId: string, projectId: string, amountCents: number, reservationCents: number, actorUserId: string | null): Promise<{ policyId: string | null }>;
   updateProjectBudget(companyId: string, projectId: string, amountCents: number, reservationCents: number, actorUserId: string | null): Promise<void>;
+  /** Spend of the whole project. */
   planningSpend(companyId: string, projectId: string, strategistAgentId: string | null): Promise<PlanningSpend>;
+  /**
+   * M4 decision 7: what this mission spent. A created or continued project holds
+   * only the mission's work, so that is project spend. In an attached project it
+   * is the spend of the mission's task tree: the root task, its descendants, and
+   * any task whose origin is in the tree, recursively.
+   */
+  missionSpend(mission: MissionSpendScope, strategistAgentId: string | null): Promise<PlanningSpend>;
+  /** M4 decision 12: the files on a task, oldest first. */
+  issueAttachments(companyId: string, issueId: string): Promise<MissionAttachmentContext[]>;
+  /** M4: the project's lifetime hard stop amount, or null when it has none. */
+  projectBudgetAmount(companyId: string, projectId: string): Promise<number | null>;
+  /**
+   * M4 decision 5: sets an attached project's lifetime hard stop to this amount,
+   * keeping the rest of its owner's policy.
+   */
+  setAttachedProjectBudget(companyId: string, projectId: string, amountCents: number, actorUserId: string | null): Promise<void>;
   /** Credits charged for work on the mission project's tasks; null while credits are off. */
   creditsUsed(companyId: string, projectId: string): Promise<bigint | null>;
 
@@ -377,7 +435,12 @@ export interface MissionPorts {
   agentStaffing(companyId: string, agentId: string): Promise<AgentStaffingFacts | null>;
   /** An agent this mission already hired for the role (metadata tag), for crash recovery. */
   findMissionAgent(companyId: string, missionId: string, roleKey: string): Promise<{ id: string; status: string; approvalId: string | null } | null>;
+  /** Hires one role's agent; when the company requires approval it is left pending, with no approval yet. */
   hireMissionAgent(input: MissionHireInput): Promise<MissionHireResult>;
+  /** M4: the open `hire_agents` approval of this mission, with the agents it lists. */
+  openTeamHireApproval(companyId: string, missionId: string): Promise<{ id: string; agentIds: string[] } | null>;
+  /** M4: one `hire_agents` approval for these pending agents of the mission. */
+  requestTeamHire(input: { companyId: string; missionId: string; agentIds: string[]; requestedByUserId: string | null }): Promise<string>;
   approvalStatus(companyId: string, approvalId: string): Promise<string | null>;
   cancelApproval(companyId: string, approvalId: string, reason: string, userId: string | null): Promise<void>;
   /** The mission project is paused by its budget hard stop. */
