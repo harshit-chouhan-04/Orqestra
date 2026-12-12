@@ -1,7 +1,8 @@
 # Orqestra Missions M5: outside Orqestra
 
 Status: decisions approved by the board on 2026-12-12, all five as
-recommended. Phase 0 spikes not run yet.
+recommended. Phase 0 spikes done on 2026-12-12 (see "Phase 0 results"); they
+amend decisions 1, 5, 6, 9 and 13, and "New storage".
 Builds on M1–M4. M4 is open as harshit-chouhan-04/Orqestra#14. M5 starts
 after M4 is merged.
 
@@ -55,7 +56,13 @@ and 4 depend on what real runs record.
 1. **The reconciler checks each finished run of the mission.** After a step
    or node run finishes, the reconciler reads the run's cost events and
    calls `observedBillingContradicts` with the role's (or Strategist's)
-   expected spending class. No new pricing code.
+   expected spending class. No new pricing code. (Amended by S21: the
+   predictor first learns Orqestra's key. An agent with
+   `runtimeConfig.platformInference` is `live_priced`, because the proxy
+   prices each call, and a mission hire keeps the source agent's
+   `platformInference`. Without both, every request on Orqestra's key is
+   predicted as a subscription, its hires lose the key, and the check would
+   pause every mission.)
 2. **A contradiction pauses the mission.** The mission stops with the new
    code `run_billing_unexpected`, and the activity log records the run, the
    expected class and the observed billing types. Running runs finish. The
@@ -72,14 +79,19 @@ and 4 depend on what real runs record.
 5. **AI connections become candidates.** The capability snapshot adds one
    candidate per usable AI connection and model: an active `tool_connections`
    row with purpose `ai`, a grant the mission may use, and a provider whose
-   adapter the server can run. The candidate carries `connectionId`,
+   adapter the server can run. (Amended by S22: only a connection open to
+   every agent of the company. A hire bound to a connection that does not
+   list it is refused at run time, and the hired agent does not exist when
+   the estimate is made.) The candidate carries `connectionId`,
    `grantId` and the connection method, so `predictSpendingClass` gets a real
    `connectionMethod` (subscription or api_key).
 6. **A hire binds the connection.** For a role resolved to an AI connection
    candidate, `hireMissionAgent` sets `runtimeConfig.aiConnection` to a
    `shared` binding (`connectionId`, `grantId`) and copies no env keys. The
    spending class is predicted again from the binding, with the same
-   `role_spending_class_changed` check as today.
+   `role_spending_class_changed` check as today. (S22: the predictor already
+   takes `connectionMethod`; the snapshot and the hire pass it from the
+   binding, in place of `null`.)
 7. **Env candidates stay.** Candidates from existing agents keep working as
    in M2. When both exist for one model, the resolver prefers the AI
    connection (it is visible to the board and can be revoked).
@@ -92,7 +104,11 @@ and 4 depend on what real runs record.
    products on a mission node task can carry a `deliverableKey`. The node
    instructions tell the agent to set it. The plan validator already knows
    which node produces which key, so the server refuses a key the node does
-   not produce.
+   not produce. (Amended by S23: no new column. A document uses the
+   deliverable key as its document key, since both allow the same characters
+   and length. A work product keeps it in `metadata.deliverableKey`. A file
+   is linked by a `paperclip` artifact work product that names it, because
+   attachments have no metadata.)
 10. **The report and the results page group outputs by deliverable.** Each
     deliverable shows its outputs, or "not produced yet". A required
     deliverable with no output at completion is listed in the report as
@@ -112,7 +128,10 @@ and 4 depend on what real runs record.
 13. **Every publish is approved.** The publish node's run calls the tool
     through the tool gateway as a gated action. The existing action request
     goes to the person, and nothing leaves until they approve it. M5 adds no
-    second approval path.
+    second approval path. (Amended by S24: the confirmation is posted on the
+    publish node's task, and the mission view shows only its clarification
+    question. The view and the list digest add pending confirmations on the
+    mission's tasks, and both UIs show them.)
 14. **The result is recorded.** A successful publish records a work product
     with the external URL and the deliverable key, so the results page links
     to where it went.
@@ -152,10 +171,9 @@ and 4 depend on what real runs record.
 ## New storage
 
 - `mission_nodes.billing_checked_at` and `missions` run-check fields
-  (decision 4), or one `mission_run_checks` table if Phase 0 shows that runs
+  (decision 4), or one `mission_run_checks` table if slice 2 shows that runs
   per node are many.
-- `deliverable_key` on `issue_documents`, `issue_attachments` and
-  `issue_work_products` (decision 9), all nullable.
+- No column for deliverable keys (amended by S23).
 - No new table for publishing, export or skills.
 
 ## Phase 0 spikes
@@ -172,12 +190,53 @@ with embedded Postgres. A failed spike changes the decision before any code.
 | S25 export round trip | Does a company with one completed and one active mission export and import with tasks, documents and the mission rows, and do ids remap within the new company? | 15–18 |
 | S26 Strategist skill | Does a materialized bundled skill reach the Strategist's run, and does a plan step pass with the protocol only in the skill? | 19 |
 
+## Phase 0 results
+
+Run on 2026-12-12 on branch `orqestra/missions-m5-plan`:
+`server/src/__tests__/missions-m5-spikes.test.ts`, 12 tests, all pass.
+
+- **S21, run billing: holds, with a finding that amends decision 1.**
+  - A run's cost events carry its run id, billing type and cost status, so
+    the reconciler can read a run's billing in one query. A run marks its
+    settlement with `costAccountedAt`; until then `costAccountingPending` is
+    true.
+  - **The finding:** on Orqestra's key, the capability snapshot predicts a
+    `subscription`, because the predictor reads only the env, and
+    `platformInference` is in `runtimeConfig`. The run settles as priced
+    `metered_api` usage (`readPlatformRunUsage`), so the check would pause
+    every Orqestra mission.
+  - **A second finding, from M2:** `hireMissionAgent` starts the hire from an
+    empty `runtimeConfig`, so a hire from an agent on Orqestra's key loses the
+    key. The live run would have found this first. Both are fixed at the start
+    of slice 2.
+- **S22, AI connection hire: holds, with amendments to decisions 5 and 6.**
+  A hire bound to a shared connection open to every agent resolves its
+  credential with no env key. A connection that does not list the hire is
+  refused ("This connection is not permitted for this agent"). The predictor
+  gives `live_priced` with `connectionMethod: "api_key"`, but the snapshot
+  passes `null` and says `subscription`.
+- **S23, deliverable key: holds, with an amendment to decision 9.** A node task
+  takes a document whose key is the deliverable key, and a work product keeps
+  `deliverableKey` in its metadata. No migration.
+- **S24, publish confirmation: holds, with an amendment to decision 13.**
+  `tool-gateway-action-approvals.test.ts` shows a gated write posts a pending
+  action request and a `request_confirmation` on the run's task. A pending
+  confirmation on a node task does not appear in the mission view.
+- **S25, export: holds.** Export skips the mission's tasks with a warning and
+  has no missions section. A mission needs a goal (`goal_id` is not null), and
+  goals are not exported, so import creates one (decision 17).
+- **S26, skills: holds.** The Strategist has no skill today. A catalog skill
+  installs into a company by its catalog id. reflection-coach shows the
+  built-in path: a catalog `SKILL.md`, a fallback copy, and `bundle.skill`.
+
 ## Slices
 
 Each slice is a commit with its tests, red first.
 
 1. **Phase 0 spikes**, and amendments to this plan.
 2. **Billing check** (decisions 1–4). Smallest, and it closes a gap from M1.
+   It starts with Orqestra's key: the predictor reads `platformInference`,
+   and a hire keeps it (S21).
 3. **AI connection candidates and hires** (decisions 5–8): snapshot,
    resolver, hire, estimate wording, both UIs.
 4. **Deliverable links and the download** (decisions 9–11).
