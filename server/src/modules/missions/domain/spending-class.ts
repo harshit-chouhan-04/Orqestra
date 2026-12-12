@@ -8,6 +8,11 @@ export interface SpendingClassInput {
   adapterConfig: Record<string, unknown>;
   /** How a bound AI connection authenticates, when the agent uses one. */
   connectionMethod: "subscription" | "api_key" | null;
+  /**
+   * The agent runs on Orqestra's own key (`runtimeConfig.platformInference`).
+   * The platform proxy records and prices each call, whatever the env says.
+   */
+  platformKey?: boolean;
 }
 
 /**
@@ -23,9 +28,11 @@ export interface SpendingClassInput {
  *   from OpenRouter's list when the run ends, if the list has the model;
  *   anything else is unpriced, because OpenCode reports its own catalog's
  *   price, or 0 for a model it does not know.
+ * - Orqestra's own key: the platform proxy prices each call as it is made.
  * Anything unrecognised is unpriced, so the Strategist refuses it.
  */
 export function predictSpendingClass(input: SpendingClassInput, isPriced: ModelPricingLookup): MissionSpendingClass {
+  if (input.platformKey) return "live_priced";
   const env = readEnvPresence(input.adapterConfig.env);
   const model = typeof input.adapterConfig.model === "string" && input.adapterConfig.model.trim()
     ? input.adapterConfig.model.trim()

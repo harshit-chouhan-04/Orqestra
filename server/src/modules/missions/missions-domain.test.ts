@@ -197,6 +197,14 @@ describe("spending class prediction (S3 parity with adapter billing)", () => {
     expect(predict("gemini_local", env)).toBe(resolveGeminiBillingType(env) === "api" ? "unpriced" : "subscription");
   });
 
+  it("prices a run on Orqestra's key per call, whatever the adapter's env says", () => {
+    // The platform proxy records and prices every call (readPlatformRunUsage).
+    for (const adapterType of ["claude_local", "codex_local", "opencode_local"]) {
+      expect(predictSpendingClass({ adapterType, adapterConfig: { model: "m" }, connectionMethod: null, platformKey: true }, priced)).toBe("live_priced");
+    }
+    expect(predictSpendingClass({ adapterType: "claude_local", adapterConfig: { model: "m" }, connectionMethod: null, platformKey: false }, priced)).toBe("subscription");
+  });
+
   it("treats secret references as set and unknown adapters as unpriced", () => {
     const secretKey = { ANTHROPIC_API_KEY: { type: "secret_ref", secretId: "s" } };
     expect(predictSpendingClass({ adapterType: "claude_local", adapterConfig: { env: secretKey, model: "m" }, connectionMethod: null }, priced)).toBe("live_priced");
