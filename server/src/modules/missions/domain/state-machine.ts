@@ -104,6 +104,8 @@ export interface MissionFacts {
    * its estimate approved did not predict, and no person has accepted it yet.
    */
   billingContradiction?: boolean;
+  /** M6 decision 1: a staffed role's agent was edited into another spending class. */
+  agentChanged?: boolean;
   budget: { spentCents: number; reservationCents: number; planningBudgetCents: number; hardStop: boolean };
   /** The open or most recent mission interaction for the current phase. */
   interaction: null | {
@@ -213,6 +215,8 @@ export function decideMission(facts: MissionFacts, now: Date): MissionDecision {
   }
   // M5: the estimate's billing was wrong; a person looks before more work runs.
   if (pausable && facts.billingContradiction) return stop(facts, "paused", "run_billing_unexpected", facts.phase as MissionResumePhase);
+  // M6: an agent now bills differently than the mission accepted; a person accepts or undoes it.
+  if (pausable && facts.agentChanged) return stop(facts, "paused", "role_agent_changed", facts.phase as MissionResumePhase);
   switch (facts.phase) {
     case "blocked":
       return stay(facts);

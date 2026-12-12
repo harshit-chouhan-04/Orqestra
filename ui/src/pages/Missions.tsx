@@ -120,6 +120,7 @@ const STOP_COPY: Record<MissionStopCode, string> = {
   rework_used_downstream: "A verifier rejected work that later tasks already used. Review those tasks, then retry.",
   replan_limit: "Tasks started while a revision waited, and the mission used its plan revisions. Retry to revise the plan once more.",
   run_billing_unexpected: "A run was billed differently from the class the approved estimate predicted. Check the agent's credentials, then resume to accept its billing.",
+  role_agent_changed: "Someone edited an agent of this mission, and it is now billed differently from the approved estimate. Accept the edit to go on, or undo it.",
   imported: "Imported from another company while it was running. It is history now; start a follow-up round to continue the work.",
 };
 
@@ -339,6 +340,35 @@ export function DeliverablesSection({ mission }: { mission: Pick<MissionView, "c
   );
 }
 
+/** M6: each agent edit that paused the mission, with Undo for an agent the mission hired. */
+export function AgentChangesList({ mission }: { mission: Pick<MissionView, "companyId" | "id" | "phaseVersion" | "agentChanges"> }) {
+  const queryClient = useQueryClient();
+  const { pushToast } = useToastActions();
+  const undo = useMutation({
+    mutationFn: (roleKey: string) => missionsApi.undoAgentChange(mission.companyId, mission.id, mission.phaseVersion, roleKey),
+    onSuccess: (next) => {
+      queryClient.setQueryData(queryKeys.missions.detail(mission.companyId, mission.id), next);
+      queryClient.invalidateQueries({ queryKey: queryKeys.missions.list(mission.companyId) });
+    },
+    onError: (error) => pushToast({ title: "The edit was not undone", body: errorMessage(error), tone: "error" }),
+  });
+  if (!mission.agentChanges?.length) return null;
+  return (
+    <ul className="space-y-2 text-sm">
+      {mission.agentChanges.map((change) => (
+        <li key={change.roleKey} className="flex flex-wrap items-center gap-2">
+          <span className="text-muted-foreground">
+            Role {change.roleKey} was {change.fromClass ? SPENDING_CLASS_LABEL[change.fromClass] : "billed another way"} and is now {SPENDING_CLASS_LABEL[change.toClass]}.
+          </span>
+          {change.canUndo ? (
+            <Button size="sm" variant="outline" onClick={() => undo.mutate(change.roleKey)} disabled={undo.isPending}>Undo the edit</Button>
+          ) : <span className="text-muted-foreground">This agent was not hired by the mission; change it on its own page.</span>}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 /** M5: which agent's run paused the mission, and how its billing differed from the estimate. */
 export function BillingMismatchLine({ mismatch }: { mismatch: NonNullable<MissionView["billingMismatch"]> }) {
   const billed = [
@@ -384,7 +414,9 @@ function MissionActions({ mission }: { mission: MissionView }) {
       {/* Budget and credits pauses end on their own; the server refuses a manual resume. */}
       {mission.phase === "paused" && mission.stop?.code !== "execution_budget_reached" && mission.stop?.code !== "credits_exhausted"
         && mission.stop?.code !== "mission_budget_reached" ? (
-        <Button size="sm" onClick={() => run.mutate("resume")} disabled={run.isPending}>Resume</Button>
+        <Button size="sm" onClick={() => run.mutate("resume")} disabled={run.isPending}>
+          {mission.stop?.code === "role_agent_changed" ? "Accept and resume" : "Resume"}
+        </Button>
       ) : null}
       {mission.phase === "paused" && mission.stop?.code === "mission_budget_reached" ? <RaiseMissionBudget mission={mission} /> : null}
       <Button size="sm" variant="outline" onClick={() => run.mutate("cancel")} disabled={run.isPending}>Cancel mission</Button>
@@ -768,6 +800,7 @@ export function MissionDetail() {
         <Section title="Why it stopped">
           <p className="text-sm">{STOP_COPY[mission.stop.code] ?? mission.stop.code}</p>
           {mission.billingMismatch ? <BillingMismatchLine mismatch={mission.billingMismatch} /> : null}
+          <AgentChangesList mission={mission} />
         </Section>
       ) : null}
 

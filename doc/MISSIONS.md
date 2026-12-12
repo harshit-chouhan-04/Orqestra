@@ -245,6 +245,21 @@ Retry restarts from the stop's phase. In staffing, it hires or checks the failed
 roles again. **Cancel** cancels the open tasks and withdraws open hire approvals.
 Hired agents stay and are idle; they run only when work wakes them.
 
+**Edits to a staffed agent (M6).** Once a mission launches, each ready
+role records its agent's billing fingerprint: adapter, model, AI connection,
+Orqestra's key, skills and the predicted spending class
+(`mission_roles.agent_billing_fingerprint`), and the agent's configuration
+revision then. A rename or a budget edit does not change the fingerprint. An
+edit that changes it but keeps the class is recorded and logged
+(`mission.role_agent_edited`). An edit into another class pauses the mission
+with `role_agent_changed`, and the mission view lists each change in
+`agentChanges`. Resume accepts the edit: the role takes the new class as
+expected, and a class other than `subscription` needs budget permission.
+`POST …/missions/:id/agent-changes/undo` with a `roleKey` rolls a hired
+agent back to the recorded revision and resumes once no other edit holds
+the mission. A mission does not undo an edit to an agent it reused. The
+board page offers Undo; the Orqestra pages offer only Resume.
+
 ## Change requests (M3)
 
 `POST /companies/:id/missions/:id/changes` (`text`, `expectedPhaseVersion`) asks a

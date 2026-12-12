@@ -3,6 +3,7 @@ import { canRequestChanges, resumeTarget, retryTarget } from "../domain/state-ma
 import { MissionError, type MissionPatch, type MissionPorts, type MissionRecord, type MissionUnitOfWork } from "./ports.js";
 import { raiseAttachedProjectBudget } from "./launch.js";
 import { executionSpentCents, missionSettingsOf, withdrawOpenHires } from "./reconcile.js";
+import { acceptRoleAgent, readRoleAgents } from "./agent-changes.js";
 
 interface CommandInput {
   companyId: string;
@@ -190,6 +191,14 @@ export function resumeMission(uow: MissionUnitOfWork, input: CommandInput & { pl
     }
     // M5 decision 2: the person looked at the billing and goes on; the agent's later runs no longer pause the mission.
     if (mission.stopCode === "run_billing_unexpected") await tx.acceptRunChecks(mission.id, input.now);
+    // M6 decision 2: Accept takes each edited agent as it is now, in its new class.
+    if (mission.stopCode === "role_agent_changed") {
+      const changed = (await readRoleAgents(tx, mission)).filter((reading) => reading.check.kind === "changed");
+      if (changed.some((reading) => reading.billing.spendingClass !== "subscription") && !input.canManageBudgets) {
+        throw new MissionError("forbidden", "mission_budget_permission", "Accepting an agent that is billed per use needs budget permission");
+      }
+      for (const reading of changed) await acceptRoleAgent(tx, reading, input.now, reading.billing.spendingClass);
+    }
     const patch: MissionPatch = { phase: target, stopCode: null, resumePhase: null, ...clearedStep };
     if (input.planningBudgetCents !== undefined && input.planningBudgetCents !== mission.planningBudgetCents) {
       if (!input.canManageBudgets) throw new MissionError("forbidden", "mission_budget_permission", "Changing the planning budget needs budget permission");
@@ -210,4 +219,37 @@ export function resumeMission(uow: MissionUnitOfWork, input: CommandInput & { pl
     }
     return patch;
   });
+}
+
+/**
+ * M6 decision 2: puts a role's agent back to the configuration the mission
+ * accepted, then resumes once no other edit holds the mission. The rollback
+ * is an agent lifecycle command, so it runs on the root connection before the
+ * mission's own transaction.
+ */
+export async function undoAgentChange(uow: MissionUnitOfWork, input: CommandInput & { roleKey: string }) {
+  const mission = await uow.root.getMission(input.companyId, input.missionId);
+  if (!mission) throw new MissionError("not_found", "mission_not_found", "Mission not found");
+  if (mission.phaseVersion !== input.expectedPhaseVersion) {
+    throw new MissionError("conflict", "mission_version_conflict", "The mission changed since it was read", { phaseVersion: mission.phaseVersion, phase: mission.phase });
+  }
+  if (mission.stopCode !== "role_agent_changed") {
+    throw new MissionError("conflict", "mission_not_paused_for_agent", "The mission is not paused for an agent edit");
+  }
+  const reading = (await readRoleAgents(uow.root, mission))
+    .find((entry) => entry.check.kind === "changed" && entry.role.roleKey === input.roleKey);
+  if (!reading) throw new MissionError("not_found", "mission_agent_change_not_found", `Role "${input.roleKey}" has no edit to undo`);
+  // M6 decision 4: a mission changes only agents it hired.
+  if (reading.role.mode !== "hire" || !reading.role.agentConfigRevisionId) {
+    throw new MissionError("conflict", "mission_agent_change_not_undoable", "Only an agent this mission hired can be put back from here");
+  }
+  const result = await uow.root.rollbackAgentConfiguration(mission.companyId, reading.role.agentId!, reading.role.agentConfigRevisionId, input.userId);
+  if (!result.ok) throw new MissionError("conflict", "mission_agent_change_not_undoable", result.detail);
+  return command(uow, input, "mission.agent_change_undone", async (locked, tx) => {
+    const remaining = (await readRoleAgents(tx, locked)).filter((entry) => entry.check.kind === "changed");
+    const target = resumeTarget(locked.phase as MissionPhase, locked.resumePhase as never);
+    // Another edit still holds the mission: it stays paused for that one.
+    if (remaining.length || !target || locked.stopCode !== "role_agent_changed") return {};
+    return { phase: target, stopCode: null, resumePhase: null, ...clearedStep };
+  }, { roleKey: input.roleKey, agentId: reading.role.agentId });
 }

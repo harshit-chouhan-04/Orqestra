@@ -3788,6 +3788,13 @@
       "when": 1797068184192,
       "tag": "0542_clammy_tomorrow_man",
       "breakpoints": true
+    },
+    {
+      "idx": 543,
+      "version": "7",
+      "when": 1797079662661,
+      "tag": "0543_square_harpoon",
+      "breakpoints": true
     }
   ]
 }

@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { and, desc, eq, gte, inArray, isNull, ne, notInArray, or, sql } from "drizzle-orm";
 import {
+  agentConfigRevisions,
   agents,
   approvals,
   assets,
@@ -41,6 +42,7 @@ import {
 } from "@paperclipai/shared";
 import { DEFAULT_CLAUDE_LOCAL_MODEL, resolveClaudeModel } from "@paperclipai/adapter-claude-local";
 import type { ModelConnection } from "../domain/model-resolver.js";
+import { agentBillingFingerprint } from "../domain/agent-change.js";
 import { goalService } from "../../../services/goals.js";
 import { projectService } from "../../../services/projects.js";
 import { issueService } from "../../../services/issues.js";
@@ -115,6 +117,24 @@ function spendingClassOf(adapterType: string, adapterConfig: Record<string, unkn
     adapterType, adapterConfig: { ...adapterConfig, model }, connectionMethod: boundConnectionMethod(runtimeConfig),
     platformKey: isAgentUsingPlatformInference(runtimeConfig),
   }, isModelPriced);
+}
+
+/** M6 decision 1 (amended by S31): what decides how an agent is billed, and its skills. */
+function agentBillingNowOf(agent: { adapterType: string; adapterConfig: unknown; runtimeConfig: unknown }) {
+  const adapterConfig = (agent.adapterConfig ?? {}) as Record<string, unknown>;
+  const runtime = (agent.runtimeConfig ?? {}) as Record<string, unknown>;
+  const binding = runtime.aiConnection && typeof runtime.aiConnection === "object" ? runtime.aiConnection as Record<string, unknown> : null;
+  const text = (value: unknown) => (typeof value === "string" ? value : null);
+  const spendingClass = spendingClassOf(agent.adapterType, adapterConfig, agent.runtimeConfig);
+  const fingerprint = agentBillingFingerprint({
+    adapterType: agent.adapterType,
+    model: effectiveModel(agent.adapterType, adapterConfig),
+    aiConnection: binding ? { provider: text(binding.provider), method: text(binding.method), mode: text(binding.mode), connectionId: text(binding.connectionId) } : null,
+    platformInference: isAgentUsingPlatformInference(agent.runtimeConfig),
+    skills: readPaperclipSkillSyncPreference(adapterConfig).desiredSkills,
+    spendingClass,
+  });
+  return { fingerprint, spendingClass };
 }
 
 /** M5 decision 5: the harness each AI connection provider runs on, and its default model. */
@@ -800,6 +820,29 @@ function bindPorts(db: Db, publications: ActivityPublication[] | undefined): Mis
         .where(and(eq(missionNodes.companyId, companyId), eq(missionNodes.missionId, missionId), isNull(missionNodes.retiredAt)))
         .orderBy(missionNodes.position);
       return rows.map((row) => ({ ...row, openBlockers: Number(row.openBlockers ?? 0) })) as MissionNodeState[];
+    },
+    async agentBillingNow(companyId, agentIds) {
+      const result = new Map<string, { fingerprint: string; spendingClass: MissionSpendingClass; latestRevisionId: string | null }>();
+      if (!agentIds.length) return result;
+      const rows = await db.select({ id: agents.id, adapterType: agents.adapterType, adapterConfig: agents.adapterConfig, runtimeConfig: agents.runtimeConfig, status: agents.status })
+        .from(agents).where(and(eq(agents.companyId, companyId), inArray(agents.id, [...agentIds])));
+      for (const row of rows) {
+        if (row.status === "terminated") continue;
+        const [latest] = await db.select({ id: agentConfigRevisions.id }).from(agentConfigRevisions)
+          .where(eq(agentConfigRevisions.agentId, row.id)).orderBy(desc(agentConfigRevisions.createdAt)).limit(1);
+        result.set(row.id, { ...agentBillingNowOf(row), latestRevisionId: latest?.id ?? null });
+      }
+      return result;
+    },
+    async rollbackAgentConfiguration(companyId, agentId, revisionId, userId) {
+      const [agent] = await db.select({ id: agents.id }).from(agents).where(and(eq(agents.companyId, companyId), eq(agents.id, agentId)));
+      if (!agent) return { ok: false, detail: "The agent is gone" };
+      try {
+        const rolledBack = await agentService(db).rollbackConfigRevision(agentId, revisionId, { userId });
+        return rolledBack ? { ok: true } : { ok: false, detail: "The earlier configuration is gone" };
+      } catch (error) {
+        return { ok: false, detail: error instanceof Error ? error.message : "The earlier configuration cannot be restored" };
+      }
     },
     async agentStaffing(companyId, agentId) {
       const [agent] = await db.select().from(agents).where(and(eq(agents.companyId, companyId), eq(agents.id, agentId)));

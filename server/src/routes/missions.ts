@@ -8,6 +8,7 @@ import {
   missionPhaseCommandSchema,
   missionPlanProposalSchema,
   resumeMissionSchema,
+  undoMissionAgentChangeSchema,
   missionChangeRequestSchema,
   missionListQuerySchema,
   saveMissionDraftSchema,
@@ -225,6 +226,18 @@ export function missionRoutes(db: Db, storage?: Pick<StorageService, "getObject"
       executionBudgetCents: req.body.executionBudgetCents,
       userId: boardUserId(req),
       canManageBudgets: canManageBudgets(req),
+    }));
+  }));
+
+  // M6 decision 2: put back the agent whose edit paused the mission.
+  router.post("/companies/:companyId/missions/:missionId/agent-changes/undo", validate(undoMissionAgentChangeSchema), handle(async (req, res) => {
+    const companyId = await boardScope(req, { write: true });
+    res.json(await missions.undoAgentChange({
+      companyId,
+      missionId: req.params.missionId as string,
+      expectedPhaseVersion: req.body.expectedPhaseVersion,
+      roleKey: req.body.roleKey,
+      userId: boardUserId(req),
     }));
   }));
 

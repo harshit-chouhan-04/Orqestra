@@ -96,11 +96,23 @@ export interface MissionRoleRecord {
   agentId: string | null;
   hireApprovalId: string | null;
   expectedSpendingClass: MissionSpendingClass | null;
+  /** M6 decision 1: the agent's billing as the mission last accepted it. */
+  agentBillingFingerprint: string | null;
+  /** M6 decision 2: the agent's configuration revision then. */
+  agentConfigRevisionId: string | null;
   failureCode: string | null;
   updatedAt: Date;
 }
 
-export type MissionRolePatch = Partial<Pick<MissionRoleRecord, "status" | "agentId" | "hireApprovalId" | "failureCode">>;
+export type MissionRolePatch = Partial<Pick<MissionRoleRecord, "status" | "agentId" | "hireApprovalId" | "failureCode"
+  | "expectedSpendingClass" | "agentBillingFingerprint" | "agentConfigRevisionId">>;
+
+/** M6 decision 1: an agent's billing now, and its newest configuration revision. */
+export interface AgentBillingNow {
+  fingerprint: string;
+  spendingClass: MissionSpendingClass;
+  latestRevisionId: string | null;
+}
 
 /** M2: one node of a launched mission and the state of its task. */
 export interface MissionNodeRecord {
@@ -499,6 +511,10 @@ export interface MissionPorts {
   /** Moves a node from round `round - 1` to `round`, requested at `now`. False when another pass already did. */
   startReworkRound(nodeId: string, round: number, now: Date): Promise<boolean>;
   agentStaffing(companyId: string, agentId: string): Promise<AgentStaffingFacts | null>;
+  /** M6 decision 1: billing fingerprints of these agents of the company; a missing agent is left out. */
+  agentBillingNow(companyId: string, agentIds: readonly string[]): Promise<Map<string, AgentBillingNow>>;
+  /** M6 decision 2: rolls the agent back to a configuration revision, as the board's rollback does. */
+  rollbackAgentConfiguration(companyId: string, agentId: string, revisionId: string, userId: string | null): Promise<{ ok: true } | { ok: false; detail: string }>;
   /** An agent this mission already hired for the role (metadata tag), for crash recovery. */
   findMissionAgent(companyId: string, missionId: string, roleKey: string): Promise<{ id: string; status: string; approvalId: string | null } | null>;
   /** Hires one role's agent; when the company requires approval it is left pending, with no approval yet. */

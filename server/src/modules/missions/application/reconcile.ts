@@ -1,4 +1,5 @@
 import { canonicalJson } from "../domain/render.js";
+import { acceptRoleAgent, readRoleAgents, type RoleAgentReading } from "./agent-changes.js";
 import {
   isMissionTerminalPhase,
   MISSION_NODE_ORIGIN_KIND,
@@ -52,6 +53,29 @@ async function runBillingChecks(ports: MissionPorts, mission: MissionRecord): Pr
     const contradicts = expectedClass !== null && !acceptedAgents.has(run.agentId) && observedBillingContradicts(expectedClass, run.observed);
     return { runId: run.runId, agentId: run.agentId, expectedClass, observed: run.observed, contradicts };
   });
+}
+
+/**
+ * M6 decision 1: records a role's agent the first time, and an edit that
+ * keeps its class; logs the edit, and the change that paused the mission.
+ */
+async function recordRoleAgents(tx: MissionPorts, mission: MissionRecord, readings: readonly RoleAgentReading[], paused: boolean, now: Date) {
+  for (const reading of readings) {
+    const { role, billing, check } = reading;
+    if (check.kind === "baseline" || check.kind === "edited") await acceptRoleAgent(tx, reading, now);
+    if (check.kind === "edited" || (check.kind === "changed" && paused)) {
+      await tx.logActivity({
+        companyId: mission.companyId,
+        actor: { type: "system", id: "missions" },
+        action: check.kind === "edited" ? "mission.role_agent_edited" : "mission.role_agent_changed",
+        entity: { type: "mission", id: mission.id },
+        issueId: mission.rootIssueId,
+        details: check.kind === "edited"
+          ? { roleKey: role.roleKey, agentId: role.agentId, spendingClass: billing.spendingClass }
+          : { roleKey: role.roleKey, agentId: role.agentId, fromClass: check.fromClass, toClass: check.toClass },
+      });
+    }
+  }
 }
 
 export function missionSettingsOf(mission: Pick<MissionRecord, "settingsSnapshot">): MissionSettings {
@@ -163,6 +187,7 @@ async function gatherFacts(ports: MissionPorts, mission: MissionRecord, settings
   const credits = await ports.creditsFacts(mission.companyId, creditIssueIds, mission.phaseEnteredAt);
 
   const runChecks = await runBillingChecks(ports, mission);
+  const roleAgents = await readRoleAgents(ports, mission);
 
   const capCheck = (mission.estimate as { capCheck?: { withinCap?: boolean } | null } | null)?.capCheck;
   const facts: MissionFacts = {
@@ -173,6 +198,7 @@ async function gatherFacts(ports: MissionPorts, mission: MissionRecord, settings
     inputsHeldUntil: mission.inputsHeldUntil,
     credits,
     billingContradiction: runChecks.some((check) => check.contradicts),
+    agentChanged: roleAgents.some((reading) => reading.check.kind === "changed"),
     hasBrief: brief !== null,
     blockingAmbiguities: brief ? blockingAmbiguities(brief).length : 0,
     clarificationRounds: mission.clarificationRounds,
@@ -196,7 +222,7 @@ async function gatherFacts(ports: MissionPorts, mission: MissionRecord, settings
     interaction,
     execution,
   };
-  return { facts, brief, briefProposalId: briefProposal?.id ?? null, observedSettledAt, runChecks };
+  return { facts, brief, briefProposalId: briefProposal?.id ?? null, observedSettledAt, runChecks, roleAgents };
 }
 
 function patchFor(mission: MissionRecord, decision: MissionDecision, requirements: MissionRequirementCode[], strategistAgentId: string | null, now: Date): MissionPatch {
@@ -265,7 +291,7 @@ export async function reconcileMission(uow: MissionUnitOfWork, missionId: string
   const { snapshot, requirements } = mission.launchedAt
     ? { snapshot: { agent: null } as Pick<StrategistSnapshot, "agent">, requirements: [] as MissionRequirementCode[] }
     : await strategistState(ports, mission, settings);
-  const { facts, brief, briefProposalId, observedSettledAt, runChecks } = await gatherFacts(ports, mission, settings, requirements, now);
+  const { facts, brief, briefProposalId, observedSettledAt, runChecks, roleAgents } = await gatherFacts(ports, mission, settings, requirements, now);
   const decision = decideMission(facts, now);
 
   let createdNodes: string[] = [];
@@ -310,6 +336,7 @@ export async function reconcileMission(uow: MissionUnitOfWork, missionId: string
     }
     // M5 decision 4: each settled run is checked once, under the same lock as the pause it may cause.
     await tx.recordRunChecks(locked.companyId, locked.id, runChecks, now);
+    await recordRoleAgents(tx, locked, roleAgents, decision.code === "role_agent_changed", now);
     const mismatch = decision.code === "run_billing_unexpected" ? runChecks.find((check) => check.contradicts) : undefined;
     if (mismatch) {
       await tx.logActivity({

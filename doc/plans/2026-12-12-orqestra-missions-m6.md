@@ -236,6 +236,24 @@ seven tests pass on the M5 code.
   tasks (same company) and get no new task. Launch creates tasks only for
   the unfinished nodes, so a dependency on done work is already met.
 
+## Implementation notes
+
+- **Slice 2, edit detection, Accept and Undo.** Deviations from decisions
+  1–2:
+  - A new stop code, `role_agent_changed`, pauses the mission. The M2 code
+    `role_spending_class_changed` stays a staffing failure that blocks a
+    hire; reusing it would mix a block and a pause.
+  - The fingerprint is canonical JSON with the predicted class in it, not a
+    hash, so the class the mission accepted can be read back. A role's first
+    fingerprint is recorded on the first pass after it is ready, so missions
+    launched before M6 get one too.
+  - Accept is Resume on that stop, as M5's billing check does. It needs
+    budget permission for any class other than `subscription`, so
+    `end_priced` counts as priced. It does not estimate the unfinished nodes
+    again; slice 3 adds a new estimate for every role change.
+  - Undo rolls back on the root connection, before the mission's
+    transaction: an agent lifecycle command refuses to run inside it.
+
 ## Slices
 
 Each slice is a commit with its tests, red first.

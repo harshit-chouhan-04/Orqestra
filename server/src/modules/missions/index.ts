@@ -3,7 +3,7 @@ import type { CreateMission, MissionListQuery, MissionSettingsOverride, SaveMiss
 import type { createDeliveryWorkCoordinator } from "../../services/delivery-work-coordinator.js";
 import { createMissionUnitOfWork } from "./adapters/platform.js";
 import { registerMissionWork } from "./adapters/worker.js";
-import { cancelMission, inputsReady, requestChanges, resumeMission, retryMission } from "./application/commands.js";
+import { cancelMission, inputsReady, requestChanges, resumeMission, retryMission, undoAgentChange } from "./application/commands.js";
 import { createMission } from "./application/create-mission.js";
 import { deleteDraft, listDrafts, saveDraft } from "./application/drafts.js";
 import { launchMission } from "./application/launch.js";
@@ -67,6 +67,10 @@ export function createMissions(db: Db) {
     },
     async resume(input: { companyId: string; missionId: string; expectedPhaseVersion: number; userId: string | null; planningBudgetCents?: number; executionBudgetCents?: number; canManageBudgets: boolean }) {
       return missionView(uow.root, await resumeMission(uow, { ...input, now: now() }));
+    },
+    /** M6 decision 2: puts back the agent of a role whose edit paused the mission. */
+    async undoAgentChange(input: { companyId: string; missionId: string; expectedPhaseVersion: number; roleKey: string; userId: string | null }) {
+      return missionView(uow.root, await undoAgentChange(uow, { ...input, now: now() }));
     },
     context: (actor: StepActor, missionId: string) => missionContext(uow, actor, missionId),
     submitBrief: (actor: StepActor, missionId: string, body: { stepSequence: number; brief: unknown }) =>

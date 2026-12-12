@@ -30,6 +30,9 @@ export const missionsApi = {
   /** M4: a mission stopped at its own budget in a shared project continues with a larger execution budget. */
   resumeWithBudget: (companyId: string, missionId: string, expectedPhaseVersion: number, executionBudgetCents: number) =>
     api.post<MissionView>(`${base(companyId)}/${missionId}/resume`, { expectedPhaseVersion, executionBudgetCents }),
+  /** M6: put back the agent whose edit paused the mission. */
+  undoAgentChange: (companyId: string, missionId: string, expectedPhaseVersion: number, roleKey: string) =>
+    api.post<MissionView>(`${base(companyId)}/${missionId}/agent-changes/undo`, { expectedPhaseVersion, roleKey }),
   /** M3: ask a launched mission for changes; the Strategist revises its plan. */
   requestChanges: (companyId: string, missionId: string, expectedPhaseVersion: number, text: string) =>
     api.post<MissionView>(`${base(companyId)}/${missionId}/changes`, { expectedPhaseVersion, text }),

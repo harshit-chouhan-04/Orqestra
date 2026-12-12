@@ -204,6 +204,14 @@ export const missionRoles = pgTable(
     hireApprovalId: uuid("hire_approval_id"),
     /** The spending class shown in the approved estimate. */
     expectedSpendingClass: text("expected_spending_class"),
+    /**
+     * M6 decision 1: what the agent's billing looked like when the mission last
+     * accepted it (adapter, model, AI connection, Orqestra's key, skills and the
+     * predicted class), as canonical JSON. An edit that changes it is a mission event.
+     */
+    agentBillingFingerprint: text("agent_billing_fingerprint"),
+    /** M6 decision 2: the agent's configuration revision at that time; Undo rolls back to it. */
+    agentConfigRevisionId: uuid("agent_config_revision_id"),
     failureCode: text("failure_code"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
