@@ -17,13 +17,21 @@ there), a request can carry files the Strategist reads, the list shows each
 request's status, progress and spend from one call, and drafts live on the
 server.
 
+M5 connects a mission to the rest of the platform: a role can run on a shared
+AI connection, each run is checked against how its estimate said it would be
+billed, deliverables link to the outputs that fill them and download as one
+zip, a plan can publish a deliverable through an Apps connection after a
+person confirms, missions travel with a company export, and the Strategist and
+hired roles get catalog skills.
+
 Approving a plan spends nothing. Work starts only when the board launches the
 mission with an execution budget. Missions are an experimental feature behind
 `enableMissions` (Instance settings → Experimental). The code and its tests are
 the source of truth; see `doc/plans/2026-12-07-orqestra-missions-m1.md` and
 `doc/plans/2026-12-08-orqestra-missions-m2.md` and
 `doc/plans/2026-12-08-orqestra-missions-m3.md` and
-`doc/plans/2026-12-11-orqestra-missions-m4.md` for the decisions behind it.
+`doc/plans/2026-12-11-orqestra-missions-m4.md` and
+`doc/plans/2026-12-12-orqestra-missions-m5.md` for the decisions behind it.
 
 ## Where it lives
 
@@ -396,6 +404,13 @@ proposal again, it gets the first answer back.
 
 ## Not built yet
 
+M5 does not cover:
+
+- Publishing without a person's confirmation.
+- Exporting approvals, interactions, proposals or budget policies.
+- Resuming an imported mission where it stopped; a follow-up round continues it.
+- Changing a hired agent's model, connection or skills after hire.
+
 M4 does not cover:
 
 - Approving some members of a team and declining others in one decision.
@@ -413,12 +428,8 @@ M3 does not cover:
   back to the old plan; Retry revises again and Cancel ends the mission.
 - Changing a hired agent's model or adapter.
 
-Still not in M2, M3 or M4:
+Still not built:
 
 - Generic plan decomposition. `POST /issues/:id/accepted-plan-decompositions`
   refuses a mission root task with `409 mission_plan_decomposition_managed`; the
   mission creates its own tasks.
-- Skills for hired agents, and publishing deliverables
-  outside Paperclip.
-- Checking billing after a run, model choice through AI connection bindings, and a
-  mission-planning skill in the skills catalog.
