@@ -4,7 +4,8 @@ Status: decisions approved by the board on 2026-12-12, all six as
 recommended (see "Board decisions (approved)" at the end). Phase 0 spikes
 done on 2026-12-12 (see "Phase 0 results"); they amend decisions 1, 2, 5, 6,
 7 and 8, and "New storage". Builds on M1–M5. M5 merged as
-harshit-chouhan-04/Orqestra#16.
+harshit-chouhan-04/Orqestra#16. Slices 2–8 built on 2026-12-12; see "Implementation notes"
+for where they depart from the decisions.
 
 M5 connected a mission to the platform around it. M6 makes a running mission
 easier to steer when something changes:
@@ -299,6 +300,10 @@ seven tests pass on the M5 code.
   - The plan validation and estimate that a plan proposal runs moved to
     `checkPlan` in `application/proposals.ts`, which both use.
   - Only the board page offers Continue.
+- **Slice 8, docs and e2e.** `doc/MISSIONS.md` has an M6 section and an
+  updated "Not built yet". `tests/e2e/missions-team-move.spec.ts` covers a
+  part-of-team approval and a move on the board pages, with stubbed mission
+  and approval views, as the M4 team spec does.
 
 ## Slices
 

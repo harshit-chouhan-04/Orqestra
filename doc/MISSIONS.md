@@ -245,6 +245,11 @@ Retry restarts from the stop's phase. In staffing, it hires or checks the failed
 roles again. **Cancel** cancels the open tasks and withdraws open hire approvals.
 Hired agents stay and are idle; they run only when work wakes them.
 
+## A team that can change (M6)
+
+M6 makes a running mission easier to steer when its team or its work
+changes. The plan is `doc/plans/2026-12-12-orqestra-missions-m6.md`.
+
 **Edits to a staffed agent (M6).** Once a mission launches, each ready
 role records its agent's billing fingerprint: adapter, model, AI connection,
 Orqestra's key, skills and the predicted spending class
@@ -481,17 +486,23 @@ proposal again, it gets the first answer back.
 
 ## Not built yet
 
+M6 does not cover:
+
+- Publishing without a person's confirmation.
+- Moving a mission while its work runs, or to another company.
+- A mission changing an agent it reused; it changes only agents it hired.
+- Moving a role to another harness; a change stays on the agent's adapter.
+- Re-estimating the unfinished work when an agent edit is accepted.
+- Move and Continue in the Orqestra pages; the board page offers both.
+
 M5 does not cover:
 
 - Publishing without a person's confirmation.
 - Exporting approvals, interactions, proposals or budget policies.
-- Resuming an imported mission where it stopped; a follow-up round continues it.
-- Changing a hired agent's model, connection or skills after hire.
 
 M4 does not cover:
 
-- Approving some members of a team and declining others in one decision.
-- Moving a running mission to another project.
+- Moving a running mission to another project (M6 moves a stopped one).
 - Editing or replacing a file after planning started (add one with a change
   request). Neither UI sends files with a change request yet, and the admin
   Missions page has no file control.
@@ -499,11 +510,11 @@ M4 does not cover:
 
 M3 does not cover:
 
-- Rework of work whose downstream tasks already started; the mission stops for
-  a person (`rework_used_downstream`).
+- Rework of a published deliverable; the mission stops for a person
+  (`rework_used_downstream`). M6 sends back other later work.
 - Stopping running work during a re-plan, or dropping a change request to go
   back to the old plan; Retry revises again and Cancel ends the mission.
-- Changing a hired agent's model or adapter.
+- Changing a hired agent's adapter (M6 changes its model and skills).
 
 Still not built:
 
