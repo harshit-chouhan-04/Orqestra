@@ -93,7 +93,7 @@ export function WorkspaceSwitcher() {
     <>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <Button variant="ghost" className="min-h-11 max-w-56" aria-label={`Workspace: ${workspace.name}. Switch workspace`}>
+          <Button variant="ghost" className="min-h-11 min-w-0 max-w-36 sm:max-w-56" aria-label={`Workspace: ${workspace.name}. Switch workspace`}>
             {workspace.kind === "team" ? <Users aria-hidden="true" /> : null}
             <span className="truncate">{workspace.kind === "personal" ? "Personal" : workspace.name}</span>
             <ChevronDown aria-hidden="true" />

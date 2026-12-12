@@ -20,6 +20,7 @@ import {
   type Db,
 } from "@paperclipai/db";
 import {
+  isAgentUsingPlatformInference,
   MISSION_STRATEGIST_BUILT_IN_KEY,
   type MissionSettings,
   type MissionSettingsOverride,
@@ -84,9 +85,12 @@ function effectiveModel(adapterType: string, adapterConfig: Record<string, unkno
   return typeof adapterConfig.model === "string" && adapterConfig.model.trim() ? adapterConfig.model.trim() : null;
 }
 
-function spendingClassOf(adapterType: string, adapterConfig: Record<string, unknown>) {
+function spendingClassOf(adapterType: string, adapterConfig: Record<string, unknown>, runtimeConfig: unknown) {
   const model = effectiveModel(adapterType, adapterConfig);
-  return predictSpendingClass({ adapterType, adapterConfig: { ...adapterConfig, model }, connectionMethod: null }, isModelPriced);
+  return predictSpendingClass({
+    adapterType, adapterConfig: { ...adapterConfig, model }, connectionMethod: null,
+    platformKey: isAgentUsingPlatformInference(runtimeConfig),
+  }, isModelPriced);
 }
 
 function provisioningState(status: string): StrategistProvisioningState {
@@ -155,7 +159,7 @@ function bindPorts(db: Db, publications: ActivityPublication[] | undefined): Mis
       monthlyPolicy: policy
         ? { amount: policy.amount, hardStopEnabled: policy.hardStopEnabled, isActive: policy.isActive, unpricedUsagePolicy: policy.unpricedUsagePolicy }
         : null,
-      spendingClass: spendingClassOf(agent.adapterType, adapterConfig),
+      spendingClass: spendingClassOf(agent.adapterType, adapterConfig, agent.runtimeConfig),
     };
   };
 
@@ -501,7 +505,7 @@ function bindPorts(db: Db, publications: ActivityPublication[] | undefined): Mis
         return {
           agentId: row.id, name: row.name, role: row.role, adapterType: row.adapterType,
           model: effectiveModel(row.adapterType, adapterConfig),
-          spendingClass: spendingClassOf(row.adapterType, adapterConfig),
+          spendingClass: spendingClassOf(row.adapterType, adapterConfig, row.runtimeConfig),
         };
       });
       const models = new Map<string, ModelCandidate>();
@@ -602,7 +606,7 @@ function bindPorts(db: Db, publications: ActivityPublication[] | undefined): Mis
         unassignableReason = typeof details?.reason === "string" ? details.reason : "unassignable";
       }
       const adapterConfig = (agent.adapterConfig ?? {}) as Record<string, unknown>;
-      return { id: agent.id, name: agent.name, status: agent.status, unassignableReason, spendingClass: spendingClassOf(agent.adapterType, adapterConfig) };
+      return { id: agent.id, name: agent.name, status: agent.status, unassignableReason, spendingClass: spendingClassOf(agent.adapterType, adapterConfig, agent.runtimeConfig) };
     },
     async findMissionAgent(companyId, missionId, roleKey) {
       const [agent] = await db.select({ id: agents.id, status: agents.status }).from(agents).where(and(
@@ -737,11 +741,14 @@ async function hireMissionAgent(db: Db, input: MissionHireInput): Promise<Missio
     return { ok: false, code: "role_spending_class_changed",
       detail: `The source agent's ${credentials.key} is ${credentials.reason === "user_secret" ? "a person's own secret" : "an inline key"} and is never copied` };
   }
+  // A source agent on Orqestra's key passes the key on: the hire runs through
+  // the same platform proxy, never with a copied credential.
+  const platformKey = isAgentUsingPlatformInference(source.runtimeConfig);
   const base = { adapterType: input.adapterType, lifecycleState: "ready", status: "idle", id: "", adapterConfig: {
     model: input.model, ...(Object.keys(credentials.env).length ? { env: credentials.env } : {}),
-  }, runtimeConfig: {} };
+  }, runtimeConfig: platformKey ? { platformInference: true } : {} };
   const { patch } = guardPatch(base as never, input.settings);
-  const predicted = spendingClassOf(input.adapterType, patch.adapterConfig);
+  const predicted = spendingClassOf(input.adapterType, patch.adapterConfig, patch.runtimeConfig);
   if (predicted !== input.expectedSpendingClass) {
     return { ok: false, code: "role_spending_class_changed",
       detail: `The hire would be ${predicted}, but the approved estimate showed ${input.expectedSpendingClass}` };

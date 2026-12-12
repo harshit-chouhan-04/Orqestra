@@ -68,14 +68,15 @@ export function CreditBalance() {
     <Link
       to="/settings#credits"
       className={cn(
-        "orq-focus inline-flex min-h-11 items-center gap-1.5 rounded-full px-3 text-sm tabular-nums",
+        "orq-focus inline-flex min-h-11 items-center gap-1.5 rounded-full px-2.5 text-sm tabular-nums sm:px-3",
         low ? "bg-orq-warn-soft text-orq-warn" : "text-orq-ink-muted hover:text-orq-ink",
       )}
       aria-label={`${amount} credits${low ? ", running low" : ""}. Open your credits.`}
     >
       <Coins className="size-4" aria-hidden="true" />
       <span className="font-mono">{amount}</span>
-      <span>credits</span>
+      {/* The label above already says "credits"; on a phone the number and coin are enough. */}
+      <span className="hidden sm:inline">credits</span>
     </Link>
   );
 }
