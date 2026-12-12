@@ -1,7 +1,9 @@
 # Orqestra Missions M6: a team that can change, work that keeps going
 
 Status: decisions approved by the board on 2026-12-12, all six as
-recommended (see "Board decisions (approved)" at the end). Builds on M1–M5. M5 merged as
+recommended (see "Board decisions (approved)" at the end). Phase 0 spikes
+done on 2026-12-12 (see "Phase 0 results"); they amend decisions 1, 2, 5, 6,
+7 and 8, and "New storage". Builds on M1–M5. M5 merged as
 harshit-chouhan-04/Orqestra#16.
 
 M5 connected a mission to the platform around it. M6 makes a running mission
@@ -51,8 +53,10 @@ and when a check fails.
    (`mission_roles.agentConfigRevision`). Each reconcile pass compares it
    with the agent's current revision. When it differs, the reconciler
    predicts the spending class again with the same predictor a hire uses.
-   - The same class: the role stores the new revision and the activity log
-     records the edit. The work goes on.
+   - The same class: the role stores the new fingerprint and the activity
+     log records the edit. The work goes on.
+   - (Amended by S31.) The role compares a billing fingerprint, not the
+     whole configuration revision: a rename changes the revision too.
    - Another class: the mission stops with `role_spending_class_changed`
      (an M2 code), naming the role, the old class and the new one. Running
      runs finish, as with `run_billing_unexpected` (M5 decision 2).
@@ -63,7 +67,9 @@ and when a check fails.
      `live_priced` or `unpriced`, Accept needs budget permission, as Launch
      does.
    - **Undo** restores the agent's previous configuration through the
-     existing configuration revisions, then resumes.
+     existing configuration revisions, then resumes. (Amended by S32: Undo
+     rolls back to the revision the role stored when it became ready, and is
+     offered only when that revision can be rolled back.)
 3. **The board can change a role from the mission.** A new command,
    `POST …/missions/:id/roles/:roleKey/change`, takes a model candidate from
    a fresh capability snapshot, and the role's catalog skills. It is
@@ -101,6 +107,8 @@ and when a check fails.
      agent, merge the work into another role, or drop it.
    - When every agent is declined, the mission stops with
      `role_hire_rejected`, as in M4.
+   - (Amended by S33.) A role whose agent was declined fails with
+     `role_hire_rejected` even when the approval as a whole is approved.
 
 ### C. Work that keeps going
 
@@ -114,6 +122,8 @@ and when a check fails.
      Orqestra.
    - Each node sent back gets a comment that names the failed check and the
      covered node that changed.
+   - (Amended by S34.) A started dependent that is not done is sent back when
+     its task reaches `done`.
 7. **A stopped mission can move to another project.** A new command,
    `POST …/missions/:id/move`, takes a project of the same company that is
    not archived and that the person can open. It is allowed while the
@@ -121,7 +131,7 @@ and when a check fails.
    - In one transaction it moves the root, step and node tasks
      (`issues.projectId`), sets `missions.projectId`, and sets
      `projectMode` to `attached`. The source project is not archived or
-     changed.
+     changed. (Amended by S35: each task drops its old project workspace.)
    - The mission's own execution budget and its spend stay with the
      mission. On resume, M4 decision 5 adds what is left of it to the new
      project's hard stop, as it does at launch.
@@ -134,8 +144,10 @@ and when a check fails.
    - The round takes a fresh capability snapshot and resolves each role
      again: a role whose agent came with the import reuses it, and any
      other role hires.
-   - Done nodes become the round's context, as a follow-up round's
-     `parent` block does. A dependency on a done node is dropped.
+   - (Amended by S36.) The round keeps the whole imported plan. Its done
+     nodes link to the imported mission's done tasks and get no new task,
+     so a dependency on done work is met. Without them the plan would fail
+     rules `G3`, `G7` and `G8`.
    - The plan is validated, estimated and approved as any plan is, then
      launched with a new execution budget.
    - The imported mission stays `cancelled`; terminal phases stay terminal.
@@ -144,7 +156,11 @@ and when a check fails.
 
 ## New storage
 
-- `mission_roles.agent_config_revision` (text, nullable) for decision 1.
+- `mission_roles.agent_billing_fingerprint` (text, nullable) and
+  `mission_roles.agent_config_revision_id` (uuid, nullable) for decisions
+  1–2 (amended by S31 and S32).
+- `mission_nodes.rework_pending_round` (integer, nullable) for decision 6
+  (amended by S34).
 - `mission_roles.skills` (jsonb, the catalog ids the mission added) for
   decision 4.
 - `missions.round_kind` (`follow_up` or `continue`, default `follow_up`)
@@ -165,6 +181,60 @@ with embedded Postgres. A failed spike changes the decision before any code.
 | S34 rework with a live run | Can a node with a live run be sent back after the run ends, without a second run starting on the old task in between? | 6 |
 | S35 moving tasks | Can mission tasks move to another project when the source project has an execution workspace, the target is private, or a task has a live run? What do budgets, workspaces and project activity show after the move? | 7 |
 | S36 continue | Does the plan validator accept an imported plan without its done nodes (rules `G*` and `W*`), and does a launched `continue` round create tasks only for the unfinished nodes? | 8 |
+
+## Phase 0 results
+
+The spikes are in `server/src/__tests__/missions-m6-spikes.test.ts`; all
+seven tests pass on the M5 code.
+
+- **S31, what a configuration revision covers: holds, with an amendment to
+  decision 1.** A model, connection or skill edit changes
+  `agentConfigurationRevision`, but so does a rename: the revision hashes the
+  name, title, budget and metadata too. Comparing whole revisions would stop
+  a mission on a rename. Amendment: a role stores a billing fingerprint, a
+  hash of what the spending-class predictor reads (adapter type, model,
+  `runtimeConfig.aiConnection`, `runtimeConfig.platformInference`) and the
+  desired skills. Decision 1 compares fingerprints. An edit that keeps the
+  fingerprint is not a mission event.
+- **S32, rollback: holds, with an amendment to decision 2.**
+  `rollbackConfigRevision` restores the model, the skills and the AI
+  connection binding of an earlier revision. It refuses a revision that holds
+  redacted secrets, or whose runtime configuration does not parse
+  (`agentRuntimeConfigSchema`); an update accepts such a configuration, but a
+  rollback does not. Amendment: a role stores the agent's configuration
+  revision id when it becomes ready, and Undo rolls back to it. Undo is
+  offered only when that revision can be rolled back; otherwise the page
+  offers Accept and Ask for changes.
+- **S33, part of a team: holds, with an amendment to decision 5.**
+  `decideTeam` already handles each listed agent in a loop, so a decision per
+  agent fits there. But a declined agent of an approved team leaves its role
+  `awaiting_approval` for ever: the approval says approved, the agent row
+  exists, and `settleApproval` waits for it to become assignable.
+  Amendment: `settleApproval` reads the agent's lifecycle state. A role whose
+  agent is `rejected` fails with `role_hire_rejected`, whatever the
+  approval's status.
+- **S34, rework and started work: holds, with an amendment to decision 6.**
+  `reopenNodeIssue` reopens only a `done` task; a task in progress is left as
+  it is. `mission_nodes.reworkRequestedAt` is taken: it marks the check at
+  each round, and it decides whether a node has started. Amendment: a
+  started dependent that is not done gets `rework_pending_round`. When its
+  task reaches `done`, the reconciler reopens it for that round, with the
+  comment of decision 6.
+- **S35, moving a task: holds, with an amendment to decision 7.** Updating a
+  task's `projectId` moves it to another project of the company, a private
+  one too. A task pinned to the old project's workspace keeps no workspace:
+  the update clears `projectWorkspaceId`. Amendment: a move clears each
+  task's project workspace, and the next run picks one in the new project by
+  the usual rules. Slice 6 adds a test for a task with an execution
+  workspace, which this spike did not cover.
+- **S36, an imported plan without its done nodes: fails as written; decision
+  8 is amended.** The imported plan passes the validator whole. Without its
+  done nodes it fails: `G3` (a check verifies a node that is gone), `G7`
+  (roles own no node) and `G8` (nobody produces a required deliverable).
+  Amendment: a `continue` round keeps the whole imported plan, so it
+  validates as it is. Its done nodes link to the imported mission's done
+  tasks (same company) and get no new task. Launch creates tasks only for
+  the unfinished nodes, so a dependency on done work is already met.
 
 ## Slices
 
