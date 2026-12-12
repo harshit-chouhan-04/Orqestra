@@ -39,7 +39,14 @@ export function nodeIssueTitle(node: MissionGraphNode): string {
 }
 
 /** The task description an agent reads: the node, what it must satisfy, and where it fits. */
-export function nodeIssueDescription(input: { missionTitle: string; node: MissionGraphNode; brief: MissionBrief | null; role: MissionRole | null }): string {
+export function nodeIssueDescription(input: {
+  missionTitle: string;
+  node: MissionGraphNode;
+  brief: MissionBrief | null;
+  role: MissionRole | null;
+  /** M5: the tool a publish node calls, as the capability snapshot named it. */
+  publishTool?: { connectionName: string; toolName: string; title: string | null } | null;
+}): string {
   const { node, brief, role } = input;
   const criteria = brief
     ? brief.acceptanceCriteria.filter((criterion) => node.acceptanceCriteriaKeys.includes(criterion.key))
@@ -72,6 +79,20 @@ export function nodeIssueDescription(input: { missionTitle: string; node: Missio
     lines.push("## Acceptance criteria", "");
     for (const criterion of criteria) lines.push(`- ${criterion.text} — check: ${criterion.method}`);
     lines.push("");
+  }
+  if (node.kind === "publish" && node.publish) {
+    const { toolName, deliverableKey } = node.publish;
+    const deliverable = brief?.deliverables.find((entry) => entry.key === deliverableKey);
+    const connection = input.publishTool?.connectionName ?? node.publish.connectionId;
+    lines.push(
+      "## How to publish",
+      "",
+      `Send the deliverable **${deliverable?.title ?? deliverableKey}** (\`${deliverableKey}\`), as the tasks this task is blocked by produced it,`
+        + ` with the tool \`${toolName}\` of the Apps connection **${connection}**.`,
+      "A person confirms the call before anything is sent. Wait for their answer; if they decline, mark this task `blocked` and say why.",
+      `When it succeeds, record a work product with the published URL and \`"deliverableKey": "${deliverableKey}"\` in its metadata, then mark this task \`done\`.`,
+      "",
+    );
   }
   if (node.kind === "verification") {
     lines.push(

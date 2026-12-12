@@ -6,7 +6,7 @@ import { and, eq, sql } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   activityLog, agents, assets, authUsers, companies, companyMemberships, costEvents, createDb, heartbeatRuns, issueAttachments, missionNodes, missionRoles,
-  missionRunChecks, missions, toolConnectionInstalls, type Db,
+  issueThreadInteractions, missionRunChecks, missions, toolApplications, toolCatalogEntries, toolConnectionInstalls, toolConnections, type Db,
 } from "@paperclipai/db";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { instanceSettingsService } from "../services/instance-settings.js";
@@ -336,4 +336,48 @@ const support = await getEmbeddedPostgresTestSupport();
       expect(manifest).toMatchObject({ mission: { id: m.mission.id }, deliverables: [{ key: "site", required: true, outputs: expect.any(Array) }] });
     });
   });
+
+  describe("publish steps (M5 slice 5)", () => {
+    async function toolConnection(companyId: string, options: { enabled?: boolean } = {}) {
+      const [application] = await db.insert(toolApplications).values({ companyId, applicationKey: `blog-${randomUUID()}`, name: `Blog ${randomUUID()}`, type: "mcp_http", status: "active" }).returning();
+      const [connection] = await db.insert(toolConnections).values({
+        companyId, applicationId: application!.id, name: options.enabled === false ? "Old blog" : "Company blog", uid: `test/${randomUUID()}`, transport: "mcp_remote",
+        status: options.enabled === false ? "disabled" : "active", enabled: options.enabled !== false, healthStatus: "ok",
+      }).returning();
+      const entry = (toolName: string, write: boolean) => ({
+        companyId, applicationId: application!.id, connectionId: connection!.id, name: toolName, toolName, title: `Tool ${toolName}`,
+        riskLevel: write ? "write" : "read", isReadOnly: !write, isWrite: write, versionHash: randomUUID(),
+      });
+      await db.insert(toolCatalogEntries).values([entry("create_post", true), entry("list_posts", false)] as never);
+      return connection!.id;
+    }
+
+    it("lists the write tools of enabled Apps connections as publish targets in the snapshot", async () => {
+      const ready = await fixtures.approvedMission({ requireHireApproval: false });
+      const connectionId = await toolConnection(ready.companyId);
+      await toolConnection(ready.companyId, { enabled: false });
+      const { publishTools } = await createMissionUnitOfWork(db).root.capabilitySnapshot(ready.companyId, null, new Date());
+      expect(publishTools).toEqual([{ connectionId, connectionName: "Company blog", toolName: "create_post", title: "Tool create_post" }]);
+    });
+
+    it("shows a pending confirmation on a mission task in the view and the list", async () => {
+      const ready = await fixtures.approvedMission({ requireHireApproval: false });
+      await ready.missionsModule.launch(fixtures.launchInput(ready.companyId, ready.mission));
+      await ready.missionsModule.reconcile(ready.mission.id);
+      const [build] = await db.select({ issueId: missionNodes.issueId }).from(missionNodes)
+        .where(and(eq(missionNodes.missionId, ready.mission.id), eq(missionNodes.nodeKey, "build")));
+      const [interaction] = await db.insert(issueThreadInteractions).values({
+        companyId: ready.companyId, issueId: build!.issueId!, kind: "request_confirmation", status: "pending",
+        payload: { version: 1, prompt: "Publish the launch post to the blog?" } as never,
+      }).returning();
+      const view = await ready.missionsModule.get(ready.companyId, ready.mission.id);
+      expect(view.pendingConfirmations).toEqual([expect.objectContaining({
+        interactionId: interaction!.id, issueId: build!.issueId, nodeKey: "build", prompt: "Publish the launch post to the blog?",
+      })]);
+      expect(view.digest.pendingConfirmations).toBe(1);
+      const page = await ready.missionsModule.list(ready.companyId, {});
+      expect(page.items.find((item) => item.id === ready.mission.id)?.digest.pendingConfirmations).toBe(1);
+    });
+  });
+
 });

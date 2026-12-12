@@ -20,7 +20,7 @@ import { strategistRequirements } from "../domain/strategist-guards.js";
 import { resolveMissionSettings } from "../domain/settings.js";
 import type { MissionPatch, MissionPorts, MissionRecord, MissionRunCheckRecord, MissionUnitOfWork, StrategistSnapshot } from "./ports.js";
 import { parseOverride } from "./settings.js";
-import { advanceStaffing, approvedPlan } from "./staffing.js";
+import { advanceStaffing, approvedPlan, publishToolFor } from "./staffing.js";
 
 /** Slack beyond the per-run timeout before a step with no live run counts as settled. */
 const STEP_DEADLINE_SLACK_MS = 15 * 60_000;
@@ -432,7 +432,7 @@ async function createNodeIssues(ports: MissionPorts, mission: MissionRecord): Pr
     const blockedBy = nodeBlockerKeys(node).map((key) => issueByKey.get(key)).filter((id): id is string => Boolean(id));
     const issue = await ports.createIssue(mission.companyId, {
       title: nodeIssueTitle(node),
-      description: nodeIssueDescription({ missionTitle: mission.title, node, brief: plan.brief, role: roleByKey.get(node.ownerRoleKey) ?? null }),
+      description: nodeIssueDescription({ missionTitle: mission.title, node, brief: plan.brief, role: roleByKey.get(node.ownerRoleKey) ?? null, publishTool: publishToolFor(mission, node) }),
       status: blockedBy.length ? "blocked" : "todo",
       blockedByIssueIds: blockedBy,
       projectId: mission.projectId,
@@ -458,7 +458,7 @@ async function createNodeIssues(ports: MissionPorts, mission: MissionRecord): Pr
     if (!waitsForNew && (row.assigneeAgentId || !agentId)) continue;
     await ports.updateNodeIssue(mission.companyId, row.issueId, {
       title: nodeIssueTitle(node),
-      description: nodeIssueDescription({ missionTitle: mission.title, node, brief: plan.brief, role: roleByKey.get(node.ownerRoleKey) ?? null }),
+      description: nodeIssueDescription({ missionTitle: mission.title, node, brief: plan.brief, role: roleByKey.get(node.ownerRoleKey) ?? null, publishTool: publishToolFor(mission, node) }),
       assigneeAgentId: agentId,
       blockedByIssueIds: nodeBlockerKeys(node).map((key) => issueByKey.get(key)).filter((id): id is string => Boolean(id)),
       ...(waitsForNew ? { status: "blocked" as const } : {}),

@@ -48,8 +48,14 @@ export function stepIssueDescription(input: { missionId: string; step: MissionSt
     "",
     ...(input.step === "replan" ? [
       "This revises a running plan. The context's `revision` block has the change request, the current plan and every node's status.",
-      "Keep each `frozen` node exactly as it is (key, kind, role, dependencies, checked nodes, title and description).",
+      "Keep each `frozen` node exactly as it is (key, kind, role, dependencies, checked nodes, title, description and publish target).",
       "Keep the kind and staffing of each role in `staffedRoleKeys`. You may change or remove open nodes, add nodes and roles, and drop roles that no longer own work.",
+      "",
+    ] : []),
+    ...(input.step !== "brief" ? [
+      "If the brief asks to deliver somewhere (post it, open a pull request, send it), add a `publish` node after the work it sends: "
+        + "its `publish` names a write tool from the capability snapshot's `publishTools` and the deliverable it sends. "
+        + "A person confirms each publish before anything leaves.",
       "",
     ] : []),
     "Plan only. Do not hire, create tasks, or change configuration.",

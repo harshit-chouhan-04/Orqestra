@@ -82,7 +82,7 @@ export function PlanReview({ mission, plan }: { mission: MissionView; plan: Pars
                   <p className="text-base text-orq-ink">{step.title}</p>
                   <p className="text-sm text-orq-ink-muted">
                     {roleTitles.get(step.ownerRoleKey) ?? "A specialist"}
-                    {step.kind === "verification" ? " checks the work" : ""}
+                    {step.kind === "verification" ? " checks the work" : step.kind === "publish" ? " publishes the result, after your OK" : ""}
                   </p>
                 </div>
               </li>

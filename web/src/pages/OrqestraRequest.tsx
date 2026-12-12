@@ -308,6 +308,13 @@ function RequestBody({ mission }: { mission: MissionView }) {
         </Card>
       ) : null}
 
+      {mission.pendingConfirmations.map((confirmation) => (
+        <Card key={confirmation.interactionId} title="Confirm a step" id={`orq-confirm-${confirmation.interactionId}`}>
+          <p className="text-sm text-orq-ink-muted">A step of this request waits for your OK before it acts, such as publishing a result.</p>
+          <InteractionResolver mission={mission} interactionId={confirmation.interactionId} issueId={confirmation.issueId} />
+        </Card>
+      ))}
+
       {mission.phase === "approved" ? (
         <Card title={mission.revisionPending ? "Ready to apply" : "Ready to start"} id="orq-start">
           <p className="text-base text-orq-ink-muted">

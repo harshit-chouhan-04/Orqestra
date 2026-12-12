@@ -200,6 +200,24 @@ results: a folder per deliverable with its documents as Markdown and its files
 under `files/`, and `manifest.json` at the root. It uses the same company access
 as the mission view and adds no storage.
 
+**Publish steps (M5).** A plan can add a `publish` node that sends one
+deliverable through a write tool of an Apps connection: `publish` names the
+connection, the tool and the deliverable key. The capability snapshot lists the
+candidates as `publishTools`: active write tools of enabled, active connections
+whose purpose is `tool`. Rule `G16` refuses a publish node whose tool is not in
+that list, whose deliverable no node before it produces, or that produces a
+deliverable itself, and a `publish` field on any other kind of node. The publish
+task's description names the tool and the deliverable, says a person confirms
+the call through the tool gateway's existing gated action, and asks for a work
+product with the published URL and the deliverable key, which is how the place
+it went shows among the deliverable's outputs. A revision keeps a started
+publish node's target (rule `F1`).
+
+The view's `pendingConfirmations` lists the `request_confirmation` interactions
+still pending on the mission's node tasks, and the list digest counts them. The
+consumer app shows each one with Approve and decline on the request page and
+marks the request "Needs you"; the board page links each to its task.
+
 Retry restarts from the stop's phase. In staffing, it hires or checks the failed
 roles again. **Cancel** cancels the open tasks and withdraws open hire approvals.
 Hired agents stay and are idle; they run only when work wakes them.

@@ -264,7 +264,7 @@ export type MissionWorkforceProposal = z.infer<typeof missionWorkforceProposalSc
 // Task graph
 // ---------------------------------------------------------------------------
 
-export const MISSION_NODE_KINDS = ["production", "verification", "coordination"] as const;
+export const MISSION_NODE_KINDS = ["production", "verification", "coordination", "publish"] as const;
 export type MissionNodeKind = (typeof MISSION_NODE_KINDS)[number];
 export const MISSION_EFFORT_SIZES = ["XS", "S", "M", "L", "XL"] as const;
 export type MissionEffortSize = (typeof MISSION_EFFORT_SIZES)[number];
@@ -281,6 +281,15 @@ export const missionGraphNodeSchema = z.object({
   verifiesNodeKeys: z.array(missionKeySchema).max(10).default([]),
   acceptanceCriteriaKeys: z.array(missionKeySchema).max(10).default([]),
   effort: z.enum(MISSION_EFFORT_SIZES),
+  /**
+   * M5 decision 12: a publish node sends one deliverable through a write tool
+   * of an Apps connection. A person confirms each call (decision 13).
+   */
+  publish: z.object({
+    connectionId: z.string().uuid(),
+    toolName: shortText(200),
+    deliverableKey: missionKeySchema,
+  }).strict().optional(),
 }).strict();
 export type MissionGraphNode = z.infer<typeof missionGraphNodeSchema>;
 
@@ -608,6 +617,18 @@ export interface MissionDigest {
   steps: { total: number; withTask: number; done: number; active: number; blocked: number; activeTitle: string | null };
   /** Planning plus work spend, as an exact decimal string of cents. */
   spentCents: string;
+  /** M5: confirmations a person owes on the mission's tasks, such as a publish. */
+  pendingConfirmations: number;
+}
+
+/** M5 decision 13 (S24): a confirmation an agent asked for on one of the mission's tasks. */
+export interface MissionPendingConfirmation {
+  interactionId: string;
+  issueId: string;
+  /** The plan node of the task, or null for the root or a step task. */
+  nodeKey: string | null;
+  prompt: string | null;
+  createdAt: string;
 }
 
 /** M4 decision 15: list filters. Active is every unfinished phase. */
@@ -744,6 +765,8 @@ export interface MissionView extends MissionSummary {
   inputsHeldUntil: string | null;
   /** M5: the run whose billing paused the mission, while a person has not resumed it. */
   billingMismatch: MissionBillingMismatch | null;
+  /** M5: confirmations a person owes on the mission's tasks, oldest first. */
+  pendingConfirmations: MissionPendingConfirmation[];
   /** M5: each deliverable of the brief and the outputs its producing tasks linked; null before launch. */
   deliverables: MissionDeliverableView[] | null;
 }

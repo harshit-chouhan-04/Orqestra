@@ -9,6 +9,7 @@ import {
   documents,
   heartbeatRuns,
   issueAttachments,
+  issueThreadInteractions,
   issueWorkProducts,
   issueComments,
   issueDocuments,
@@ -21,6 +22,7 @@ import {
   missionRoles as missionRoleRows,
   missionRunChecks,
   projects,
+  toolCatalogEntries,
   toolConnectionInstalls,
   toolConnections,
   type Db,
@@ -287,7 +289,7 @@ function bindPorts(db: Db, publications: ActivityPublication[] | undefined): Mis
       const missionIds = page.map((mission) => mission.id);
       const projectIds = [...new Set(page.map((mission) => mission.projectId))];
       // Four reads for the whole page, whatever its size (M4 decision 13).
-      const [nodeRows, roleRows, spends, pausedRows] = await Promise.all([
+      const [nodeRows, roleRows, spends, pausedRows, confirmationRows] = await Promise.all([
         db.select({ missionId: missionNodes.missionId, nodeKey: missionNodes.nodeKey, issueId: missionNodes.issueId, title: issues.title, status: issues.status })
           .from(missionNodes)
           .leftJoin(issues, and(eq(issues.id, missionNodes.issueId), eq(issues.companyId, missionNodes.companyId)))
@@ -300,6 +302,7 @@ function bindPorts(db: Db, publications: ActivityPublication[] | undefined): Mis
         }) as never)),
         db.select({ id: projects.id }).from(projects).where(and(
           eq(projects.companyId, companyId), inArray(projects.id, projectIds), eq(projects.pauseReason, "budget"), sql`${projects.pausedAt} is not null`)),
+        pendingConfirmationRows(db, companyId, missionIds),
       ]);
       const spentByProject = new Map(projectIds.map((projectId, index) => [projectId, String(spends[index]!.totalExact)]));
       // M4 decision 7: an attached mission counts its own task tree; one more read for all of them.
@@ -314,10 +317,12 @@ function bindPorts(db: Db, publications: ActivityPublication[] | undefined): Mis
           roles: roleRows.filter((row) => row.missionId === mission.id),
           nodes: nodeRows.filter((row) => row.missionId === mission.id)
             .map((row) => ({ title: row.title ?? row.nodeKey, issueId: row.issueId, status: row.status })),
+          pendingConfirmations: confirmationRows.filter((row) => row.missionId === mission.id).length,
         });
       }
       return facts;
     },
+    pendingConfirmations: (companyId, missionIds) => pendingConfirmationRows(db, companyId, missionIds),
     countActiveMissions: (companyId) => store.countActive(companyId),
     followUps: (companyId, parentMissionId) => store.followUps(companyId, parentMissionId) as never,
     compareAndSet: (id, expectedVersion, patch, now) => store.compareAndSet(id, expectedVersion, patch, now),
@@ -687,7 +692,22 @@ function bindPorts(db: Db, publications: ActivityPublication[] | undefined): Mis
           });
         }
       }
-      return { takenAt: now.toISOString(), agents: capabilityAgents, models: [...models.values()] };
+      // M5 decision 12: the write tools a publish node may call, on enabled, healthy Apps connections.
+      const publishTools = await db.select({
+        connectionId: toolConnections.id, connectionName: toolConnections.name, toolName: toolCatalogEntries.toolName, title: toolCatalogEntries.title,
+      }).from(toolCatalogEntries)
+        .innerJoin(toolConnections, and(eq(toolConnections.id, toolCatalogEntries.connectionId), eq(toolConnections.companyId, toolCatalogEntries.companyId)))
+        .where(and(
+          eq(toolCatalogEntries.companyId, companyId),
+          eq(toolCatalogEntries.status, "active"),
+          eq(toolCatalogEntries.isWrite, true),
+          eq(toolConnections.connectionPurpose, "tool"),
+          eq(toolConnections.enabled, true),
+          eq(toolConnections.status, "active"),
+        ))
+        .orderBy(toolConnections.name, toolCatalogEntries.toolName)
+        .limit(200);
+      return { takenAt: now.toISOString(), agents: capabilityAgents, models: [...models.values()], publishTools };
     },
     pricer: priceResolvedModel,
 
@@ -1046,4 +1066,26 @@ export function createMissionUnitOfWork(db: Db): MissionUnitOfWork {
       }
     },
   };
+}
+
+/** M5 decision 13 (S24): request_confirmation interactions a person owes on mission node tasks. */
+async function pendingConfirmationRows(db: Db, companyId: string, missionIds: readonly string[]) {
+  if (!missionIds.length) return [];
+  const rows = await db.select({
+    missionId: missionNodes.missionId,
+    nodeKey: missionNodes.nodeKey,
+    interactionId: issueThreadInteractions.id,
+    issueId: issueThreadInteractions.issueId,
+    prompt: sql<string | null>`${issueThreadInteractions.payload}->>'prompt'`,
+    createdAt: issueThreadInteractions.createdAt,
+  }).from(issueThreadInteractions)
+    .innerJoin(missionNodes, and(eq(missionNodes.issueId, issueThreadInteractions.issueId), eq(missionNodes.companyId, issueThreadInteractions.companyId)))
+    .where(and(
+      eq(issueThreadInteractions.companyId, companyId),
+      inArray(missionNodes.missionId, [...missionIds]),
+      eq(issueThreadInteractions.kind, "request_confirmation"),
+      eq(issueThreadInteractions.status, "pending"),
+    ))
+    .orderBy(issueThreadInteractions.createdAt);
+  return rows.map((row) => ({ ...row, createdAt: row.createdAt.toISOString() }));
 }

@@ -1,6 +1,7 @@
 import type {
   MissionAttachmentContext,
   MissionNodeKind,
+  MissionPendingConfirmation,
   MissionPhase,
   MissionRoleStaffingStatus,
   MissionSettingsOverride,
@@ -245,6 +246,15 @@ export interface CapabilitySnapshot {
   takenAt: string;
   agents: CapabilityAgent[];
   models: ModelCandidate[];
+  /** M5 decision 12: write tools of enabled Apps connections; absent in snapshots taken before M5. */
+  publishTools?: PublishTool[];
+}
+
+export interface PublishTool {
+  connectionId: string;
+  connectionName: string;
+  toolName: string;
+  title: string | null;
 }
 
 export interface IssueDraft {
@@ -307,6 +317,8 @@ export interface MissionDigestFacts {
   roles: ReadonlyArray<{ status: string }>;
   /** Live (not retired) nodes, with their task's title and status when the task exists. */
   nodes: ReadonlyArray<{ title: string; issueId: string | null; status: string | null }>;
+  /** M5: pending confirmations on the mission's node tasks. */
+  pendingConfirmations: number;
 }
 
 /**
@@ -405,6 +417,8 @@ export interface MissionPorts {
   acceptedBillingAgents(missionId: string): Promise<string[]>;
   /** M5: the newest contradiction no person accepted yet, or null. */
   openBillingMismatch(missionId: string): Promise<MissionRunCheckRecord | null>;
+  /** M5 decision 13: pending confirmations on the missions' node tasks, oldest first. */
+  pendingConfirmations(companyId: string, missionIds: readonly string[]): Promise<Array<MissionPendingConfirmation & { missionId: string }>>;
   /** M4 decision 12: the files on a task, oldest first. */
   issueAttachments(companyId: string, issueId: string): Promise<MissionAttachmentContext[]>;
   /** M4: the project's lifetime hard stop amount, or null when it has none. */

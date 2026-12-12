@@ -187,7 +187,7 @@ function summary(id: string, title: string, phase: string, digest: Record<string
     digest: {
       openInteraction: null, revision: false, revisionPending: false, stopCode: null, requirementCodes: [], terminal: false,
       launched: false, budgetPaused: false, team: { total: 0, ready: 0, awaitingApproval: 0 },
-      steps: { total: 0, withTask: 0, done: 0, active: 0, blocked: 0, activeTitle: null }, spentCents: "0", ...digest,
+      steps: { total: 0, withTask: 0, done: 0, active: 0, blocked: 0, activeTitle: null }, spentCents: "0", pendingConfirmations: 0, ...digest,
     },
   };
 }

@@ -11,10 +11,11 @@ import { predictSpendingClass, observedBillingContradicts } from "./domain/spend
 import { applyStrategistGuards, missingGuardKeys, strategistRequirements, type StrategistGuardInput } from "./domain/strategist-guards.js";
 import { resolveModelForRole, type ModelCandidate } from "./domain/model-resolver.js";
 import { describeEstimate, estimateMission } from "./domain/estimator.js";
-import { diffPlans, isFrozen, type PlanShape } from "./domain/revision.js";
+import { diffPlans, isFrozen, sameTask, type PlanShape } from "./domain/revision.js";
 import { canRequestChanges, decideMission, MISSION_MAX_STEP_ATTEMPTS, MISSION_STAFFING_RECHECK_MS, type MissionExecutionFacts, type MissionFacts } from "./domain/state-machine.js";
 import { copyCredentialEnv, nodeIssueDescription, orderNodes, renderMissionReport, roleInstructions } from "./domain/execution.js";
 import { stepIssueDescription } from "./domain/step-instructions.js";
+import { deliverableKeyRefusal, groupDeliverables } from "./domain/deliverables.js";
 import { isModelPriced, priceResolvedModel } from "./adapters/pricing.js";
 import { resetOpenRouterPricesForTests, setOpenRouterPricesForTests } from "../../services/openrouter-prices.js";
 import { canonicalJson, extractMissionData, renderBriefDocument, renderPlanDocument } from "./domain/render.js";
@@ -50,6 +51,7 @@ const role = (roleKey: string, kind: string, reportsToRoleKey: string | null, st
 interface NodeFixture {
   key: string; title: string; description: string; kind: string; ownerRoleKey: string; workstream: string; effort: string;
   dependsOn?: string[]; producesDeliverableKeys?: string[]; verifiesNodeKeys?: string[]; acceptanceCriteriaKeys?: string[];
+  publish?: { connectionId: string; toolName: string; deliverableKey: string };
 }
 const node = (key: string, ownerRoleKey: string, extra: Partial<NodeFixture> = {}): NodeFixture => ({
   key, title: key, description: key, kind: "production", ownerRoleKey, workstream: "main", effort: "M", ...extra,
@@ -821,6 +823,77 @@ describe("deliverables (M5)", () => {
     });
     expect(report).toContain("**Site** (deployed_app): missing. No task linked an output to it.");
     expect(report).toContain("**Notes** (document): not produced.");
+  });
+});
+
+describe("publish steps (M5)", () => {
+  const BLOG = "33333333-3333-4333-8333-333333333333";
+  const tools = [{ connectionId: BLOG, connectionName: "Company blog", toolName: "create_post", title: "Create a post" }];
+  const publishing = (publish: Partial<NonNullable<NodeFixture["publish"]>> = {}, extra: Partial<NodeFixture> = {}) => {
+    const plan = validPlan();
+    plan.graph.nodes.push(node("post", "dev", { kind: "publish", dependsOn: ["check"],
+      publish: { connectionId: BLOG, toolName: "create_post", deliverableKey: "site", ...publish }, ...extra }));
+    return plan;
+  };
+  const validate = (plan: ReturnType<typeof validPlan>, publishTools = tools) =>
+    validateMissionPlan(plan.workforce, plan.graph, { ...planContext(), publishTools });
+  const codes = (result: ReturnType<typeof validateMissionPlan>) => result.ok ? [] : result.issues.map((issue) => `${issue.code} ${issue.path}: ${issue.message}`);
+
+  it("accepts a publish node that sends a deliverable made before it through an available tool", () => {
+    expect(codes(validate(publishing()))).toEqual([]);
+  });
+
+  it("refuses a tool the company does not have, or none at all", () => {
+    expect(codes(validate(publishing({ toolName: "delete_site" })))).toEqual([
+      `G16 graph.nodes[3].publish: The connection ${BLOG} has no write tool "delete_site" available to publish with`,
+    ]);
+    expect(codes(validate(publishing(), []))).toHaveLength(1);
+  });
+
+  it("refuses a deliverable no node before it produces", () => {
+    const plan = publishing({}, { dependsOn: ["plan"] });
+    expect(codes(validate(plan))).toEqual(['G16 graph.nodes[3].publish.deliverableKey: "post" must depend (directly or transitively) on a node that produces "site"']);
+  });
+
+  it("ties the publish kind to the publish field, and a publish node produces nothing", () => {
+    const plan = validPlan();
+    plan.graph.nodes.push(node("post", "dev", { kind: "publish", dependsOn: ["check"] }));
+    expect(codes(validate(plan))).toEqual(["G16 graph.nodes[3].publish: A publish node must name its connection, tool and deliverable"]);
+    const misplaced = validPlan();
+    misplaced.graph.nodes[1] = { ...misplaced.graph.nodes[1]!, publish: { connectionId: BLOG, toolName: "create_post", deliverableKey: "site" } };
+    expect(codes(validate(misplaced))).toEqual(["G16 graph.nodes[1].publish: Only publish nodes may publish"]);
+    expect(codes(validate(publishing({}, { producesDeliverableKeys: ["site"] }))))
+      .toContain("G16 graph.nodes[3].producesDeliverableKeys: A publish node sends a deliverable; it produces none");
+  });
+
+  it("tells the publish task what to call, that a person confirms it, and how to record where it went", () => {
+    const plan = validate(publishing());
+    if (!plan.ok) throw new Error("fixture invalid");
+    const post = plan.graph.nodes.find((entry) => entry.key === "post")!;
+    const description = nodeIssueDescription({ missionTitle: "Launch page", node: post, brief: brief(), role: null, publishTool: tools[0] });
+    expect(description).toContain("## How to publish");
+    expect(description).toContain("`create_post` of the Apps connection **Company blog**");
+    expect(description).toContain("A person confirms the call before anything is sent");
+    expect(description).toContain('`"deliverableKey": "site"`');
+  });
+
+  it("keeps a started publish node's target in a revision", () => {
+    const plan = validate(publishing());
+    if (!plan.ok) throw new Error("fixture invalid");
+    const post = plan.graph.nodes.find((entry) => entry.key === "post")!;
+    expect(sameTask(post, { ...post, publish: { ...post.publish!, toolName: "delete_site" } })).toBe(false);
+    expect(sameTask(post, { ...post })).toBe(true);
+  });
+
+  it("lets a publish node link the place it published to, and only for its own deliverable", () => {
+    const plan = validate(publishing());
+    if (!plan.ok) throw new Error("fixture invalid");
+    expect(deliverableKeyRefusal(brief(), plan.graph, "post", "site")).toBeNull();
+    const grouped = groupDeliverables(brief(), plan.graph, new Map([["build", "i-build"], ["post", "i-post"]]), {
+      documents: [],
+      workProducts: [{ issueId: "i-post", id: "w1", title: "Blog post", url: "https://blog.example.test/launch", deliverableKey: "site", attachment: null }],
+    });
+    expect(grouped[0]!.outputs).toEqual([{ type: "link", issueId: "i-post", workProductId: "w1", title: "Blog post", url: "https://blog.example.test/launch" }]);
   });
 });
 

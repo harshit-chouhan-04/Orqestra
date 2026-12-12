@@ -38,7 +38,7 @@ function digest(overrides: Partial<MissionDigest> = {}): MissionDigest {
   return {
     openInteraction: null, revision: false, revisionPending: false, stopCode: null, requirementCodes: [], terminal: false,
     launched: false, budgetPaused: false, team: { total: 0, ready: 0, awaitingApproval: 0 },
-    steps: { total: 0, withTask: 0, done: 0, active: 0, blocked: 0, activeTitle: null }, spentCents: "0",
+    steps: { total: 0, withTask: 0, done: 0, active: 0, blocked: 0, activeTitle: null }, spentCents: "0", pendingConfirmations: 0,
     ...overrides,
   };
 }
@@ -154,6 +154,13 @@ describe("status vocabulary", () => {
     expect(requestStatus(row("2", "executing", "t", { launched: true, budgetPaused: true }))).toBe("needs_you");
     expect(requestStatus(row("3", "executing", "t", { launched: true }))).toBe("working");
     expect(requestStatus(row("4", "awaiting_strategist", "t", { requirementCodes: ["strategist_pending_approval"] }))).toBe("needs_you");
+  });
+
+  it("raises a working request to Needs you while a step waits for a person to confirm (M5)", () => {
+    const one = row("1", "executing", "t", { launched: true, pendingConfirmations: 1 });
+    expect(requestStatus(one)).toBe("needs_you");
+    expect(attentionReason(one)).toBe("A step is waiting for you to confirm it.");
+    expect(attentionReason(row("2", "executing", "t", { launched: true, pendingConfirmations: 2 }))).toBe("2 steps are waiting for you to confirm them.");
   });
 
   it("asks to approve the plan when the open interaction is the plan confirmation", () => {

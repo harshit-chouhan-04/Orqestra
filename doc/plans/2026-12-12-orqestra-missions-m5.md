@@ -272,6 +272,17 @@ Run on 2026-12-12 on branch `orqestra/missions-m5-plan`:
     mission's results are small; streaming can come later if they are not.
   - The report no longer lists each task's documents under a deliverable, only
     the outputs linked to it.
+- **Slice 5, publish steps.** Deviations from decisions 12–14:
+  - `publish` is a new node kind with a `publish` field (`connectionId`,
+    `toolName`, `deliverableKey`). Rule `G16` checks it against the snapshot's
+    `publishTools`, read when the snapshot is taken, not when the plan is
+    submitted. A tool removed in between fails when the publish task calls it.
+  - The server does not call the tool. The publish task's agent calls it
+    through the tool gateway, whose gated action is the confirmation (decision
+    13), and records the work product itself (decision 14).
+  - Pending confirmations cover every `request_confirmation` on a node task,
+    not only publishes, since a person owes each of them.
+  - A frozen node keeps its publish target in a revision.
 
 ## Slices
 

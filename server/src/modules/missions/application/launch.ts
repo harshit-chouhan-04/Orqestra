@@ -4,7 +4,7 @@ import { diffPlans, isFrozen } from "../domain/revision.js";
 import { canLaunch } from "../domain/state-machine.js";
 import { MissionError, type MissionPatch, type MissionPorts, type MissionRecord, type MissionUnitOfWork } from "./ports.js";
 import { missionSettingsOf } from "./reconcile.js";
-import { approvedPlan, type ApprovedPlan } from "./staffing.js";
+import { approvedPlan, publishToolFor, type ApprovedPlan } from "./staffing.js";
 
 /**
  * Why an approved mission cannot be launched, as codes the UI explains.
@@ -251,7 +251,7 @@ async function applyRevision(
     const assigneeAgentId = agentByRole.get(node.ownerRoleKey) ?? null;
     await tx.updateNodeIssue(mission.companyId, row.issueId, {
       title: nodeIssueTitle(node),
-      description: nodeIssueDescription({ missionTitle: mission.title, node, brief: plan.brief, role: roleByKey.get(node.ownerRoleKey) ?? null }),
+      description: nodeIssueDescription({ missionTitle: mission.title, node, brief: plan.brief, role: roleByKey.get(node.ownerRoleKey) ?? null, publishTool: publishToolFor(mission, node) }),
       assigneeAgentId,
       blockedByIssueIds,
       status: waiting ? "blocked" : "todo",

@@ -66,7 +66,7 @@ export async function missionListPage(ports: MissionPorts, companyId: string, qu
   ]);
   const page = rows.slice(0, limit);
   const facts = await ports.missionDigestFacts(companyId, page);
-  const empty: MissionDigestFacts = { missionSpentCents: "0", budgetPaused: false, roles: [], nodes: [] };
+  const empty: MissionDigestFacts = { missionSpentCents: "0", budgetPaused: false, roles: [], nodes: [], pendingConfirmations: 0 };
   return {
     items: page.map((mission) => missionSummary(mission, buildMissionDigest(mission, facts.get(mission.id) ?? empty))),
     nextCursor: rows.length > limit ? page[page.length - 1]!.id : null,
@@ -112,6 +112,7 @@ export function buildMissionDigest(mission: MissionRecord, facts: MissionDigestF
       activeTitle: active.length === 1 ? active[0]!.title : null,
     },
     spentCents: String(Math.round((Number(planning) + Number(execution)) * 1_000_000) / 1_000_000),
+    pendingConfirmations: launched ? facts.pendingConfirmations : 0,
   };
 }
 
@@ -147,11 +148,14 @@ export async function missionView(ports: MissionPorts, mission: MissionRecord): 
     for (const key of check.verifiesNodeKeys ?? []) reworkOfChecked.set(key, Math.max(round, reworkOfChecked.get(key) ?? 0));
   }
   launched.nodes = launched.nodes.map((node) => ({ ...node, reworkRound: Math.max(node.reworkRound, reworkOfChecked.get(node.nodeKey) ?? 0) }));
+  const pendingConfirmations = (await ports.pendingConfirmations(mission.companyId, [mission.id]))
+    .map(({ missionId: _missionId, ...confirmation }) => confirmation);
   const digest = buildMissionDigest(mission, {
     missionSpentCents: spend.spentCents,
     budgetPaused: launched.execution?.budgetPaused ?? false,
     roles: launched.team,
     nodes: launched.nodes,
+    pendingConfirmations: pendingConfirmations.length,
   });
   return {
     ...missionSummary(mission, digest),
@@ -213,6 +217,7 @@ export async function missionView(ports: MissionPorts, mission: MissionRecord): 
     revision: await revisionView(ports, mission, plan, mission.phase === "approved" ? launchPlan : null),
     inputsHeldUntil: mission.inputsHeldUntil?.toISOString() ?? null,
     billingMismatch: await billingMismatchView(ports, mission),
+    pendingConfirmations,
     deliverables: await missionDeliverables(ports, mission),
   };
 }

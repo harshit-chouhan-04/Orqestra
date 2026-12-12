@@ -27,6 +27,8 @@ function taskFields(node: MissionGraphNode) {
     verifiesNodeKeys: sorted(node.verifiesNodeKeys),
     title: node.title,
     description: node.description,
+    // M5: a publish node's target is part of its task.
+    publish: node.publish ? `${node.publish.connectionId}/${node.publish.toolName}/${node.publish.deliverableKey}` : null,
   };
 }
 
@@ -54,7 +56,7 @@ export function revisionIssues(workforce: MissionWorkforceProposal, graph: Missi
       issues.push({ code: "F1", path: "graph.nodes", message: `Node "${frozen.key}" is done or started, so the revision must keep it` });
     } else if (!sameTask(frozen, next)) {
       issues.push({ code: "F1", path: `graph.nodes[${graph.nodes.indexOf(next)}]`,
-        message: `Node "${frozen.key}" is done or started, so its kind, role, dependencies, checked nodes, title and description stay as they are` });
+        message: `Node "${frozen.key}" is done or started, so its kind, role, dependencies, checked nodes, title, description and publish target stay as they are` });
     }
   }
   const roles = new Map(workforce.roles.map((role, index) => [role.roleKey, { role, index }]));

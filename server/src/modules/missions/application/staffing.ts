@@ -3,6 +3,7 @@ import {
   missionWorkforceProposalSchema,
   type MissionBrief,
   type MissionGraph,
+  type MissionGraphNode,
   type MissionPlanRoleView,
   type MissionRole,
   type MissionSettings,
@@ -10,7 +11,7 @@ import {
 } from "@paperclipai/shared";
 import { hiredAgentName, roleInstructions } from "../domain/execution.js";
 import type { ModelCandidate } from "../domain/model-resolver.js";
-import type { CapabilitySnapshot, MissionPorts, MissionRecord, MissionRoleRecord } from "./ports.js";
+import type { CapabilitySnapshot, MissionPorts, MissionRecord, MissionRoleRecord, PublishTool } from "./ports.js";
 import { briefOf } from "./reconcile.js";
 
 /** A `hiring` claim older than this with no tagged agent was lost in a crash and may be taken again. */
@@ -54,6 +55,13 @@ function agentRoleFor(role: MissionRole): string {
 }
 
 /** The candidate a hire copies credentials from: the one the plan resolved, as recorded in the snapshot. */
+/** M5: the publish node's tool as the snapshot named it, for its task description. */
+export function publishToolFor(mission: Pick<MissionRecord, "capabilitySnapshot">, node: MissionGraphNode): PublishTool | null {
+  if (!node.publish) return null;
+  const tools = (mission.capabilitySnapshot as unknown as CapabilitySnapshot | null)?.publishTools ?? [];
+  return tools.find((tool) => tool.connectionId === node.publish!.connectionId && tool.toolName === node.publish!.toolName) ?? null;
+}
+
 function sourceCandidate(mission: MissionRecord, adapterType: string, model: string): ModelCandidate | null {
   const snapshot = mission.capabilitySnapshot as unknown as CapabilitySnapshot | null;
   return snapshot?.models.find((candidate) => candidate.adapterType === adapterType && candidate.model === model) ?? null;

@@ -59,6 +59,7 @@ export function requestStatus(mission: RequestState): RequestStatus {
   if (digest.openInteraction) return "needs_you";
   if (digest.team.awaitingApproval > 0) return "needs_you";
   if (digest.budgetPaused) return "needs_you";
+  if (digest.pendingConfirmations > 0) return "needs_you";
   if (personRequirement(mission)) return "needs_you";
   return base;
 }
@@ -228,6 +229,9 @@ export function attentionReason(mission: RequestState): string | null {
   // M4: one approval covers the whole new team.
   if (waitingHires) return `Approve ${waitingHires === 1 ? "one new team member" : `your new team of ${waitingHires}`} so work can start.`;
   if (digest.budgetPaused) return "Work reached your spending limit. Raise it to continue.";
+  // M5: a publish (or any step) asked a person to confirm before it acts.
+  if (digest.pendingConfirmations === 1) return "A step is waiting for you to confirm it.";
+  if (digest.pendingConfirmations > 1) return `${digest.pendingConfirmations} steps are waiting for you to confirm them.`;
   if (mission.phase === "approved") return digest.revisionPending ? "Apply the approved changes when you're ready." : "Start work when you're ready.";
   if (digest.stopCode) return STOP_COPY[digest.stopCode] ?? "Work stopped and needs you.";
   if (mission.phase === "paused") return "Work is paused. Resume it when you're ready.";

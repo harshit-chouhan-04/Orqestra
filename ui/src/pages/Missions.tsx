@@ -287,6 +287,25 @@ export function Missions() {
   );
 }
 
+/** M5 decision 13: confirmations a step asked for, such as a publish, each linked to its task to answer. */
+export function PendingConfirmationsSection({ confirmations }: { confirmations: MissionView["pendingConfirmations"] }) {
+  if (!confirmations.length) return null;
+  return (
+    <Section title="Waiting for your OK">
+      <ul className="space-y-1 text-sm">
+        {confirmations.map((confirmation) => (
+          <li key={confirmation.interactionId}>
+            {confirmation.prompt ?? "A step asks you to confirm it."}{" "}
+            <Link to={issueUrl({ id: confirmation.issueId })} className="underline underline-offset-4">
+              Answer on {confirmation.nodeKey ? `step ${confirmation.nodeKey}` : "the task"}
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </Section>
+  );
+}
+
 /** M5 decision 10: each deliverable and the outputs its tasks linked, with the results download. */
 export function DeliverablesSection({ mission }: { mission: Pick<MissionView, "companyId" | "id" | "deliverables"> }) {
   if (!mission.deliverables?.length) return null;
@@ -739,6 +758,8 @@ export function MissionDetail() {
           <RoundsSection mission={mission} />
         </Section>
       ) : null}
+
+      <PendingConfirmationsSection confirmations={mission.pendingConfirmations} />
 
       <DeliverablesSection mission={mission} />
 

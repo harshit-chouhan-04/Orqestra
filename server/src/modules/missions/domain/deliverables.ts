@@ -15,12 +15,17 @@ export interface FoundOutputs {
   }>;
 }
 
+/** The keys a node may link outputs to: what it produces, and what it publishes (M5 decision 14). */
+function linkableKeys(node: MissionGraph["nodes"][number]): string[] {
+  return node.publish ? [...node.producesDeliverableKeys, node.publish.deliverableKey] : node.producesDeliverableKeys;
+}
+
 /** The deliverable keys each node task may link outputs to, by issue id. */
 function producedKeysByIssue(graph: MissionGraph, nodeIssues: ReadonlyMap<string, string>): Map<string, Set<string>> {
   const byIssue = new Map<string, Set<string>>();
   for (const node of graph.nodes) {
     const issueId = nodeIssues.get(node.key);
-    if (issueId) byIssue.set(issueId, new Set(node.producesDeliverableKeys));
+    if (issueId) byIssue.set(issueId, new Set(linkableKeys(node)));
   }
   return byIssue;
 }
@@ -63,7 +68,7 @@ export function groupDeliverables(
 export function deliverableKeyRefusal(brief: MissionBrief, graph: MissionGraph, nodeKey: string | null, key: string): string | null {
   if (!brief.deliverables.some((deliverable) => deliverable.key === key)) return null;
   const node = nodeKey ? graph.nodes.find((entry) => entry.key === nodeKey) : undefined;
-  if (node?.producesDeliverableKeys.includes(key)) return null;
+  if (node && linkableKeys(node).includes(key)) return null;
   return `This task does not produce the deliverable "${key}". Only the tasks the plan names for it can link outputs to it.`;
 }
 

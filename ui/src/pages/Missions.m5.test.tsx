@@ -14,7 +14,7 @@ vi.mock("@/lib/router", () => ({
   useParams: () => ({}),
 }));
 
-import { BillingMismatchLine, DeliverablesSection } from "./Missions";
+import { BillingMismatchLine, DeliverablesSection, PendingConfirmationsSection } from "./Missions";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -49,6 +49,18 @@ describe("Missions page, billing check (M5)", () => {
     const line = mount(<BillingMismatchLine mismatch={mismatch(null, { unpricedMeteredEvents: 1 })} />);
     expect(line.textContent).toContain("The Strategist was approved as");
     expect(line.textContent).toContain("recorded unpriced API usage");
+  });
+});
+
+describe("Missions page, step confirmations (M5)", () => {
+  it("lists each confirmation a step waits on and links its task", () => {
+    const page = mount(<PendingConfirmationsSection confirmations={[
+      { interactionId: "x1", issueId: "i9", nodeKey: "post", prompt: "Publish the launch post?", createdAt: "2026-12-12T00:00:00.000Z" },
+    ]} />);
+    expect(page.textContent).toContain("Waiting for your OK");
+    expect(page.textContent).toContain("Publish the launch post?");
+    expect(page.querySelector("a")?.getAttribute("href")).toBe("/issues/i9");
+    expect(mount(<PendingConfirmationsSection confirmations={[]} />).textContent).toBe("");
   });
 });
 

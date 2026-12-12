@@ -242,7 +242,8 @@ const MODEL = "claude-sonnet-5-5";
   // S24: a gated tool call posts its confirmation on the run's task
   // (tool-gateway-action-approvals.test.ts). For a publish step that is a node task.
   describe("S24: where a publish confirmation lands", () => {
-    it("does not show a pending confirmation on a node task in the mission view", async () => {
+    // The spike found the view did not show it; M5 slice 5 adds pendingConfirmations.
+    it("does not show a node task's pending confirmation as the mission's own interaction", async () => {
       const companyId = await seedCompany();
       const { missionsModule, mission } = await createMission(companyId);
       const node = await issueService(db).create(companyId, { title: "Publish the post", status: "todo", parentId: mission.rootIssueId });

@@ -230,6 +230,7 @@ export async function submitPlanProposal(
       brief,
       reusableAgentIds: new Set(snapshot.agents.map((agent) => agent.agentId)),
       strategistAgentId: mission.strategistAgentId,
+      publishTools: snapshot.publishTools ?? [],
       ...(step === "replan" ? { revision: await revisionRules(tx, mission) } : {}),
     });
     if (!result.ok) return { ok: false, issues: result.issues };
