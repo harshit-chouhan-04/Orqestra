@@ -1,6 +1,6 @@
 {
-  "id": "05dd5ae6-57ad-4c51-91c4-4d6fc8fbd7c3",
-  "prevId": "6cc7fbb5-80ec-4f1a-ae1b-f55e93795af4",
+  "id": "4ca55860-c910-4cf8-9efd-52fe12a5c004",
+  "prevId": "51071104-6be7-4389-8a5c-79172dcb5b10",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -49682,6 +49682,18 @@
           "primaryKey": false,
           "notNull": false
         },
+        "rework_pending_round": {
+          "name": "rework_pending_round",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "rework_pending_check_key": {
+          "name": "rework_pending_check_key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "retired_at": {
           "name": "retired_at",
           "type": "timestamp with time zone",
@@ -49831,13 +49843,13 @@
           "name": "run_id",
           "type": "uuid",
           "primaryKey": false,
-          "notNull": true
+          "notNull": false
         },
         "agent_id": {
           "name": "agent_id",
           "type": "uuid",
           "primaryKey": false,
-          "notNull": true
+          "notNull": false
         },
         "status": {
           "name": "status",
@@ -50046,6 +50058,25 @@
           "primaryKey": false,
           "notNull": false
         },
+        "agent_billing_fingerprint": {
+          "name": "agent_billing_fingerprint",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "agent_config_revision_id": {
+          "name": "agent_config_revision_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "skills": {
+          "name": "skills",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'[]'::jsonb"
+        },
         "failure_code": {
           "name": "failure_code",
           "type": "text",
@@ -50126,6 +50157,159 @@
           "columnsFrom": [
             "company_id",
             "agent_id"
+          ],
+          "columnsTo": [
+            "company_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.mission_run_checks": {
+      "name": "mission_run_checks",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "company_id": {
+          "name": "company_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "mission_id": {
+          "name": "mission_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "run_id": {
+          "name": "run_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "agent_id": {
+          "name": "agent_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "expected_class": {
+          "name": "expected_class",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "observed": {
+          "name": "observed",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "contradicts": {
+          "name": "contradicts",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "accepted_at": {
+          "name": "accepted_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "checked_at": {
+          "name": "checked_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "mission_run_checks_run_uq": {
+          "name": "mission_run_checks_run_uq",
+          "columns": [
+            {
+              "expression": "mission_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "run_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "mission_run_checks_mission_idx": {
+          "name": "mission_run_checks_mission_idx",
+          "columns": [
+            {
+              "expression": "company_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "mission_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "checked_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "mission_run_checks_company_id_companies_id_fk": {
+          "name": "mission_run_checks_company_id_companies_id_fk",
+          "tableFrom": "mission_run_checks",
+          "tableTo": "companies",
+          "columnsFrom": [
+            "company_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "mission_run_checks_mission_company_fk": {
+          "name": "mission_run_checks_mission_company_fk",
+          "tableFrom": "mission_run_checks",
+          "tableTo": "missions",
+          "columnsFrom": [
+            "company_id",
+            "mission_id"
           ],
           "columnsTo": [
             "company_id",

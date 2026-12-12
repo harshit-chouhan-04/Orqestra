@@ -271,6 +271,14 @@ seven tests pass on the M5 code.
     roles remain, but whose hires were all declined, stops as in M4.
   - With no replan left, a partly declined team stops with
     `role_hire_rejected` instead of revising.
+- **Slice 5, rework that reaches later work.** Deviations from decision 6:
+  - Migration 0545 adds `rework_pending_check_key` next to
+    `rework_pending_round`, so the comment can name the failed check when
+    the node is sent back later.
+  - A done node counts as started even when its task was never checked
+    out.
+  - M3's integration test "stops instead of reworking work that later work
+    already used" moved to the M6 suite with the new behavior.
 
 ## Slices
 

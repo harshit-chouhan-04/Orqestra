@@ -39,6 +39,10 @@ export interface MissionExecutionFacts {
     verifiesNodeKeys?: string[];
     /** M3: verification nodes only, rework rounds this check has started. */
     reworkRound?: number;
+    /** M6: the node publishes a deliverable outside Orqestra. */
+    publish?: boolean;
+    /** M6 decision 6: a rework round waits for this node's task to be done. */
+    reworkPending?: boolean;
   }>;
   /** M3: rework rounds a failed check may start; absent or 0 stops at the first failure, as in M2. */
   maxReworkRounds?: number;
@@ -135,7 +139,9 @@ export type MissionEffect =
   | { kind: "wake_nodes" }
   // M3
   /** Reopen the nodes a failed check covers, for rework round `round`. */
-  | { kind: "start_rework"; checkNodeKey: string; nodeKeys: string[]; round: number };
+  | { kind: "start_rework"; checkNodeKey: string; nodeKeys: string[]; round: number; dependentKeys?: string[] }
+  /** M6 decision 6: dependents whose rework waited for their task to be done. */
+  | { kind: "reopen_pending"; nodeKeys: string[] };
 
 export interface MissionDecision {
   /** Unchanged when `to` equals the current phase. */
@@ -308,12 +314,29 @@ function planRework(
     if (maxRounds === 0 || covered.length === 0) return { stopCode: "verification_failed" };
     const round = check.reworkRound ?? 0;
     if (round >= maxRounds) return { stopCode: "rework_limit_reached" };
-    const usedDownstream = execution.nodes.some((node) => node.kind !== "verification" && node.started
-      && !covered.includes(node.nodeKey) && (node.dependsOn ?? []).some((key) => covered.includes(key)));
-    if (usedDownstream) return { stopCode: "rework_used_downstream" };
-    effects.push({ kind: "start_rework", checkNodeKey: check.nodeKey, nodeKeys: [...covered], round: round + 1 });
+    // M6 decision 6: started work that used the covered work, directly or through other work, goes back too.
+    const dependents = startedDependents(execution.nodes, covered);
+    // A published deliverable already left Orqestra; it cannot be sent back.
+    if (dependents.some((node) => node.publish && node.issueStatus === "done")) return { stopCode: "rework_used_downstream" };
+    effects.push({ kind: "start_rework", checkNodeKey: check.nodeKey, nodeKeys: [...covered], round: round + 1,
+      dependentKeys: dependents.map((node) => node.nodeKey) });
   }
   return { effects };
+}
+
+/** Started, non-verification nodes that depend on `covered`, directly or transitively. */
+function startedDependents(nodes: MissionExecutionFacts["nodes"], covered: readonly string[]): MissionExecutionFacts["nodes"] {
+  const reached = new Set(covered);
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const node of nodes) {
+      if (node.kind === "verification" || reached.has(node.nodeKey)) continue;
+      if ((node.dependsOn ?? []).some((key) => reached.has(key))) { reached.add(node.nodeKey); grew = true; }
+    }
+  }
+  // Done work counts as started even when its task was never checked out.
+  return nodes.filter((node) => reached.has(node.nodeKey) && !covered.includes(node.nodeKey) && (node.started || node.issueStatus === "done"));
 }
 
 function decideExecuting(facts: MissionFacts, now: Date): MissionDecision {
@@ -336,6 +359,12 @@ function decideExecuting(facts: MissionFacts, now: Date): MissionDecision {
     if ("stopCode" in rework) return stop(facts, "blocked", rework.stopCode, "executing");
     return { to: "executing", code: null, resumePhase: null, effects: rework.effects, counters: {},
       nextCheckAt: new Date(now.getTime() + execution.stallTimeoutMs) };
+  }
+  // M6 decision 6 (S34): a dependent whose rework waited is sent back once its task is done.
+  const pending = execution.nodes.filter((node) => node.reworkPending && node.issueStatus === "done");
+  if (pending.length) {
+    return { to: "executing", code: null, resumePhase: null, effects: [{ kind: "reopen_pending", nodeKeys: pending.map((node) => node.nodeKey) }],
+      counters: {}, nextCheckAt: new Date(now.getTime() + execution.stallTimeoutMs) };
   }
   if (execution.nodes.every((node) => node.issueStatus === "done")) {
     return { to: "completed", code: null, resumePhase: null, effects: [{ kind: "write_report" }], counters: {}, nextCheckAt: null };

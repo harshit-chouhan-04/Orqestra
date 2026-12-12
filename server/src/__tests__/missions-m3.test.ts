@@ -161,23 +161,7 @@ const support = await getEmbeddedPostgresTestSupport();
     expect((await issueRow(ids.build!)).status).toBe("done");
   });
 
-  it("stops for a person instead of reworking work that later work already used", async () => {
-    const { companyId, missionsModule, mission, ids } = await executingMission([
-      node("check", "qa", { kind: "verification", dependsOn: ["build"], verifiesNodeKeys: ["build"], acceptanceCriteriaKeys: ["works"] }),
-      node("plan", "lead", { kind: "coordination" }),
-      node("build", "dev", { dependsOn: ["plan"], producesDeliverableKeys: ["site"], acceptanceCriteriaKeys: ["works"] }),
-      node("announce", "dev", { dependsOn: ["build"] }),
-    ]);
-    const svc = issueService(db);
-    await svc.update(ids.plan!, { status: "done" });
-    await svc.update(ids.build!, { status: "done" });
-    await db.update(issues).set({ status: "in_progress", startedAt: new Date() }).where(eq(issues.id, ids.announce!));
-    await failCheck(companyId, ids.check!, "The form is broken");
-    await missionsModule.reconcile(mission.id);
-    expect(await missionsModule.get(companyId, mission.id)).toMatchObject({ phase: "blocked", stop: { code: "rework_used_downstream" } });
-    expect((await issueRow(ids.build!)).status).toBe("done");
-    expect(await reworkRound(mission.id, "check")).toBe(0);
-  });
+  // M6 decision 6 replaced "stop when later work already used it": see missions-m6.test.ts.
 
   describe("change requests (M3 slice 3)", () => {
     // plan -> build -> extra, check(build): a revision may keep, change, remove and add nodes.

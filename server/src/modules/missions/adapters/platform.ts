@@ -779,6 +779,7 @@ function bindPorts(db: Db, publications: ActivityPublication[] | undefined): Mis
     },
     setNodeIssue: (nodeId, issueId) => store.setNodeIssue(nodeId, issueId),
     startReworkRound: (nodeId, round, now) => store.startReworkRound(nodeId, round, now),
+    setNodeReworkPending: (nodeId, round, checkNodeKey) => store.setNodeReworkPending(nodeId, round, checkNodeKey),
     async verificationFailureNote(companyId, issueId) {
       const [issue] = await db.select({ assigneeAgentId: issues.assigneeAgentId, startedAt: issues.startedAt }).from(issues)
         .where(and(eq(issues.companyId, companyId), eq(issues.id, issueId)));
@@ -815,6 +816,7 @@ function bindPorts(db: Db, publications: ActivityPublication[] | undefined): Mis
         id: missionNodes.id, nodeKey: missionNodes.nodeKey, kind: missionNodes.kind, roleKey: missionNodes.roleKey,
         position: missionNodes.position, issueId: missionNodes.issueId, reworkRound: missionNodes.reworkRound,
         reworkRequestedAt: missionNodes.reworkRequestedAt, addedInRevisionId: missionNodes.addedInRevisionId,
+        reworkPendingRound: missionNodes.reworkPendingRound, reworkPendingCheckKey: missionNodes.reworkPendingCheckKey,
         title: issues.title, identifier: issues.identifier, status: issues.status, assigneeAgentId: issues.assigneeAgentId,
         startedAt: issues.startedAt, updatedAt: issues.updatedAt, openBlockers: blockers,
       }).from(missionNodes)

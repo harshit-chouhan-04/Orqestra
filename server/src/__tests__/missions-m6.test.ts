@@ -4,10 +4,11 @@ import os from "node:os";
 import path from "node:path";
 import { and, eq, sql } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { activityLog, agents, approvals, budgetPolicies, createDb, heartbeatRuns, missionRoles, missions, type Db } from "@paperclipai/db";
+import { activityLog, agents, approvals, budgetPolicies, createDb, heartbeatRuns, issueComments, issues, missionNodes, missionRoles, missions, type Db } from "@paperclipai/db";
 import { readPaperclipSkillSyncPreference, writePaperclipSkillSyncPreference } from "@paperclipai/adapter-utils/server-utils";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
-import { MODEL, missionFixtures } from "./helpers/missions-fixtures.js";
+import { MODEL, missionFixtures, node } from "./helpers/missions-fixtures.js";
+import { issueService } from "../services/issues.js";
 import { instanceSettingsService } from "../services/instance-settings.js";
 import { approvalService } from "../services/approvals.js";
 import { agentService } from "../services/agents.js";
@@ -277,6 +278,50 @@ const support = await getEmbeddedPostgresTestSupport();
       const [other] = await db.insert(approvals).values({ companyId: m.companyId, type: "hire_agent", status: "pending", payload: {} } as never).returning();
       await expect(approvalService(db).approve(other!.id, "local-board", null, { [m.agentOf("qa")]: "declined" }))
         .rejects.toMatchObject({ status: 422 });
+    });
+  });
+
+  describe("rework that reaches later work (M6 slice 5)", () => {
+    it("sends back done work that used the reworked work now, and started work once it is done", async () => {
+      const ready = await fixtures.approvedMission({ requireHireApproval: false, nodes: [
+        node("check", "qa", { kind: "verification", dependsOn: ["build"], verifiesNodeKeys: ["build"], acceptanceCriteriaKeys: ["works"] }),
+        node("plan", "lead", { kind: "coordination" }),
+        node("build", "dev", { dependsOn: ["plan"], producesDeliverableKeys: ["site"], acceptanceCriteriaKeys: ["works"] }),
+        node("announce", "dev", { dependsOn: ["build"] }),
+        node("followup", "dev", { dependsOn: ["announce"] }),
+      ] });
+      await ready.missionsModule.launch(fixtures.launchInput(ready.companyId, ready.mission));
+      await ready.missionsModule.reconcile(ready.mission.id);
+      for (const agent of await db.select().from(agents).where(sql`${agents.metadata} ->> 'missionId' = ${ready.mission.id}`)) await fixtures.makeReady(agent.id);
+      await ready.missionsModule.reconcile(ready.mission.id);
+      await ready.missionsModule.reconcile(ready.mission.id);
+      const ids = Object.fromEntries((await fixtures.nodeIssues(ready.mission.id)).map((row) => [row.nodeKey, row.issueId!]));
+      const svc = issueService(db);
+      for (const key of ["plan", "build", "announce"]) await svc.update(ids[key]!, { status: "done" });
+      await db.update(issues).set({ status: "in_progress", startedAt: new Date() }).where(eq(issues.id, ids.followup!));
+      const startedAt = new Date();
+      await db.update(issues).set({ status: "blocked", startedAt }).where(eq(issues.id, ids.check!));
+      const status = async (key: string) => (await db.select({ status: issues.status }).from(issues).where(eq(issues.id, ids[key]!)))[0]!.status;
+
+      await ready.missionsModule.reconcile(ready.mission.id);
+      expect((await ready.missionsModule.get(ready.companyId, ready.mission.id)).phase).toBe("executing");
+      expect(await status("build")).toBe("todo");
+      expect(await status("announce")).not.toBe("done");
+      expect(await status("followup")).toBe("in_progress");
+      const announceNote = (await db.select({ body: issueComments.body }).from(issueComments).where(eq(issueComments.issueId, ids.announce!))).at(-1)!.body;
+      expect(announceNote).toContain("did not pass");
+      expect(announceNote).toContain("rework round 1 of 2");
+      const [followup] = await db.select().from(missionNodes).where(and(eq(missionNodes.missionId, ready.mission.id), eq(missionNodes.nodeKey, "followup")));
+      expect(followup).toMatchObject({ reworkPendingRound: 1, reworkPendingCheckKey: "check" });
+
+      // The started work finishes: it goes back now, and the mission does not complete around it.
+      await svc.update(ids.followup!, { status: "done" });
+      await ready.missionsModule.reconcile(ready.mission.id);
+      expect(await status("followup")).not.toBe("done");
+      const [after] = await db.select().from(missionNodes).where(eq(missionNodes.id, followup!.id));
+      expect(after!.reworkPendingRound).toBeNull();
+      const reached = await db.select().from(activityLog).where(and(eq(activityLog.entityId, ready.mission.id), eq(activityLog.action, "mission.rework_reached_dependent")));
+      expect(reached.map((row) => row.details)).toEqual([expect.objectContaining({ nodeKey: "followup", checkNodeKey: "check", round: 1 })]);
     });
   });
 });

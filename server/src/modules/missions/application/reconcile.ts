@@ -20,7 +20,7 @@ import { stepIssueDescription, stepIssueTitle } from "../domain/step-instruction
 import { nodeBlockerKeys, nodeIssueDescription, nodeIssueTitle, renderMissionReport } from "../domain/execution.js";
 import { strategistRequirements } from "../domain/strategist-guards.js";
 import { resolveMissionSettings } from "../domain/settings.js";
-import type { MissionPatch, MissionPorts, MissionRecord, MissionRunCheckRecord, MissionUnitOfWork, StrategistSnapshot } from "./ports.js";
+import type { MissionNodeState, MissionPatch, MissionPorts, MissionRecord, MissionRunCheckRecord, MissionUnitOfWork, StrategistSnapshot } from "./ports.js";
 import { parseOverride } from "./settings.js";
 import { advanceStaffing, approvedPlan, publishToolFor } from "./staffing.js";
 
@@ -169,6 +169,8 @@ async function gatherFacts(ports: MissionPorts, mission: MissionRecord, settings
         dependsOn: planNodes.has(node.nodeKey) ? nodeBlockerKeys(planNodes.get(node.nodeKey)!) : [],
         verifiesNodeKeys: planNodes.get(node.nodeKey)?.verifiesNodeKeys ?? [],
         reworkRound: node.reworkRound,
+        publish: Boolean(planNodes.get(node.nodeKey)?.publish),
+        reworkPending: node.reworkPendingRound != null,
       })),
       maxReworkRounds: settings.maxReworkRounds,
       nodesCreated: nodes.length > 0 && nodes.every((node) => node.issueId !== null),
@@ -332,6 +334,7 @@ export async function reconcileMission(uow: MissionUnitOfWork, missionId: string
     if (has("cancel_nodes")) await cancelOpenNodes(tx, locked);
     for (const effect of decision.effects) {
       if (effect.kind === "start_rework") reopened.push(...await startRework(tx, locked, effect, settings.maxReworkRounds, now));
+      if (effect.kind === "reopen_pending") reopened.push(...await reopenPending(tx, locked, effect.nodeKeys, settings.maxReworkRounds));
     }
     if (has("write_report")) {
       await writeReport(tx, locked);
@@ -531,6 +534,19 @@ async function startRework(
     const comment = `The check ${checkName} did not pass, so this work is open again (rework round ${effect.round} of ${maxRounds}).\n\nThe check said:\n\n${quoted}`;
     if (await ports.reopenNodeIssue(mission.companyId, node.issueId, comment)) reopened.push(node.issueId);
   }
+  // M6 decision 6: work that used the covered work goes back too; a task not done yet goes back once it is.
+  const pendingKeys: string[] = [];
+  for (const node of nodes) {
+    if (!node.issueId || !(effect.dependentKeys ?? []).includes(node.nodeKey)) continue;
+    if (node.status === "done") {
+      if (await ports.reopenNodeIssue(mission.companyId, node.issueId, dependentComment(nodes, checkName, effect.nodeKeys, effect.round, maxRounds))) {
+        reopened.push(node.issueId);
+      }
+    } else {
+      await ports.setNodeReworkPending(node.id, effect.round, effect.checkNodeKey);
+      pendingKeys.push(node.nodeKey);
+    }
+  }
   await ports.addSystemComment(mission.companyId, check.issueId, `Recheck after rework, round ${effect.round} of ${maxRounds}.`);
   await ports.logActivity({
     companyId: mission.companyId,
@@ -538,9 +554,45 @@ async function startRework(
     action: "mission.rework_started",
     entity: { type: "mission", id: mission.id },
     issueId: mission.rootIssueId,
-    details: { checkNodeKey: effect.checkNodeKey, nodeKeys: effect.nodeKeys, round: effect.round, maxRounds },
+    details: { checkNodeKey: effect.checkNodeKey, nodeKeys: effect.nodeKeys, round: effect.round, maxRounds,
+      dependentKeys: effect.dependentKeys ?? [], pendingKeys },
   });
   return reopened;
+}
+
+/** M6 decision 6: the comment on a dependent sent back, naming the failed check and the covered work that changed. */
+function dependentComment(nodes: MissionNodeState[], checkName: string, coveredKeys: readonly string[], round: number, maxRounds: number): string {
+  const covered = nodes.filter((node) => coveredKeys.includes(node.nodeKey)).map((node) => node.identifier ?? node.title ?? node.nodeKey);
+  return `The check ${checkName} did not pass, so ${covered.join(", ")} is being redone (rework round ${round} of ${maxRounds}). `
+    + "This work used it, so it is open again: check it against the new version once that is done.";
+}
+
+/** M6 decision 6 (S34): sends back the dependents whose rework waited for their task to be done. */
+async function reopenPending(ports: MissionPorts, mission: MissionRecord, nodeKeys: readonly string[], maxRounds: number): Promise<string[]> {
+  const nodes = await ports.listMissionNodes(mission.companyId, mission.id);
+  const reopened: string[] = [];
+  for (const node of nodes) {
+    if (!node.issueId || !nodeKeys.includes(node.nodeKey) || node.reworkPendingRound == null) continue;
+    const check = nodes.find((entry) => entry.nodeKey === node.reworkPendingCheckKey);
+    const checkName = check ? check.identifier ?? check.title ?? check.nodeKey : "a check";
+    const comment = dependentComment(nodes, checkName, check ? (await approvedPlanCovered(ports, mission, check.nodeKey)) : [], node.reworkPendingRound, maxRounds);
+    if (await ports.reopenNodeIssue(mission.companyId, node.issueId, comment)) reopened.push(node.issueId);
+    await ports.setNodeReworkPending(node.id, null, null);
+    await ports.logActivity({
+      companyId: mission.companyId,
+      actor: { type: "system", id: "missions" },
+      action: "mission.rework_reached_dependent",
+      entity: { type: "mission", id: mission.id },
+      issueId: mission.rootIssueId,
+      details: { nodeKey: node.nodeKey, checkNodeKey: node.reworkPendingCheckKey, round: node.reworkPendingRound },
+    });
+  }
+  return reopened;
+}
+
+async function approvedPlanCovered(ports: MissionPorts, mission: MissionRecord, checkNodeKey: string): Promise<string[]> {
+  const plan = await approvedPlan(ports, mission);
+  return plan?.graph.nodes.find((node) => node.key === checkNodeKey)?.verifiesNodeKeys ?? [];
 }
 
 /** Cancels every node task that is still open. Agents stay; they run only when work wakes them. */

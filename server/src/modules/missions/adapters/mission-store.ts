@@ -304,6 +304,10 @@ export function missionStore(db: Client) {
       await db.update(missionNodes).set({ issueId }).where(eq(missionNodes.id, id));
     },
 
+    async setNodeReworkPending(id: string, round: number | null, checkNodeKey: string | null): Promise<void> {
+      await db.update(missionNodes).set({ reworkPendingRound: round, reworkPendingCheckKey: checkNodeKey }).where(eq(missionNodes.id, id));
+    },
+
     async startReworkRound(id: string, round: number, now: Date): Promise<boolean> {
       const rows = await db.update(missionNodes).set({ reworkRound: round, reworkRequestedAt: now })
         .where(and(eq(missionNodes.id, id), eq(missionNodes.reworkRound, round - 1)))

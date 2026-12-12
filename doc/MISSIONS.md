@@ -286,6 +286,16 @@ staffed for rule `F2`, and rule `F3` refuses a revision that keeps its key.
 When every hired role was declined, or no replan is left, the mission stops
 with `role_hire_rejected`, as in M4.
 
+**Rework that reaches later work (M6).** A failed check's rework round
+also sends back every non-verification node that used the covered work,
+directly or through other nodes, once that node started. A done one
+reopens at once with a comment that names the check and the covered work.
+One not done yet is marked (`mission_nodes.rework_pending_round`) and
+reopens when its task reaches `done`, before the mission can complete
+(`mission.rework_reached_dependent`). The mission still stops with
+`rework_used_downstream` when such a node is a publish node that is done:
+the deliverable already left Orqestra.
+
 ## Change requests (M3)
 
 `POST /companies/:id/missions/:id/changes` (`text`, `expectedPhaseVersion`) asks a

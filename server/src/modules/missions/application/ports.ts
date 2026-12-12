@@ -128,6 +128,10 @@ export interface MissionNodeRecord {
   reworkRound: number;
   /** M3: when its latest rework round was requested. */
   reworkRequestedAt: Date | null;
+  /** M6 decision 6: a rework round waiting for this started dependent's task to be done. */
+  reworkPendingRound?: number | null;
+  /** M6: the failed check of that round. */
+  reworkPendingCheckKey?: string | null;
   /** M3: the revision that added (or brought back) this node. */
   addedInRevisionId: string | null;
 }
@@ -528,6 +532,8 @@ export interface MissionPorts {
   verificationFailureNote(companyId: string, issueId: string): Promise<string | null>;
   /** Sets a `done` task back to `todo` with a system comment. False when the task is not `done`. */
   reopenNodeIssue(companyId: string, issueId: string, comment: string): Promise<boolean>;
+  /** M6 decision 6: marks (or, with null, clears) a rework round waiting for a node's task to be done. */
+  setNodeReworkPending(nodeId: string, round: number | null, checkNodeKey: string | null): Promise<void>;
   addSystemComment(companyId: string, issueId: string, body: string): Promise<void>;
   /** Moves a node from round `round - 1` to `round`, requested at `now`. False when another pass already did. */
   startReworkRound(nodeId: string, round: number, now: Date): Promise<boolean>;

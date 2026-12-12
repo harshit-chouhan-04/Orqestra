@@ -253,6 +253,13 @@ export const missionNodes = pgTable(
     reworkRound: integer("rework_round").notNull().default(0),
     /** M3: when the latest rework round was requested; the check failed again only if it started after this. */
     reworkRequestedAt: timestamp("rework_requested_at", { withTimezone: true }),
+    /**
+     * M6 decision 6 (S34): a started dependent of reworked work whose task was
+     * not done yet; it is sent back for this round once its task is done.
+     */
+    reworkPendingRound: integer("rework_pending_round"),
+    /** M6: the failed check of that round, named in the comment. */
+    reworkPendingCheckKey: text("rework_pending_check_key"),
     /** M3: a revision removed this node; its task was cancelled and the mission no longer follows it. */
     retiredAt: timestamp("retired_at", { withTimezone: true }),
     /** M3: the plan revision that added (or brought back) this node; part of its task's idempotency key. */
