@@ -78,16 +78,19 @@ function TopBar() {
   const { user } = useWorkspace();
   const signOut = useSignOut();
   return (
-    <header className="flex min-h-14 items-center justify-between gap-4">
-      <div className="flex min-w-0 items-center gap-2">
+    <header className="flex min-h-14 items-center justify-between gap-2 sm:gap-4">
+      <div className="flex min-w-0 items-center gap-1 sm:gap-2">
         <NavLink to="/" className="orq-focus orq-display rounded-md text-lg font-semibold text-orq-ink">Orqestra</NavLink>
         <WorkspaceSwitcher />
       </div>
-      <div className="flex min-w-0 items-center gap-2">
+      {/* On a phone the controls on the right keep their size; the workspace name gives way. */}
+      <div className="flex shrink-0 items-center gap-1 sm:gap-2">
         <CreditBalance />
         <span className="hidden truncate text-sm text-orq-ink-muted sm:block">{user.name || user.email}</span>
-        <Button variant="ghost" className="min-h-11" onClick={() => signOut.mutate()} disabled={signOut.isPending}>
-          <LogOut aria-hidden="true" />Sign out
+        <Button variant="ghost" className="min-h-11 min-w-11 px-2 sm:px-3" onClick={() => signOut.mutate()} disabled={signOut.isPending}>
+          <LogOut aria-hidden="true" />
+          {/* Icon only on a phone; the name stays for screen readers. */}
+          <span className="sr-only sm:not-sr-only">Sign out</span>
         </Button>
       </div>
     </header>
