@@ -26,6 +26,16 @@ export interface ModelCandidate {
   pricePerMillionCents: number | null;
   /** M2: the existing agent this model was seen on; a hire copies its credential bindings. */
   sourceAgentId?: string;
+  /** M5: a shared AI connection open to every agent; a hire binds it in place of copied keys. */
+  connection?: ModelConnection;
+}
+
+export interface ModelConnection {
+  connectionId: string;
+  grantId: string;
+  provider: string;
+  method: "subscription" | "api_key";
+  name: string;
 }
 
 export type ModelResolution =
@@ -69,5 +79,6 @@ export function resolveModelForRole(
     || left.adapterType.localeCompare(right.adapterType)
     || left.model.localeCompare(right.model));
   const best = sorted[0]!;
-  return { resolved: { adapterType: best.adapterType, model: best.model, spendingClass: best.spendingClass }, reason: null };
+  const connection = best.connection ? { connectionId: best.connection.connectionId, name: best.connection.name, provider: best.connection.provider } : undefined;
+  return { resolved: { adapterType: best.adapterType, model: best.model, spendingClass: best.spendingClass, ...(connection ? { connection } : {}) }, reason: null };
 }

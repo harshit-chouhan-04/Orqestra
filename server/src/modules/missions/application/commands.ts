@@ -188,6 +188,8 @@ export function resumeMission(uow: MissionUnitOfWork, input: CommandInput & { pl
       throw new MissionError("conflict", "mission_resume_via_credits",
         "This mission resumes on its own once the workspace has credits again");
     }
+    // M5 decision 2: the person looked at the billing and goes on; the agent's later runs no longer pause the mission.
+    if (mission.stopCode === "run_billing_unexpected") await tx.acceptRunChecks(mission.id, input.now);
     const patch: MissionPatch = { phase: target, stopCode: null, resumePhase: null, ...clearedStep };
     if (input.planningBudgetCents !== undefined && input.planningBudgetCents !== mission.planningBudgetCents) {
       if (!input.canManageBudgets) throw new MissionError("forbidden", "mission_budget_permission", "Changing the planning budget needs budget permission");

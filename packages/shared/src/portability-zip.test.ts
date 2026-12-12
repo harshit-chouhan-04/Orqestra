@@ -1,6 +1,7 @@
 import { deflateRawSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
 import {
+  createStoredZipArchive,
   isBlobStorePath,
   readZipArchive,
 } from "./portability-zip.js";
@@ -332,3 +333,23 @@ describe("readZipArchive", () => {
     await expect(readZipArchive(corrupted)).rejects.toThrow(/CRC-32/i);
   });
 });
+
+describe("createStoredZipArchive", () => {
+  it("round-trips text and binary entries through the reader", async () => {
+    const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0, 255]);
+    const zip = createStoredZipArchive([
+      { path: "launch/site.md", bytes: new TextEncoder().encode("# Site — ünïcode") },
+      { path: "launch/files/hero.png", bytes: png },
+    ]);
+    const read = await readZipArchive(zip);
+    expect(read.rootPath).toBe("launch");
+    expect(read.files["site.md"]).toBe("# Site — ünïcode");
+    expect(read.files["files/hero.png"]).toMatchObject({ encoding: "base64", data: Buffer.from(png).toString("base64") });
+  });
+
+  it("refuses a duplicate path", () => {
+    expect(() => createStoredZipArchive([{ path: "a.md", bytes: new Uint8Array() }, { path: "a.md", bytes: new Uint8Array() }]))
+      .toThrow("Invalid or duplicate zip path: a.md");
+  });
+});
+

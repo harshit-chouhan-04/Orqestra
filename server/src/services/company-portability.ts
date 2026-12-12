@@ -124,11 +124,8 @@ import {
 import { managedAgentProfileService } from "./managed-agent-profiles.js";
 import { CEO_HIRING_DENIAL_KEY, ceoHiringDenial } from "../lib/agent-permissions.js";
 import { remoteAgentProfileService } from "./remote-agent-profiles.js";
-import { MISSION_NODE_ORIGIN_KIND, MISSION_ROOT_ORIGIN_KIND, MISSION_STEP_ORIGIN_KIND } from "@paperclipai/shared";
-
-function isMissionIssueOriginKind(originKind: string | null | undefined): boolean {
-  return originKind === MISSION_ROOT_ORIGIN_KIND || originKind === MISSION_STEP_ORIGIN_KIND || originKind === MISSION_NODE_ORIGIN_KIND;
-}
+import { MISSION_ROOT_ORIGIN_KIND, portableMissionSchema, type PortableMission } from "@paperclipai/shared";
+import { exportMissionHistory, importMissionHistory } from "../modules/missions/index.js";
 
 const EXPORT_READ_CONCURRENCY = 8;
 const EXPORT_ISSUE_READ_CONCURRENCY = 2;
@@ -213,8 +210,9 @@ const DEFAULT_COLLISION_STRATEGY: CompanyPortabilityCollisionStrategy = "rename"
 // their schemaVersion in the .paperclip.yaml extension at 6; undeclared
 // bundles are read as 5, the last unstamped shape. 7 adds preserved task
 // timestamps and parent links; 5/6 bundles still import, with those fields
-// falling back to import-time defaults.
-const BUNDLE_SCHEMA_VERSION = 7;
+// falling back to import-time defaults. 8 (M5) exports mission tasks and adds
+// a missions section, imported as history.
+const BUNDLE_SCHEMA_VERSION = 8;
 const UNSTAMPED_BUNDLE_SCHEMA_VERSION = 5;
 const DEFAULT_IMPORTED_LABEL_COLOR = "#6366f1";
 // Blob entries are content-addressed by sha256; the store itself is
@@ -3156,6 +3154,21 @@ function buildManifestFromPackageFiles(
   const paperclipProjects = isPlainRecord(paperclipExtension.projects) ? paperclipExtension.projects : {};
   const paperclipTasks = isPlainRecord(paperclipExtension.tasks) ? paperclipExtension.tasks : {};
   const paperclipRoutines = isPlainRecord(paperclipExtension.routines) ? paperclipExtension.routines : {};
+  // M5 decision 15: missions travel as history; an unreadable entry is dropped with a warning.
+  const paperclipMissions: PortableMission[] = [];
+  const missionWarnings: string[] = [];
+  (Array.isArray(paperclipExtension.missions) ? paperclipExtension.missions : []).forEach((entry, index) => {
+    const missionPath = isPlainRecord(entry) ? asString(entry.path) : null;
+    const text = missionPath ? readPortableTextFile(normalizedFiles, normalizePortablePath(missionPath)) : null;
+    let body: unknown = null;
+    try { body = text ? JSON.parse(text) : null; } catch { body = null; }
+    const parsed = portableMissionSchema.safeParse(body);
+    if (parsed.success) paperclipMissions.push(parsed.data);
+    else {
+      const issue = parsed.error.issues[0];
+      missionWarnings.push(`Mission ${index + 1} in the package is not readable and was skipped${issue ? ` (${issue.path.join(".") || "entry"}: ${issue.message})` : ""}.`);
+    }
+  });
   const companyName =
     asString(companyFrontmatter.name)
     ?? opts?.sourceLabel?.companyName
@@ -3236,10 +3249,11 @@ function buildManifestFromPackageFiles(
     skills: [],
     projects: [],
     issues: [],
+    ...(paperclipMissions.length > 0 ? { missions: paperclipMissions } : {}),
     envInputs: [],
   };
 
-  const warnings: string[] = [];
+  const warnings: string[] = [...missionWarnings];
   if (manifest.company?.logoPath && !normalizedFiles[manifest.company.logoPath]) {
     warnings.push(`Referenced company logo file is missing from package: ${manifest.company.logoPath}`);
   }
@@ -3515,8 +3529,8 @@ function buildManifestFromPackageFiles(
 
   if (bundleSchemaVersion < BUNDLE_SCHEMA_VERSION && manifest.issues.length > 0) {
     const predated = bundleSchemaVersion < 6
-      ? "label, blocker, document, work product, monitor, attachment, embedded image, task timestamp, and parent link transfer"
-      : "task timestamp and parent link transfer";
+      ? "label, blocker, document, work product, monitor, attachment, embedded image, task timestamp, parent link, and mission transfer"
+      : bundleSchemaVersion < 7 ? "task timestamp, parent link, and mission transfer" : "mission transfer";
     warnings.push(`This package declares schemaVersion ${bundleSchemaVersion} and predates ${predated}; that task data imports only if the bundle carries it.`);
   }
 
@@ -4102,15 +4116,9 @@ export function companyPortabilityService(db: Db, storage?: StorageService) {
 
     const selectedProjectRows = Array.from(selectedProjects.values())
       .sort((left, right) => left.name.localeCompare(right.name));
-    // Mission root and step tasks are bound to mission rows that are not exported.
-    const missionIssueCount = Array.from(selectedIssues.values())
-      .filter((issue) => issue != null && isMissionIssueOriginKind(issue.originKind)).length;
-    if (missionIssueCount > 0) {
-      warnings.push(`Skipped ${missionIssueCount} mission task${missionIssueCount === 1 ? "" : "s"} from export.`);
-    }
+    // M5 decision 15: mission tasks export as tasks; the missions section binds them to their mission.
     const selectedIssueRows = Array.from(selectedIssues.values())
       .filter((issue): issue is NonNullable<typeof issue> => issue != null)
-      .filter((issue) => !isMissionIssueOriginKind(issue.originKind))
       .sort((left, right) => (left.identifier ?? left.title).localeCompare(right.identifier ?? right.title));
     const selectedRoutineSummaries = Array.from(selectedRoutines.values())
       .sort((left, right) => left.title.localeCompare(right.title));
@@ -4768,6 +4776,16 @@ export function companyPortabilityService(db: Db, storage?: StorageService) {
     const paperclipRoutines = Object.fromEntries(
       Object.entries(paperclipRoutinesOut).filter(([, value]) => isPlainRecord(value) && Object.keys(value).length > 0),
     );
+    // M5 decision 15: the missions whose root task is in the export, by slug.
+    const exportedMissions = selectedIssueRows.some((issue) => issue.originKind === MISSION_ROOT_ORIGIN_KIND)
+      ? await exportMissionHistory(db, companyId, {
+        rootIssueIds: selectedIssueRows.filter((issue) => issue.originKind === MISSION_ROOT_ORIGIN_KIND).map((issue) => issue.id),
+        taskSlugByIssueId,
+        agentSlugById: idToSlug,
+        projectSlugById,
+      })
+      : [];
+    for (const mission of exportedMissions) files[`missions/${mission.slug}.json`] = `${JSON.stringify(mission, null, 2)}\n`;
     files[paperclipExtensionPath] = buildYamlFile(
       {
         schema: "paperclip/v1",
@@ -4788,6 +4806,10 @@ export function companyPortabilityService(db: Db, storage?: StorageService) {
         projects: Object.keys(paperclipProjects).length > 0 ? paperclipProjects : undefined,
         tasks: Object.keys(paperclipTasks).length > 0 ? paperclipTasks : undefined,
         routines: Object.keys(paperclipRoutines).length > 0 ? paperclipRoutines : undefined,
+        // Each mission is a JSON file, so nulls and empty lists survive; the section indexes them.
+        missions: exportedMissions.length > 0
+          ? exportedMissions.map((mission) => ({ slug: mission.slug, title: mission.title, path: `missions/${mission.slug}.json` }))
+          : undefined,
       },
       { preserveEmptyStrings: true },
     );
@@ -6583,6 +6605,16 @@ export function companyPortabilityService(db: Db, storage?: StorageService) {
               .onConflictDoNothing();
             });
           }
+        }
+
+        // M5 decision 17: missions arrive as history, bound to the tasks, agents and projects just imported.
+        if (sourceManifest.missions?.length) {
+          const missionResult = await importMissionHistory(db, targetCompany.id, sourceManifest.missions, {
+            taskIdBySlug: importedIssueIdBySlug,
+            agentIdBySlug: new Map([...existingSlugToAgentId, ...importedSlugToAgentId]),
+            projectIdBySlug: importedSlugToProjectId,
+          }, actorUserId ?? null, new Date());
+          warnings.push(...missionResult.warnings);
         }
 
         if (unarmedMonitorCount > 0) {

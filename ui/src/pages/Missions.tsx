@@ -10,7 +10,13 @@ import type {
   MissionSummary,
   MissionView,
 } from "@paperclipai/shared";
-import { MISSION_PROMPT_MAX_LENGTH, suggestedRevisionBudgetCents } from "@paperclipai/shared";
+import {
+  MISSION_PROMPT_MAX_LENGTH,
+  missionDeliverableOutputHref,
+  missionDeliverablesDownloadPath,
+  missionModelSourceLabel,
+  suggestedRevisionBudgetCents,
+} from "@paperclipai/shared";
 import { missionsApi } from "../api/missions";
 import { projectsApi } from "../api/projects";
 import { ApiError } from "../api/client";
@@ -113,6 +119,8 @@ const STOP_COPY: Record<MissionStopCode, string> = {
   rework_limit_reached: "A verifier still did not accept the work after the allowed rework rounds. Review its task, then retry.",
   rework_used_downstream: "A verifier rejected work that later tasks already used. Review those tasks, then retry.",
   replan_limit: "Tasks started while a revision waited, and the mission used its plan revisions. Retry to revise the plan once more.",
+  run_billing_unexpected: "A run was billed differently from the class the approved estimate predicted. Check the agent's credentials, then resume to accept its billing.",
+  imported: "Imported from another company while it was running. It is history now; start a follow-up round to continue the work.",
 };
 
 const ROLE_STATUS_LABEL: Record<MissionRoleStaffingStatus, string> = {
@@ -277,6 +285,72 @@ export function Missions() {
         </>
       )}
     </div>
+  );
+}
+
+/** M5 decision 13: confirmations a step asked for, such as a publish, each linked to its task to answer. */
+export function PendingConfirmationsSection({ confirmations }: { confirmations: MissionView["pendingConfirmations"] }) {
+  if (!confirmations.length) return null;
+  return (
+    <Section title="Waiting for your OK">
+      <ul className="space-y-1 text-sm">
+        {confirmations.map((confirmation) => (
+          <li key={confirmation.interactionId}>
+            {confirmation.prompt ?? "A step asks you to confirm it."}{" "}
+            <Link to={issueUrl({ id: confirmation.issueId })} className="underline underline-offset-4">
+              Answer on {confirmation.nodeKey ? `step ${confirmation.nodeKey}` : "the task"}
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </Section>
+  );
+}
+
+/** M5 decision 10: each deliverable and the outputs its tasks linked, with the results download. */
+export function DeliverablesSection({ mission }: { mission: Pick<MissionView, "companyId" | "id" | "deliverables"> }) {
+  if (!mission.deliverables?.length) return null;
+  const anyOutput = mission.deliverables.some((deliverable) => deliverable.outputs.length);
+  return (
+    <Section title="Deliverables">
+      <ul className="space-y-2 text-sm">
+        {mission.deliverables.map((deliverable) => (
+          <li key={deliverable.key}>
+            <span className="font-medium">{deliverable.title}</span>
+            <span className="text-muted-foreground"> · {deliverable.kind}{deliverable.required ? "" : ", optional"}</span>
+            {deliverable.outputs.length ? (
+              <ul className="ml-4 list-disc">
+                {deliverable.outputs.map((output) => {
+                  const href = missionDeliverableOutputHref(output);
+                  const label = output.type === "document" ? `${output.title ?? output.key} (document ${output.key})` : `${output.title} (${output.type})`;
+                  return (
+                    <li key={output.type === "document" ? `${output.issueId}:${output.key}` : output.workProductId}>
+                      {href ? <a className="underline" href={href}>{label}</a> : label}
+                    </li>
+                  );
+                })}
+              </ul>
+            ) : <p className="ml-4 text-muted-foreground">Not produced yet.</p>}
+          </li>
+        ))}
+      </ul>
+      {anyOutput ? <a className="text-sm underline" href={missionDeliverablesDownloadPath(mission)} download>Download all deliverables (.zip)</a> : null}
+    </Section>
+  );
+}
+
+/** M5: which agent's run paused the mission, and how its billing differed from the estimate. */
+export function BillingMismatchLine({ mismatch }: { mismatch: NonNullable<MissionView["billingMismatch"]> }) {
+  const billed = [
+    mismatch.observed.pricedMeteredEvents ? "priced API usage" : null,
+    mismatch.observed.unpricedMeteredEvents ? "unpriced API usage" : null,
+    mismatch.observed.subscriptionEvents ? "subscription usage" : null,
+  ].filter(Boolean).join(" and ");
+  return (
+    <p className="text-sm text-muted-foreground">
+      {mismatch.roleKey ? `Role ${mismatch.roleKey}` : "The Strategist"} was approved as {SPENDING_CLASS_LABEL[mismatch.expectedClass]}, but
+      {" "}run <span className="font-mono">{mismatch.runId.slice(0, 8)}</span> recorded {billed || "no usage"}.
+    </p>
   );
 }
 
@@ -686,9 +760,14 @@ export function MissionDetail() {
         </Section>
       ) : null}
 
+      <PendingConfirmationsSection confirmations={mission.pendingConfirmations} />
+
+      <DeliverablesSection mission={mission} />
+
       {mission.stop ? (
         <Section title="Why it stopped">
           <p className="text-sm">{STOP_COPY[mission.stop.code] ?? mission.stop.code}</p>
+          {mission.billingMismatch ? <BillingMismatchLine mismatch={mission.billingMismatch} /> : null}
         </Section>
       ) : null}
 
@@ -725,7 +804,9 @@ export function MissionDetail() {
               <li key={role.roleKey} className="flex items-center justify-between gap-3">
                 <span className="truncate">{role.title}</span>
                 <span className="font-mono text-xs text-muted-foreground">
-                  {role.staffing === "hire" ? "new hire" : "existing agent"} · {role.resolvedModel?.model ?? role.unresolvedReason ?? "no model"}
+                  {role.staffing === "hire" ? "new hire" : "existing agent"} · {role.resolvedModel
+                    ? `${role.resolvedModel.model} on ${missionModelSourceLabel(role.resolvedModel)}`
+                    : role.unresolvedReason ?? "no model"}
                 </span>
               </li>
             ))}

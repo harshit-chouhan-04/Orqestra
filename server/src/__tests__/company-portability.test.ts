@@ -126,6 +126,9 @@ const remoteAgentProfileSvc = {
   requireQualified: vi.fn(),
 };
 
+const missionHistory = vi.hoisted(() => ({ exportMissionHistory: vi.fn(async () => [] as unknown[]), importMissionHistory: vi.fn() }));
+vi.mock("../modules/missions/index.js", () => missionHistory);
+
 vi.mock("../services/companies.js", () => ({
   companyService: () => companySvc,
 }));
@@ -1288,7 +1291,7 @@ describe("company portability", () => {
     });
   });
 
-  it("skips mission root and step tasks from export with a warning", async () => {
+  it("exports mission tasks as tasks and asks the missions module for their missions (M5)", async () => {
     const portability = companyPortabilityService({} as any);
     const task = (id: string, title: string, originKind: string) => ({
       id, identifier: id.toUpperCase(), title, description: null, projectId: null, projectWorkspaceId: null, parentId: null,
@@ -1305,8 +1308,9 @@ describe("company portability", () => {
       include: { company: true, agents: false, projects: false, issues: true, skills: false },
     });
 
-    expect(exported.manifest.issues.map((issue) => issue.title)).toEqual(["Write launch task"]);
-    expect(exported.warnings).toContain("Skipped 2 mission tasks from export.");
+    expect(exported.manifest.issues.map((issue) => issue.title).sort()).toEqual(["Mission: launch page", "Write launch task", "Write the mission brief"]);
+    expect(exported.warnings.some((warning) => /mission task/.test(warning))).toBe(false);
+    expect(missionHistory.exportMissionHistory).toHaveBeenCalledWith(expect.anything(), "company-1", expect.objectContaining({ rootIssueIds: ["pap-2"] }));
   });
 
   it("prefetches task export records with bounded concurrency", async () => {
@@ -4001,8 +4005,8 @@ describe("company portability", () => {
     expect(extension).not.toContain("labelIds");
     expect(extension).not.toContain("label-a");
     // Fresh exports declare the current bundle shape end-to-end.
-    expect(extension).toContain("schemaVersion: 7");
-    expect(exported.manifest.schemaVersion).toBe(7);
+    expect(extension).toContain("schemaVersion: 8");
+    expect(exported.manifest.schemaVersion).toBe(8);
     expect(exported.manifest.labels).toEqual([
       { name: "bug", color: "#ff0000" },
       { name: "urgent", color: "#00ff00" },
@@ -4532,7 +4536,7 @@ describe("company portability", () => {
     });
 
     const extension = asTextFile(exported.files[".paperclip.yaml"]);
-    expect(extension).toContain("schemaVersion: 7");
+    expect(extension).toContain("schemaVersion: 8");
     expect(extension).toContain('parent: "pap-1"');
     expect(extension).toContain('createdAt: "2026-01-01T00:00:00.000Z"');
     expect(exported.warnings).toContain(
@@ -5289,7 +5293,7 @@ describe("company portability", () => {
   it("imports unstamped v5 packages with an info warning about task data they predate", async () => {
     const portability = companyPortabilityService({} as any);
     const v5Warning =
-      "This package declares schemaVersion 5 and predates label, blocker, document, work product, monitor, attachment, embedded image, task timestamp, and parent link transfer; that task data imports only if the bundle carries it.";
+      "This package declares schemaVersion 5 and predates label, blocker, document, work product, monitor, attachment, embedded image, task timestamp, parent link, and mission transfer; that task data imports only if the bundle carries it.";
 
     companySvc.create.mockResolvedValue({ id: "company-imported", name: "Legacy Import" });
     accessSvc.ensureMembership.mockResolvedValue(undefined);
@@ -5379,7 +5383,7 @@ describe("company portability", () => {
     const portability = companyPortabilityService({} as any);
 
     await expect(portability.importBundle({
-      source: { type: "inline", rootPath: "future-package", files: legacyPackageFiles(["schemaVersion: 8"]) },
+      source: { type: "inline", rootPath: "future-package", files: legacyPackageFiles(["schemaVersion: 9"]) },
       include: { company: true, agents: false, projects: false, issues: true },
       target: { mode: "new_company", newCompanyName: "Future Import" },
       agents: "all",

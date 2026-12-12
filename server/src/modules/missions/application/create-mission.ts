@@ -164,11 +164,15 @@ export async function createMission(
   });
 }
 
-/** M3 decision 14: a follow-up needs a completed parent in the same company with no other open follow-up. */
+/**
+ * M3 decision 14: a follow-up needs a completed parent in the same company with
+ * no other open follow-up. M5 decision 17: a mission imported while it ran
+ * (cancelled, `imported`) continues only this way, so it may be followed up too.
+ */
 async function requireFollowableParent(ports: MissionPorts, companyId: string, parentId: string): Promise<MissionRecord> {
   const parent = await ports.getMission(companyId, parentId);
   if (!parent) throw new MissionError("not_found", "mission_parent_not_found", "The mission to follow up was not found");
-  if (parent.phase !== "completed") {
+  if (parent.phase !== "completed" && !(parent.phase === "cancelled" && parent.stopCode === "imported")) {
     throw new MissionError("conflict", "mission_parent_not_completed", "Only a completed mission can get a follow-up round", { phase: parent.phase });
   }
   const open = (await ports.followUps(companyId, parentId)).find((round) => !isMissionTerminalPhase(round.phase));

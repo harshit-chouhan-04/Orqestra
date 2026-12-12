@@ -1,6 +1,7 @@
 import type {
   MissionAttachmentContext,
   MissionNodeKind,
+  MissionPendingConfirmation,
   MissionPhase,
   MissionRoleStaffingStatus,
   MissionSettingsOverride,
@@ -9,7 +10,9 @@ import type {
   MissionValidationIssue,
 } from "@paperclipai/shared";
 import type { TokenPricer } from "../domain/estimator.js";
-import type { ModelCandidate } from "../domain/model-resolver.js";
+import type { ModelCandidate, ModelConnection } from "../domain/model-resolver.js";
+import type { ObservedRunBilling } from "../domain/spending-class.js";
+import type { FoundOutputs } from "../domain/deliverables.js";
 import type { StrategistAgentFacts, StrategistBudgetFacts, StrategistProvisioningState } from "../domain/strategist-guards.js";
 import type { MissionListState, MissionSettings } from "@paperclipai/shared";
 
@@ -147,6 +150,10 @@ export interface MissionHireInput {
   model: string;
   /** The agent the model was seen on; its credential bindings are copied. */
   sourceAgentId: string | null;
+  /** M5: the shared AI connection the role resolved to; the hire binds it and copies no key. */
+  connection: ModelConnection | null;
+  /** M5 decision 20: catalog skill ids to attach to the hire. */
+  skills: readonly string[];
   expectedSpendingClass: MissionSpendingClass;
   instructions: string;
   settings: MissionSettings;
@@ -241,6 +248,17 @@ export interface CapabilitySnapshot {
   takenAt: string;
   agents: CapabilityAgent[];
   models: ModelCandidate[];
+  /** M5 decision 12: write tools of enabled Apps connections; absent in snapshots taken before M5. */
+  publishTools?: PublishTool[];
+  /** M5 decision 20: catalog skills a role may name. */
+  catalogSkills?: Array<{ id: string; name: string; description: string }>;
+}
+
+export interface PublishTool {
+  connectionId: string;
+  connectionName: string;
+  toolName: string;
+  title: string | null;
 }
 
 export interface IssueDraft {
@@ -303,12 +321,34 @@ export interface MissionDigestFacts {
   roles: ReadonlyArray<{ status: string }>;
   /** Live (not retired) nodes, with their task's title and status when the task exists. */
   nodes: ReadonlyArray<{ title: string; issueId: string | null; status: string | null }>;
+  /** M5: pending confirmations on the mission's node tasks. */
+  pendingConfirmations: number;
 }
 
 /**
  * Everything the mission use cases need from the database and the rest of the
  * server. Bound either to the root database or to one transaction.
  */
+/** M5: a settled run on a mission task that the billing check has not read yet. */
+export interface UncheckedRun {
+  runId: string;
+  agentId: string;
+  observed: ObservedRunBilling;
+  /** The class the agent's current configuration predicts, for agents with no approved class (the Strategist). */
+  agentSpendingClass: MissionSpendingClass | null;
+}
+
+/** M5: a run the billing check read. */
+export interface MissionRunCheckRecord {
+  runId: string;
+  agentId: string;
+  expectedClass: MissionSpendingClass | null;
+  observed: ObservedRunBilling;
+  contradicts: boolean;
+  acceptedAt: Date | null;
+  checkedAt: Date;
+}
+
 export interface MissionPorts {
   // Mission rows.
   insertMission(values: NewMission): Promise<MissionRecord>;
@@ -368,6 +408,21 @@ export interface MissionPorts {
    * any task whose origin is in the tree, recursively.
    */
   missionSpend(mission: MissionSpendScope, strategistAgentId: string | null): Promise<PlanningSpend>;
+  /**
+   * M5 decision 1: settled runs (accounting done, no late receipt pending) on
+   * the mission's root, step and node tasks that no check has read, oldest first.
+   */
+  uncheckedRuns(mission: Pick<MissionRecord, "id" | "companyId" | "rootIssueId">, limit: number): Promise<UncheckedRun[]>;
+  /** M5: record runs as checked; a run already recorded is left as it is. */
+  recordRunChecks(companyId: string, missionId: string, rows: Array<Omit<MissionRunCheckRecord, "acceptedAt" | "checkedAt">>, now: Date): Promise<void>;
+  /** M5 decision 2: a person resumed; every open contradiction of the mission is accepted. */
+  acceptRunChecks(missionId: string, now: Date): Promise<void>;
+  /** M5: agents of the mission whose billing contradiction a person accepted. */
+  acceptedBillingAgents(missionId: string): Promise<string[]>;
+  /** M5: the newest contradiction no person accepted yet, or null. */
+  openBillingMismatch(missionId: string): Promise<MissionRunCheckRecord | null>;
+  /** M5 decision 13: pending confirmations on the missions' node tasks, oldest first. */
+  pendingConfirmations(companyId: string, missionIds: readonly string[]): Promise<Array<MissionPendingConfirmation & { missionId: string }>>;
   /** M4 decision 12: the files on a task, oldest first. */
   issueAttachments(companyId: string, issueId: string): Promise<MissionAttachmentContext[]>;
   /** M4: the project's lifetime hard stop amount, or null when it has none. */
@@ -387,6 +442,15 @@ export interface MissionPorts {
   rootDocumentBody(companyId: string, issueId: string, key: "report"): Promise<string | null>;
   /** The documents on each issue (key and title only). */
   issueDocuments(companyId: string, issueIds: string[]): Promise<Map<string, Array<{ key: string; title: string | null }>>>;
+  /**
+   * M5 decision 9: documents keyed by, and work products naming, one of `keys`
+   * on the tasks; document bodies only when asked.
+   */
+  deliverableOutputs(companyId: string, issueIds: string[], keys: string[], options?: { bodies?: boolean }): Promise<FoundOutputs>;
+  /** M5: the mission node a task belongs to, if any. */
+  missionNodeOfIssue(companyId: string, issueId: string): Promise<{ missionId: string; nodeKey: string } | null>;
+  /** M5 decision 11: where the attachments' bytes are stored. */
+  attachmentObjects(companyId: string, attachmentIds: string[]): Promise<Map<string, { companyId: string; objectKey: string }>>;
   setIssueStatus(companyId: string, id: string, status: "done" | "cancelled"): Promise<void>;
   wakeAssignee(companyId: string, issueId: string): Promise<void>;
   stepRunFacts(companyId: string, issueId: string, since: Date): Promise<StepRunFacts>;
@@ -400,6 +464,8 @@ export interface MissionPorts {
   // Strategist and runs.
   strategist(companyId: string, approvalId: string | null): Promise<StrategistSnapshot>;
   applyStrategistGuards(companyId: string, agentId: string, settings: MissionSettings): Promise<boolean>;
+  /** M5 decisions 19-20: installs the catalog skills and adds them to the agent's skills; true when it changed the agent. */
+  ensureAgentSkills(companyId: string, agentId: string, catalogSkillIds: readonly string[]): Promise<boolean>;
   provisionStrategist(companyId: string, settings: MissionSettings, requestedByUserId: string | null): Promise<{ agentId: string | null; approvalId: string | null }>;
   /** The issue a live (queued or running) run of `agentId` is working on, or null. */
   liveRunIssue(companyId: string, agentId: string, runId: string): Promise<string | null>;

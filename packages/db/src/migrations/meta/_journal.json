@@ -3774,6 +3774,20 @@
       "when": 1797053864428,
       "tag": "0540_misty_blacklash",
       "breakpoints": true
+    },
+    {
+      "idx": 541,
+      "version": "7",
+      "when": 1797063541083,
+      "tag": "0541_brainy_richard_fisk",
+      "breakpoints": true
+    },
+    {
+      "idx": 542,
+      "version": "7",
+      "when": 1797068184192,
+      "tag": "0542_clammy_tomorrow_man",
+      "breakpoints": true
     }
   ]
 }

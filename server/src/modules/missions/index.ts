@@ -13,7 +13,10 @@ import { reconcileMission } from "./application/reconcile.js";
 import { missionSettingsView, updateMissionSettings } from "./application/settings.js";
 import { missionListPage, missionView } from "./application/views.js";
 
+import { deliverableKeyRefusal, deliverablesArchive } from "./application/deliverables.js";
 export { MissionError } from "./application/ports.js";
+// M5 decisions 15-18: company portability reads and writes missions through these.
+export { exportMissionHistory, importMissionHistory } from "./adapters/portability.js";
 export type { MissionErrorKind } from "./application/ports.js";
 export type { StepActor } from "./application/proposals.js";
 
@@ -71,6 +74,12 @@ export function createMissions(db: Db) {
     submitPlan: (actor: StepActor, missionId: string, body: { stepSequence: number; workforce: unknown; graph: unknown; narrativeMarkdown?: string }) =>
       submitPlanProposal(uow, actor, missionId, body, now()),
     reconcile: (missionId: string) => reconcileMission(uow, missionId, now()),
+    /** M5 decision 9: why a task may not link an output to `key`, or null. */
+    deliverableKeyRefusal: (companyId: string, issueId: string, key: string) => deliverableKeyRefusal(uow.root, companyId, issueId, key),
+    /** M5 decision 11: the results download's entries. */
+    async deliverablesArchive(companyId: string, missionId: string) {
+      return deliverablesArchive(uow.root, await requireMission(companyId, missionId), now());
+    },
     registerWorker: (coordinator: ReturnType<typeof createDeliveryWorkCoordinator>, canRun: () => boolean) =>
       registerMissionWork(coordinator, uow, canRun),
   };

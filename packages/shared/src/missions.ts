@@ -58,6 +58,8 @@ export const MISSION_DATA_FENCE = "mission-data";
 
 /** The built-in agent key of the missions planner. */
 export const MISSION_STRATEGIST_BUILT_IN_KEY = "strategist";
+/** M5 decision 19: the catalog skill that holds the Strategist's step protocol. */
+export const MISSION_PLANNING_SKILL_ID = "paperclipai:bundled:paperclip-operations:mission-planning";
 
 /**
  * Built-in agents that stay hidden until their experimental flag is on (an
@@ -122,6 +124,10 @@ export const MISSION_STOP_CODES = [
   "replan_limit",
   // M4: an attached mission spent its own execution budget; the shared project's stop still has room.
   "mission_budget_reached",
+  // M5: a run was billed in a way its approved spending class did not predict.
+  "run_billing_unexpected",
+  // M5 decision 17: the mission came from a company bundle while it was still running; it is history.
+  "imported",
 ] as const;
 export type MissionStopCode = (typeof MISSION_STOP_CODES)[number];
 
@@ -249,6 +255,8 @@ export const missionRoleSchema = z.object({
   requiresTools: z.array(z.enum(MISSION_TOOL_REQUIREMENTS)).max(5).default([]),
   reportsToRoleKey: missionKeySchema.nullable(),
   staffing: missionRoleStaffingSchema,
+  /** M5 decision 20: catalog skill ids the hire gets attached (from the snapshot's `catalogSkills`). */
+  skills: z.array(z.string().trim().min(1).max(200)).max(5).default([]),
 }).strict();
 export type MissionRole = z.infer<typeof missionRoleSchema>;
 
@@ -262,7 +270,7 @@ export type MissionWorkforceProposal = z.infer<typeof missionWorkforceProposalSc
 // Task graph
 // ---------------------------------------------------------------------------
 
-export const MISSION_NODE_KINDS = ["production", "verification", "coordination"] as const;
+export const MISSION_NODE_KINDS = ["production", "verification", "coordination", "publish"] as const;
 export type MissionNodeKind = (typeof MISSION_NODE_KINDS)[number];
 export const MISSION_EFFORT_SIZES = ["XS", "S", "M", "L", "XL"] as const;
 export type MissionEffortSize = (typeof MISSION_EFFORT_SIZES)[number];
@@ -279,6 +287,15 @@ export const missionGraphNodeSchema = z.object({
   verifiesNodeKeys: z.array(missionKeySchema).max(10).default([]),
   acceptanceCriteriaKeys: z.array(missionKeySchema).max(10).default([]),
   effort: z.enum(MISSION_EFFORT_SIZES),
+  /**
+   * M5 decision 12: a publish node sends one deliverable through a write tool
+   * of an Apps connection. A person confirms each call (decision 13).
+   */
+  publish: z.object({
+    connectionId: z.string().uuid(),
+    toolName: shortText(200),
+    deliverableKey: missionKeySchema,
+  }).strict().optional(),
 }).strict();
 export type MissionGraphNode = z.infer<typeof missionGraphNodeSchema>;
 
@@ -455,6 +472,43 @@ export const missionBriefProposalSchema = z.object({
   brief: z.unknown(),
 }).strict();
 
+/**
+ * M5 decisions 15-18: a mission in a company bundle, as history. Agents, tasks,
+ * projects and earlier rounds are named by the bundle's slugs; approvals,
+ * interactions, runs and budget policies are not carried.
+ */
+export const portableMissionSchema = z.object({
+  slug: z.string().min(1).max(200),
+  title: z.string().min(1).max(500),
+  prompt: z.string().max(100_000),
+  constraints: z.array(z.string()).max(100).default([]),
+  phase: z.enum(MISSION_PHASES),
+  stopCode: z.string().max(100).nullable().default(null),
+  round: z.number().int().min(1).default(1),
+  parentSlug: z.string().max(200).nullable().default(null),
+  goalTitle: z.string().max(500).nullable().default(null),
+  projectSlug: z.string().max(200).nullable(),
+  rootTaskSlug: z.string().min(1).max(200),
+  planningBudgetCents: z.number().int().min(0),
+  executionBudgetCents: z.number().int().min(0).nullable().default(null),
+  settings: z.record(z.string(), z.unknown()).default({}),
+  estimate: z.record(z.string(), z.unknown()).nullable().default(null),
+  brief: missionBriefSchema.nullable().default(null),
+  plan: z.object({
+    workforce: missionWorkforceProposalSchema,
+    graph: missionGraphSchema,
+    narrativeMarkdown: z.string().max(20_000).default(""),
+  }).nullable().default(null),
+  roles: z.array(z.object({ roleKey: missionKeySchema, mode: z.string().max(50), agentSlug: z.string().max(200).nullable() })).max(50).default([]),
+  nodes: z.array(z.object({
+    nodeKey: missionKeySchema, kind: z.string().max(50), roleKey: missionKeySchema, position: z.number().int().min(0),
+    taskSlug: z.string().max(200).nullable(), retired: z.boolean().default(false),
+  })).max(200).default([]),
+  createdAt: z.string().datetime(),
+  launchedAt: z.string().datetime().nullable().default(null),
+});
+export type PortableMission = z.infer<typeof portableMissionSchema>;
+
 export const missionPlanProposalSchema = z.object({
   stepSequence: z.number().int().min(1),
   workforce: z.unknown(),
@@ -544,6 +598,8 @@ export interface MissionResolvedModel {
   adapterType: string;
   model: string;
   spendingClass: MissionSpendingClass;
+  /** M5: the company AI connection the role runs on; absent when it runs on a server key. */
+  connection?: { connectionId: string; name: string; provider: string } | null;
 }
 
 export interface MissionPlanRoleView {
@@ -604,6 +660,18 @@ export interface MissionDigest {
   steps: { total: number; withTask: number; done: number; active: number; blocked: number; activeTitle: string | null };
   /** Planning plus work spend, as an exact decimal string of cents. */
   spentCents: string;
+  /** M5: confirmations a person owes on the mission's tasks, such as a publish. */
+  pendingConfirmations: number;
+}
+
+/** M5 decision 13 (S24): a confirmation an agent asked for on one of the mission's tasks. */
+export interface MissionPendingConfirmation {
+  interactionId: string;
+  issueId: string;
+  /** The plan node of the task, or null for the root or a step task. */
+  nodeKey: string | null;
+  prompt: string | null;
+  createdAt: string;
 }
 
 /** M4 decision 15: list filters. Active is every unfinished phase. */
@@ -738,6 +806,43 @@ export interface MissionView extends MissionSummary {
   revision: MissionRevisionView | null;
   /** M4: planning waits for files until this time (ISO), or null. */
   inputsHeldUntil: string | null;
+  /** M5: the run whose billing paused the mission, while a person has not resumed it. */
+  billingMismatch: MissionBillingMismatch | null;
+  /** M5: confirmations a person owes on the mission's tasks, oldest first. */
+  pendingConfirmations: MissionPendingConfirmation[];
+  /** M5: each deliverable of the brief and the outputs its producing tasks linked; null before launch. */
+  deliverables: MissionDeliverableView[] | null;
+}
+
+export type MissionDeliverableKind = (typeof MISSION_DELIVERABLE_KINDS)[number];
+
+/**
+ * M5 decision 9: an output a producing task linked to a deliverable: a document
+ * whose key is the deliverable key, or a work product whose metadata names it
+ * (a file when it names an attachment, otherwise a link).
+ */
+export type MissionDeliverableOutput =
+  | { type: "document"; issueId: string; key: string; title: string | null }
+  | { type: "link"; issueId: string; workProductId: string; title: string; url: string | null }
+  | { type: "file"; issueId: string; workProductId: string; title: string; attachmentId: string; filename: string | null; contentType: string | null };
+
+export interface MissionDeliverableView {
+  key: string;
+  title: string;
+  kind: MissionDeliverableKind;
+  required: boolean;
+  outputs: MissionDeliverableOutput[];
+}
+
+/** M5: what a run's cost events showed, against the class its estimate approved. */
+export interface MissionBillingMismatch {
+  runId: string;
+  agentId: string;
+  /** The mission role the agent fills, or null for the Strategist. */
+  roleKey: string | null;
+  expectedClass: MissionSpendingClass;
+  observed: { unpricedMeteredEvents: number; pricedMeteredEvents: number; subscriptionEvents: number };
+  checkedAt: string;
 }
 
 export interface MissionContext {
@@ -806,6 +911,23 @@ export interface MissionRevisionContext {
  * current budget plus the revision's extra estimate (high bound), when known.
  * The budget is a total for the mission, spend so far included.
  */
+/** M5 decision 11: the API path of a mission's results download. */
+export function missionDeliverablesDownloadPath(mission: Pick<MissionView, "companyId" | "id">): string {
+  return `/api/companies/${mission.companyId}/missions/${mission.id}/deliverables.zip`;
+}
+
+/** M5: where a deliverable output opens: a link's URL, a file's download, or null for a document. */
+export function missionDeliverableOutputHref(output: MissionDeliverableOutput): string | null {
+  if (output.type === "link") return output.url;
+  if (output.type === "file") return `/api/attachments/${output.attachmentId}/content?download=true`;
+  return null;
+}
+
+/** M5 decision 8: where a role's model runs, as the board reads it. */
+export function missionModelSourceLabel(resolved: Pick<MissionResolvedModel, "connection">): string {
+  return resolved.connection ? `your ${resolved.connection.name} connection` : "server key";
+}
+
 export function suggestedRevisionBudgetCents(mission: Pick<MissionView, "execution" | "revision">): number {
   const current = mission.execution?.budgetCents ?? 0;
   const extra = mission.revision?.extraCents?.highCents ?? 0;

@@ -18,7 +18,8 @@ const EFFORT_TOKENS: Record<MissionEffortSize, { input: number; output: number }
   L: { input: 700_000, output: 50_000 },
   XL: { input: 1_500_000, output: 100_000 },
 };
-const KIND_FACTOR: Record<MissionNodeKind, number> = { production: 1, verification: 0.6, coordination: 0.4 };
+// A publish node reads one deliverable and makes one tool call.
+const KIND_FACTOR: Record<MissionNodeKind, number> = { production: 1, verification: 0.6, coordination: 0.4, publish: 0.3 };
 /** Review rounds and retries: a node rarely finishes in one run. */
 const RUN_MULTIPLIER = 1.5;
 const CONTINGENCY = 1.2;

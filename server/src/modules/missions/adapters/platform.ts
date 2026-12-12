@@ -9,24 +9,38 @@ import {
   documents,
   heartbeatRuns,
   issueAttachments,
+  issueThreadInteractions,
+  issueWorkProducts,
   issueComments,
   issueDocuments,
   issueRelations,
   issues,
   creditLedgerEntries,
+  connectionGrants,
+  costEvents,
   missionNodes,
   missionRoles as missionRoleRows,
+  missionRunChecks,
   projects,
+  toolCatalogEntries,
+  toolConnectionInstalls,
+  toolConnections,
   type Db,
 } from "@paperclipai/db";
 import {
+  aiConnectionMetadataSchema,
   isAgentUsingPlatformInference,
+  MISSION_NODE_ORIGIN_KIND,
+  MISSION_PLANNING_SKILL_ID,
+  MISSION_STEP_ORIGIN_KIND,
   MISSION_STRATEGIST_BUILT_IN_KEY,
   type MissionSettings,
+  type MissionSpendingClass,
   type MissionSettingsOverride,
   TEAM_HIRE_APPROVAL_TYPE,
 } from "@paperclipai/shared";
-import { resolveClaudeModel } from "@paperclipai/adapter-claude-local";
+import { DEFAULT_CLAUDE_LOCAL_MODEL, resolveClaudeModel } from "@paperclipai/adapter-claude-local";
+import type { ModelConnection } from "../domain/model-resolver.js";
 import { goalService } from "../../../services/goals.js";
 import { projectService } from "../../../services/projects.js";
 import { issueService } from "../../../services/issues.js";
@@ -35,6 +49,9 @@ import { issueThreadInteractionService } from "../../../services/issue-thread-in
 import { approvalService } from "../../../services/approvals.js";
 import { builtInAgentService } from "../../../services/built-in-agents.js";
 import { agentService } from "../../../services/agents.js";
+import { companySkillService } from "../../../services/company-skills.js";
+import { readPaperclipSkillSyncPreference, writePaperclipSkillSyncPreference } from "@paperclipai/adapter-utils/server-utils";
+import { catalogSkills, getCatalogSkill } from "@paperclipai/skills-catalog";
 import { budgetService, budgetServiceInTransaction } from "../../../services/budgets.js";
 import { computeObservedSpend, computeObservedSpends } from "../../../services/budget-exposure.js";
 import { heartbeatService } from "../../../services/heartbeat.js";
@@ -85,12 +102,58 @@ function effectiveModel(adapterType: string, adapterConfig: Record<string, unkno
   return typeof adapterConfig.model === "string" && adapterConfig.model.trim() ? adapterConfig.model.trim() : null;
 }
 
+/** M5: the method of the shared AI connection an agent is bound to, if any. */
+function boundConnectionMethod(runtimeConfig: unknown): "subscription" | "api_key" | null {
+  const binding = (runtimeConfig as { aiConnection?: { mode?: unknown; method?: unknown } } | null)?.aiConnection;
+  if (binding?.mode !== "shared") return null;
+  return binding.method === "api_key" || binding.method === "subscription" ? binding.method : null;
+}
+
 function spendingClassOf(adapterType: string, adapterConfig: Record<string, unknown>, runtimeConfig: unknown) {
   const model = effectiveModel(adapterType, adapterConfig);
   return predictSpendingClass({
-    adapterType, adapterConfig: { ...adapterConfig, model }, connectionMethod: null,
+    adapterType, adapterConfig: { ...adapterConfig, model }, connectionMethod: boundConnectionMethod(runtimeConfig),
     platformKey: isAgentUsingPlatformInference(runtimeConfig),
   }, isModelPriced);
+}
+
+/** M5 decision 5: the harness each AI connection provider runs on, and its default model. */
+const CONNECTION_HARNESS: Record<string, { adapterType: string; defaultModel: string; pricedProvider: "anthropic" }> = {
+  anthropic: { adapterType: "claude_local", defaultModel: DEFAULT_CLAUDE_LOCAL_MODEL, pricedProvider: "anthropic" },
+};
+
+/**
+ * M5 decision 5 (amended by S22): the company's shared AI connections that a
+ * new agent may use. A connection qualifies only when it is installed for the
+ * whole company, its grant is the organization's and active, and it is healthy;
+ * a connection that lists agents refuses an agent hired after it.
+ */
+async function openSharedAiConnections(db: Pick<Db, "select">, companyId: string): Promise<Array<ModelConnection & { adapterType: string; defaultModel: string; pricedProvider: "anthropic" }>> {
+  const rows = await db.select({ connection: toolConnections, grant: connectionGrants }).from(toolConnections)
+    .innerJoin(connectionGrants, and(eq(connectionGrants.companyId, toolConnections.companyId), eq(connectionGrants.connectionId, toolConnections.id)))
+    .innerJoin(toolConnectionInstalls, and(
+      eq(toolConnectionInstalls.connectionId, toolConnections.id),
+      eq(toolConnectionInstalls.targetType, "company"),
+      eq(toolConnectionInstalls.targetId, companyId),
+    ))
+    .where(and(
+      eq(toolConnections.companyId, companyId),
+      eq(toolConnections.connectionPurpose, "ai"),
+      eq(toolConnections.enabled, true),
+      eq(toolConnections.status, "active"),
+      eq(toolConnections.healthStatus, "ok"),
+      eq(connectionGrants.kind, "organization"),
+      eq(connectionGrants.status, "active"),
+    ))
+    .orderBy(toolConnections.createdAt, toolConnections.id);
+  return rows.flatMap(({ connection, grant }) => {
+    const metadata = aiConnectionMetadataSchema.safeParse((connection.config as Record<string, unknown>).ai);
+    // A routed connection runs another provider's protocol; M5 offers direct providers only.
+    if (!metadata.success || metadata.data.routing) return [];
+    const harness = CONNECTION_HARNESS[metadata.data.provider];
+    if (!harness) return [];
+    return [{ connectionId: connection.id, grantId: grant.id, provider: metadata.data.provider, method: metadata.data.method, name: connection.name, ...harness }];
+  });
 }
 
 function provisioningState(status: string): StrategistProvisioningState {
@@ -177,13 +240,60 @@ function bindPorts(db: Db, publications: ActivityPublication[] | undefined): Mis
     insertDraft: ({ now, ...values }) => store.insertDraft({ ...values, createdAt: now, updatedAt: now }),
     updateDraft: (companyId, userId, draftId, patch) => store.updateDraft(companyId, userId, draftId, patch),
     deleteDraft: (companyId, userId, draftId) => store.deleteDraft(companyId, userId, draftId),
+    async uncheckedRuns(mission, limit) {
+      // The mission's own tasks: the root, and the step and node tasks it created.
+      const missionTasks = db.select({ id: sql<string>`${issues.id}::text` }).from(issues).where(and(
+        eq(issues.companyId, mission.companyId),
+        or(eq(issues.id, mission.rootIssueId), and(eq(issues.originId, mission.id), inArray(issues.originKind, [MISSION_STEP_ORIGIN_KIND, MISSION_NODE_ORIGIN_KIND]))),
+      ));
+      const metered = sql`${costEvents.billingType} = 'metered_api'`;
+      const rows = await db.select({
+        runId: heartbeatRuns.id,
+        agentId: heartbeatRuns.agentId,
+        adapterType: agents.adapterType,
+        adapterConfig: agents.adapterConfig,
+        runtimeConfig: agents.runtimeConfig,
+        unpriced: sql<number>`count(${costEvents.id}) filter (where ${metered} and ${costEvents.costStatus} = 'unpriced')::int`,
+        priced: sql<number>`count(${costEvents.id}) filter (where ${metered} and ${costEvents.costStatus} <> 'unpriced')::int`,
+        subscription: sql<number>`count(${costEvents.id}) filter (where ${costEvents.billingType} like 'subscription%')::int`,
+      }).from(heartbeatRuns)
+        .innerJoin(agents, and(eq(agents.id, heartbeatRuns.agentId), eq(agents.companyId, heartbeatRuns.companyId)))
+        .leftJoin(costEvents, and(eq(costEvents.heartbeatRunId, heartbeatRuns.id), eq(costEvents.companyId, heartbeatRuns.companyId)))
+        .where(and(
+          eq(heartbeatRuns.companyId, mission.companyId),
+          // Settled: accounting wrote the run's cost, and no late receipt is still owed.
+          sql`${heartbeatRuns.costAccountedAt} is not null`,
+          sql`${heartbeatRuns.usageJson}->>'accountingLateReceiptPending' is distinct from 'true'`,
+          sql`coalesce(${heartbeatRuns.contextSnapshot}->>'issueId', ${heartbeatRuns.issueId}::text) in (${missionTasks})`,
+          sql`not exists (select 1 from ${missionRunChecks} where ${missionRunChecks.missionId} = ${mission.id} and ${missionRunChecks.runId} = ${heartbeatRuns.id})`,
+        ))
+        .groupBy(heartbeatRuns.id, agents.id)
+        .orderBy(heartbeatRuns.costAccountedAt, heartbeatRuns.id)
+        .limit(limit);
+      return rows.map((row) => ({
+        runId: row.runId,
+        agentId: row.agentId,
+        observed: { unpricedMeteredEvents: row.unpriced, pricedMeteredEvents: row.priced, subscriptionEvents: row.subscription },
+        agentSpendingClass: spendingClassOf(row.adapterType, (row.adapterConfig ?? {}) as Record<string, unknown>, row.runtimeConfig),
+      }));
+    },
+    recordRunChecks: (companyId, missionId, rows, now) => store.insertRunChecks(rows.map((row) => ({ ...row, companyId, missionId, checkedAt: now }))),
+    acceptRunChecks: (missionId, now) => store.acceptRunChecks(missionId, now),
+    acceptedBillingAgents: (missionId) => store.acceptedBillingAgents(missionId),
+    async openBillingMismatch(missionId) {
+      const row = await store.openBillingMismatch(missionId);
+      return row ? {
+        runId: row.runId, agentId: row.agentId, expectedClass: row.expectedClass as MissionSpendingClass | null,
+        observed: row.observed, contradicts: row.contradicts, acceptedAt: row.acceptedAt, checkedAt: row.checkedAt,
+      } : null;
+    },
     async missionDigestFacts(companyId, page) {
       const facts = new Map<string, MissionDigestFacts>();
       if (!page.length) return facts;
       const missionIds = page.map((mission) => mission.id);
       const projectIds = [...new Set(page.map((mission) => mission.projectId))];
       // Four reads for the whole page, whatever its size (M4 decision 13).
-      const [nodeRows, roleRows, spends, pausedRows] = await Promise.all([
+      const [nodeRows, roleRows, spends, pausedRows, confirmationRows] = await Promise.all([
         db.select({ missionId: missionNodes.missionId, nodeKey: missionNodes.nodeKey, issueId: missionNodes.issueId, title: issues.title, status: issues.status })
           .from(missionNodes)
           .leftJoin(issues, and(eq(issues.id, missionNodes.issueId), eq(issues.companyId, missionNodes.companyId)))
@@ -196,6 +306,7 @@ function bindPorts(db: Db, publications: ActivityPublication[] | undefined): Mis
         }) as never)),
         db.select({ id: projects.id }).from(projects).where(and(
           eq(projects.companyId, companyId), inArray(projects.id, projectIds), eq(projects.pauseReason, "budget"), sql`${projects.pausedAt} is not null`)),
+        pendingConfirmationRows(db, companyId, missionIds),
       ]);
       const spentByProject = new Map(projectIds.map((projectId, index) => [projectId, String(spends[index]!.totalExact)]));
       // M4 decision 7: an attached mission counts its own task tree; one more read for all of them.
@@ -210,10 +321,12 @@ function bindPorts(db: Db, publications: ActivityPublication[] | undefined): Mis
           roles: roleRows.filter((row) => row.missionId === mission.id),
           nodes: nodeRows.filter((row) => row.missionId === mission.id)
             .map((row) => ({ title: row.title ?? row.nodeKey, issueId: row.issueId, status: row.status })),
+          pendingConfirmations: confirmationRows.filter((row) => row.missionId === mission.id).length,
         });
       }
       return facts;
     },
+    pendingConfirmations: (companyId, missionIds) => pendingConfirmationRows(db, companyId, missionIds),
     countActiveMissions: (companyId) => store.countActive(companyId),
     followUps: (companyId, parentMissionId) => store.followUps(companyId, parentMissionId) as never,
     compareAndSet: (id, expectedVersion, patch, now) => store.compareAndSet(id, expectedVersion, patch, now),
@@ -346,6 +459,50 @@ function bindPorts(db: Db, publications: ActivityPublication[] | undefined): Mis
       for (const row of rows) result.set(row.issueId, [...(result.get(row.issueId) ?? []), { key: row.key, title: row.title }]);
       return result;
     },
+    async deliverableOutputs(companyId, issueIds, keys, options) {
+      if (!issueIds.length || !keys.length) return { documents: [], workProducts: [] };
+      const documentRows = await db.select({
+        issueId: issueDocuments.issueId, key: issueDocuments.key, title: documents.title,
+        body: options?.bodies ? documents.latestBody : sql<string | null>`null`,
+      }).from(issueDocuments).innerJoin(documents, eq(documents.id, issueDocuments.documentId))
+        .where(and(eq(issueDocuments.companyId, companyId), inArray(issueDocuments.issueId, issueIds), inArray(issueDocuments.key, keys)))
+        .orderBy(issueDocuments.issueId, issueDocuments.key);
+      const deliverableKey = sql<string>`${issueWorkProducts.metadata} ->> 'deliverableKey'`;
+      const productRows = await db.select({
+        issueId: issueWorkProducts.issueId, id: issueWorkProducts.id, title: issueWorkProducts.title, url: issueWorkProducts.url, deliverableKey,
+        attachmentId: issueAttachments.id, filename: assets.originalFilename, contentType: assets.contentType,
+      }).from(issueWorkProducts)
+        // A file is linked through an attachment of the same task (S23).
+        .leftJoin(issueAttachments, and(
+          sql`${issueAttachments.id}::text = ${issueWorkProducts.metadata} ->> 'attachmentId'`,
+          eq(issueAttachments.issueId, issueWorkProducts.issueId),
+          eq(issueAttachments.companyId, issueWorkProducts.companyId),
+        ))
+        .leftJoin(assets, eq(assets.id, issueAttachments.assetId))
+        .where(and(eq(issueWorkProducts.companyId, companyId), inArray(issueWorkProducts.issueId, issueIds), inArray(deliverableKey, keys)))
+        .orderBy(issueWorkProducts.createdAt, issueWorkProducts.id);
+      return {
+        documents: documentRows.map((row) => ({ issueId: row.issueId, key: row.key, title: row.title, ...(row.body !== null ? { body: row.body } : {}) })),
+        workProducts: productRows.map((row) => ({
+          issueId: row.issueId, id: row.id, title: row.title, url: row.url, deliverableKey: row.deliverableKey,
+          attachment: row.attachmentId ? { id: row.attachmentId, filename: row.filename, contentType: row.contentType } : null,
+        })),
+      };
+    },
+    async missionNodeOfIssue(companyId, issueId) {
+      const [row] = await db.select({ missionId: missionNodes.missionId, nodeKey: missionNodes.nodeKey }).from(missionNodes)
+        .where(and(eq(missionNodes.companyId, companyId), eq(missionNodes.issueId, issueId))).limit(1);
+      return row ?? null;
+    },
+    async attachmentObjects(companyId, attachmentIds) {
+      const result = new Map<string, { companyId: string; objectKey: string }>();
+      if (!attachmentIds.length) return result;
+      const rows = await db.select({ id: issueAttachments.id, objectKey: assets.objectKey }).from(issueAttachments)
+        .innerJoin(assets, eq(assets.id, issueAttachments.assetId))
+        .where(and(eq(issueAttachments.companyId, companyId), inArray(issueAttachments.id, attachmentIds)));
+      for (const row of rows) result.set(row.id, { companyId, objectKey: row.objectKey });
+      return result;
+    },
     async setIssueStatus(companyId, id, status) {
       await issueService(db).update(id, { status, companyGuard: companyId } as never, db);
     },
@@ -456,6 +613,17 @@ function bindPorts(db: Db, publications: ActivityPublication[] | undefined): Mis
     },
 
     strategist,
+    async ensureAgentSkills(companyId, agentId, catalogIds) {
+      const [agent] = await db.select().from(agents).where(and(eq(agents.companyId, companyId), eq(agents.id, agentId)));
+      if (!agent || agent.status === "terminated") return false;
+      const result = await withCatalogSkills(db, companyId, (agent.adapterConfig ?? {}) as Record<string, unknown>, catalogIds);
+      if (!result.changed) return false;
+      const updated = await agentService(db).update(agent.id, { adapterConfig: result.adapterConfig } as never, {
+        expectedConfigurationRevision: agentConfigurationRevision(agent as never),
+        recordRevision: { source: "missions" },
+      } as never).catch(() => null);
+      return updated !== null;
+    },
     async applyStrategistGuards(companyId, agentId, settings: MissionSettings) {
       const [agent] = await db.select().from(agents).where(and(eq(agents.companyId, companyId), eq(agents.id, agentId)));
       if (!agent || agent.status === "terminated") return false;
@@ -520,7 +688,45 @@ function bindPorts(db: Db, publications: ActivityPublication[] | undefined): Mis
           pricePerMillionCents: provider ? priceSyntheticUsage(provider, agent.model, { inputTokens: 800_000, outputTokens: 200_000 }) : null,
         });
       }
-      return { takenAt: now.toISOString(), agents: capabilityAgents, models: [...models.values()] };
+      // M5 decision 7: a shared connection is preferred over a copied key for
+      // the same model: the board sees it and can revoke it. It offers the
+      // models agents of its harness already use, or the harness's default.
+      for (const connection of await openSharedAiConnections(db, companyId)) {
+        const { adapterType, defaultModel, pricedProvider, ...binding } = connection;
+        const seen = [...models.values()].filter((candidate) => candidate.adapterType === adapterType);
+        const modelIds = seen.length ? [...new Set(seen.map((candidate) => candidate.model))] : [defaultModel];
+        for (const model of modelIds) {
+          const key = `${adapterType}:${model}`;
+          if (models.get(key)?.connection) continue;
+          const spendingClass = predictSpendingClass({ adapterType, adapterConfig: { model }, connectionMethod: binding.method }, isModelPriced);
+          models.set(key, {
+            adapterType, model, available: true, providerReady: true, toolUse: true, coding: true, catalogTier: null, spendingClass,
+            ...(models.get(key)?.sourceAgentId ? { sourceAgentId: models.get(key)!.sourceAgentId } : {}),
+            pricePerMillionCents: priceSyntheticUsage(pricedProvider, model, { inputTokens: 800_000, outputTokens: 200_000 }),
+            connection: binding,
+          });
+        }
+      }
+      // M5 decision 12: the write tools a publish node may call, on enabled, healthy Apps connections.
+      const publishTools = await db.select({
+        connectionId: toolConnections.id, connectionName: toolConnections.name, toolName: toolCatalogEntries.toolName, title: toolCatalogEntries.title,
+      }).from(toolCatalogEntries)
+        .innerJoin(toolConnections, and(eq(toolConnections.id, toolCatalogEntries.connectionId), eq(toolConnections.companyId, toolCatalogEntries.companyId)))
+        .where(and(
+          eq(toolCatalogEntries.companyId, companyId),
+          eq(toolCatalogEntries.status, "active"),
+          eq(toolCatalogEntries.isWrite, true),
+          eq(toolConnections.connectionPurpose, "tool"),
+          eq(toolConnections.enabled, true),
+          eq(toolConnections.status, "active"),
+        ))
+        .orderBy(toolConnections.name, toolCatalogEntries.toolName)
+        .limit(200);
+      // M5 decision 20: catalog skills a role may name, for the Strategist to choose from.
+      const roleSkills = catalogSkills
+        .filter((skill) => skill.compatibility === "compatible" && skill.id !== MISSION_PLANNING_SKILL_ID)
+        .map((skill) => ({ id: skill.id, name: skill.name, description: skill.description }));
+      return { takenAt: now.toISOString(), agents: capabilityAgents, models: [...models.values()], publishTools, catalogSkills: roleSkills };
     },
     pricer: priceResolvedModel,
 
@@ -730,23 +936,32 @@ function bindPorts(db: Db, publications: ActivityPublication[] | undefined): Mis
  * predicted again from the final configuration and must match the estimate.
  */
 async function hireMissionAgent(db: Db, input: MissionHireInput): Promise<MissionHireResult> {
-  const [source] = input.sourceAgentId
+  const [found] = input.sourceAgentId
     ? await db.select().from(agents).where(and(eq(agents.companyId, input.companyId), eq(agents.id, input.sourceAgentId)))
     : [];
-  if (!source || source.status === "terminated" || source.adapterType !== input.adapterType) {
-    return { ok: false, code: "role_model_unset", detail: "The agent the model was seen on is gone or changed its adapter" };
+  const source = found && found.status !== "terminated" && found.adapterType === input.adapterType ? found : null;
+  let base: { adapterType: string; lifecycleState: string; status: string; id: string; adapterConfig: Record<string, unknown>; runtimeConfig: Record<string, unknown> };
+  if (input.connection) {
+    // M5 decision 6: bind the shared connection; no key is copied. It must still be open to every agent.
+    const open = (await openSharedAiConnections(db, input.companyId))
+      .find((entry) => entry.connectionId === input.connection!.connectionId && entry.grantId === input.connection!.grantId);
+    if (!open) return { ok: false, code: "role_model_unset", detail: "The AI connection is gone or no longer open to every agent" };
+    base = { adapterType: input.adapterType, lifecycleState: "ready", status: "idle", id: "", adapterConfig: { model: input.model },
+      runtimeConfig: { aiConnection: { provider: open.provider, method: open.method, mode: "shared", connectionId: open.connectionId, grantId: open.grantId } } };
+  } else {
+    if (!source) return { ok: false, code: "role_model_unset", detail: "The agent the model was seen on is gone or changed its adapter" };
+    const credentials = copyCredentialEnv(((source.adapterConfig ?? {}) as Record<string, unknown>).env);
+    if (!credentials.ok) {
+      return { ok: false, code: "role_spending_class_changed",
+        detail: `The source agent's ${credentials.key} is ${credentials.reason === "user_secret" ? "a person's own secret" : "an inline key"} and is never copied` };
+    }
+    // A source agent on Orqestra's key passes the key on: the hire runs through
+    // the same platform proxy, never with a copied credential.
+    const platformKey = isAgentUsingPlatformInference(source.runtimeConfig);
+    base = { adapterType: input.adapterType, lifecycleState: "ready", status: "idle", id: "", adapterConfig: {
+      model: input.model, ...(Object.keys(credentials.env).length ? { env: credentials.env } : {}),
+    }, runtimeConfig: platformKey ? { platformInference: true } : {} };
   }
-  const credentials = copyCredentialEnv(((source.adapterConfig ?? {}) as Record<string, unknown>).env);
-  if (!credentials.ok) {
-    return { ok: false, code: "role_spending_class_changed",
-      detail: `The source agent's ${credentials.key} is ${credentials.reason === "user_secret" ? "a person's own secret" : "an inline key"} and is never copied` };
-  }
-  // A source agent on Orqestra's key passes the key on: the hire runs through
-  // the same platform proxy, never with a copied credential.
-  const platformKey = isAgentUsingPlatformInference(source.runtimeConfig);
-  const base = { adapterType: input.adapterType, lifecycleState: "ready", status: "idle", id: "", adapterConfig: {
-    model: input.model, ...(Object.keys(credentials.env).length ? { env: credentials.env } : {}),
-  }, runtimeConfig: platformKey ? { platformInference: true } : {} };
   const { patch } = guardPatch(base as never, input.settings);
   const predicted = spendingClassOf(input.adapterType, patch.adapterConfig, patch.runtimeConfig);
   if (predicted !== input.expectedSpendingClass) {
@@ -757,7 +972,7 @@ async function hireMissionAgent(db: Db, input: MissionHireInput): Promise<Missio
   try {
     selected = await resolveNewAgentRunnerForCompany(db, input.companyId, {
       adapterType: input.adapterType, adapterConfig: patch.adapterConfig, runner: "legacy",
-      defaultEnvironmentId: source.defaultEnvironmentId,
+      defaultEnvironmentId: source?.defaultEnvironmentId ?? null,
     }) as typeof selected;
   } catch (error) {
     return { ok: false, code: "role_hire_failed", detail: error instanceof Error ? error.message : "The runner cannot run this harness" };
@@ -776,7 +991,7 @@ async function hireMissionAgent(db: Db, input: MissionHireInput): Promise<Missio
       // The hire path resolves the runner again; keep the harness the class check approved.
       runner: "legacy",
       runtimeConfig: patch.runtimeConfig,
-      defaultEnvironmentId: source.defaultEnvironmentId,
+      defaultEnvironmentId: source?.defaultEnvironmentId ?? null,
       status: pending ? "pending_approval" : "idle",
       metadata: { missionId: input.missionId, missionRoleKey: input.roleKey },
       permissions: {},
@@ -787,7 +1002,9 @@ async function hireMissionAgent(db: Db, input: MissionHireInput): Promise<Missio
     const bundle = await agentInstructionsService(db).materializeManagedBundle(created as never, { "AGENTS.md": input.instructions }, {
       entryFile: "AGENTS.md", replaceExisting: false,
     } as never) as { adapterConfig: Record<string, unknown> };
-    await agentService(db).update(created.id, { adapterConfig: bundle.adapterConfig } as never, {
+    // M5 decision 20: the role's catalog skills, attached as a skill edit would.
+    const withSkills = await withCatalogSkills(db, input.companyId, bundle.adapterConfig, input.skills ?? []);
+    await agentService(db).update(created.id, { adapterConfig: withSkills.adapterConfig } as never, {
       allowPendingApprovalConfigUpdate: true, recordRevision: { source: "missions" },
     } as never);
     // M4: a pending hire waits for the one team approval staffing asks for once every role is hired.
@@ -795,6 +1012,27 @@ async function hireMissionAgent(db: Db, input: MissionHireInput): Promise<Missio
   } catch (error) {
     return { ok: false, code: "role_hire_failed", detail: error instanceof Error ? error.message : "The hire failed" };
   }
+}
+
+/**
+ * M5 decisions 19-20: installs each catalog skill into the company (a no-op when
+ * it is there) and adds it to the agent's desired skills, as a skill edit does.
+ * A skill that cannot be installed is left out and reported.
+ */
+async function withCatalogSkills(db: Db, companyId: string, adapterConfig: Record<string, unknown>, catalogIds: readonly string[]) {
+  const entries = [...readPaperclipSkillSyncPreference(adapterConfig).desiredSkillEntries];
+  const unavailable: string[] = [];
+  let changed = false;
+  for (const catalogId of catalogIds) {
+    const catalogSkill = getCatalogSkill(catalogId);
+    if (!catalogSkill) { unavailable.push(catalogId); continue; }
+    if (entries.some((entry) => entry.key === catalogSkill.key)) continue;
+    const installed = await companySkillService(db).installFromCatalog(companyId, { catalogSkillId: catalogId }).catch(() => null);
+    if (!installed) { unavailable.push(catalogId); continue; }
+    entries.push({ key: installed.skill.key, versionId: null });
+    changed = true;
+  }
+  return { adapterConfig: changed ? writePaperclipSkillSyncPreference(adapterConfig, entries) : adapterConfig, changed, unavailable };
 }
 
 /** Lifetime spend of the whole project, and whether its hard stop blocks the Strategist. */
@@ -870,4 +1108,26 @@ export function createMissionUnitOfWork(db: Db): MissionUnitOfWork {
       }
     },
   };
+}
+
+/** M5 decision 13 (S24): request_confirmation interactions a person owes on mission node tasks. */
+async function pendingConfirmationRows(db: Db, companyId: string, missionIds: readonly string[]) {
+  if (!missionIds.length) return [];
+  const rows = await db.select({
+    missionId: missionNodes.missionId,
+    nodeKey: missionNodes.nodeKey,
+    interactionId: issueThreadInteractions.id,
+    issueId: issueThreadInteractions.issueId,
+    prompt: sql<string | null>`${issueThreadInteractions.payload}->>'prompt'`,
+    createdAt: issueThreadInteractions.createdAt,
+  }).from(issueThreadInteractions)
+    .innerJoin(missionNodes, and(eq(missionNodes.issueId, issueThreadInteractions.issueId), eq(missionNodes.companyId, issueThreadInteractions.companyId)))
+    .where(and(
+      eq(issueThreadInteractions.companyId, companyId),
+      inArray(missionNodes.missionId, [...missionIds]),
+      eq(issueThreadInteractions.kind, "request_confirmation"),
+      eq(issueThreadInteractions.status, "pending"),
+    ))
+    .orderBy(issueThreadInteractions.createdAt);
+  return rows.map((row) => ({ ...row, createdAt: row.createdAt.toISOString() }));
 }

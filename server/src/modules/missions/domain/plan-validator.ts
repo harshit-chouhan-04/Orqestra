@@ -29,6 +29,10 @@ export interface PlanValidationContext {
   strategistAgentId: string | null;
   /** M3: a revision of a launched mission keeps its frozen nodes and staffed roles. */
   revision?: RevisionRules;
+  /** M5 decision 20: catalog skill ids a role may name. Absent: names are not checked against a catalog. */
+  catalogSkillIds?: ReadonlySet<string>;
+  /** M5: write tools of the company's Apps connections a publish node may call. */
+  publishTools?: ReadonlyArray<{ connectionId: string; toolName: string }>;
 }
 
 export interface MissionGraphStats {
@@ -56,6 +60,7 @@ export function validateMissionPlan(rawWorkforce: unknown, rawGraph: unknown, co
   const issues = [
     ...workforceIssues(workforce, context),
     ...graphIssues(workforce, graph, context.brief),
+    ...publishIssues(graph, context),
     ...(context.revision ? revisionIssues(workforce, graph, context.revision) : []),
   ];
   return issues.length ? { ok: false, issues } : { ok: true, workforce, graph, stats: graphStats(graph) };
@@ -127,6 +132,15 @@ function workforceIssues(workforce: MissionWorkforceProposal, context: PlanValid
     } else if (!context.reusableAgentIds.has(role.staffing.agentId)) {
       issues.push({ code: "W5", path, message: "The agent is not in the capability snapshot or is not eligible" });
     }
+  });
+
+  // W8 (M5 decision 20): a role names catalog skills that exist, each once.
+  roles.forEach((role, index) => {
+    role.skills.forEach((skill, skillIndex) => {
+      const path = `workforce.roles[${index}].skills[${skillIndex}]`;
+      if (role.skills.indexOf(skill) !== skillIndex) issues.push({ code: "W8", path, message: `Skill "${skill}" is listed twice` });
+      else if (context.catalogSkillIds && !context.catalogSkillIds.has(skill)) issues.push({ code: "W8", path, message: `Unknown catalog skill "${skill}"` });
+    });
   });
 
   // W6: one agent is never both a producer-side role and a verifier.
@@ -263,6 +277,43 @@ function graphIssues(workforce: MissionWorkforceProposal, graph: MissionGraph, b
   nodes.forEach((node, index) => {
     if (node.kind === "production" && !node.producesDeliverableKeys.length && !dependedOn.has(node.key)) {
       issues.push({ code: "G15", path: at(index), message: `Production node "${node.key}" produces nothing and nothing depends on it` });
+    }
+  });
+  return issues;
+}
+
+/**
+ * G16 (M5 decision 12): a publish node names an available write tool and a
+ * deliverable that a node before it produces, and produces nothing itself.
+ */
+function publishIssues(graph: MissionGraph, context: PlanValidationContext): MissionValidationIssue[] {
+  const issues: MissionValidationIssue[] = [];
+  const nodes = graph.nodes;
+  const at = (index: number, field: string) => `graph.nodes[${index}].${field}`;
+  const indexByKey = new Map<string, number>();
+  nodes.forEach((node, index) => { if (!indexByKey.has(node.key)) indexByKey.set(node.key, index); });
+  const tools = context.publishTools ?? [];
+  const ancestors = findCycle(nodes, indexByKey) ? null : ancestorSets(nodes, indexByKey);
+  nodes.forEach((node, index) => {
+    if (node.kind !== "publish") {
+      if (node.publish) issues.push({ code: "G16", path: at(index, "publish"), message: "Only publish nodes may publish" });
+      return;
+    }
+    if (!node.publish) {
+      issues.push({ code: "G16", path: at(index, "publish"), message: "A publish node must name its connection, tool and deliverable" });
+      return;
+    }
+    const { connectionId, toolName, deliverableKey } = node.publish;
+    if (node.producesDeliverableKeys.length) {
+      issues.push({ code: "G16", path: at(index, "producesDeliverableKeys"), message: "A publish node sends a deliverable; it produces none" });
+    }
+    if (!tools.some((tool) => tool.connectionId === connectionId && tool.toolName === toolName)) {
+      issues.push({ code: "G16", path: at(index, "publish"), message: `The connection ${connectionId} has no write tool "${toolName}" available to publish with` });
+    }
+    const producers = nodes.filter((entry) => entry.producesDeliverableKeys.includes(deliverableKey)).map((entry) => entry.key);
+    if (ancestors && !producers.some((key) => ancestors[index]!.has(key))) {
+      issues.push({ code: "G16", path: at(index, "publish.deliverableKey"),
+        message: `"${node.key}" must depend (directly or transitively) on a node that produces "${deliverableKey}"` });
     }
   });
   return issues;

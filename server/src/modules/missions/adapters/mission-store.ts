@@ -1,6 +1,6 @@
-import { and, asc, desc, eq, inArray, isNotNull, lte, notInArray, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, isNull, lte, notInArray, sql } from "drizzle-orm";
 import { MISSION_STEPS } from "@paperclipai/shared";
-import { companyMissionSettings, missionDrafts, missionNodes, missionProposals, missionRoles, missions, type Db } from "@paperclipai/db";
+import { companyMissionSettings, missionDrafts, missionNodes, missionProposals, missionRoles, missionRunChecks, missions, type Db } from "@paperclipai/db";
 import { MISSION_TERMINAL_PHASES, type MissionListState } from "@paperclipai/shared";
 
 export type MissionRow = typeof missions.$inferSelect;
@@ -10,7 +10,8 @@ export type MissionProposalRow = typeof missionProposals.$inferSelect;
 export type MissionRoleRow = typeof missionRoles.$inferSelect;
 export type MissionNodeRow = typeof missionNodes.$inferSelect;
 export type MissionDraftRow = typeof missionDrafts.$inferSelect;
-type Client = Pick<Db, "select" | "insert" | "update" | "delete" | "execute">;
+export type MissionRunCheckRow = typeof missionRunChecks.$inferSelect;
+type Client = Pick<Db, "select" | "selectDistinct" | "insert" | "update" | "delete" | "execute">;
 
 const terminal = [...MISSION_TERMINAL_PHASES];
 const stopped = ["cancelled", "failed"];
@@ -123,6 +124,30 @@ export function missionStore(db: Client) {
       return rows.length > 0;
     },
 
+    /** M5: runs the billing check read; a run already recorded is left as it is. */
+    async insertRunChecks(rows: Array<typeof missionRunChecks.$inferInsert>): Promise<void> {
+      if (!rows.length) return;
+      await db.insert(missionRunChecks).values(rows).onConflictDoNothing({ target: [missionRunChecks.missionId, missionRunChecks.runId] });
+    },
+
+    async acceptRunChecks(missionId: string, now: Date): Promise<void> {
+      await db.update(missionRunChecks).set({ acceptedAt: now })
+        .where(and(eq(missionRunChecks.missionId, missionId), eq(missionRunChecks.contradicts, true), isNull(missionRunChecks.acceptedAt)));
+    },
+
+    async acceptedBillingAgents(missionId: string): Promise<string[]> {
+      const rows = await db.selectDistinct({ agentId: missionRunChecks.agentId }).from(missionRunChecks)
+        .where(and(eq(missionRunChecks.missionId, missionId), isNotNull(missionRunChecks.acceptedAt)));
+      return rows.map((row) => row.agentId);
+    },
+
+    async openBillingMismatch(missionId: string): Promise<MissionRunCheckRow | null> {
+      const [row] = await db.select().from(missionRunChecks)
+        .where(and(eq(missionRunChecks.missionId, missionId), eq(missionRunChecks.contradicts, true), isNull(missionRunChecks.acceptedAt)))
+        .orderBy(desc(missionRunChecks.checkedAt)).limit(1);
+      return row ?? null;
+    },
+
     async followUps(companyId: string, parentMissionId: string): Promise<MissionRow[]> {
       return db.select().from(missions)
         .where(and(eq(missions.companyId, companyId), eq(missions.parentMissionId, parentMissionId)))
@@ -178,8 +203,8 @@ export function missionStore(db: Client) {
         .orderBy(asc(missions.updatedAt)).limit(limit);
     },
 
-    /** Records a proposal once per (mission, run, payload); a replay returns the first row. */
-    async insertProposal(values: typeof missionProposals.$inferInsert): Promise<{ row: MissionProposalRow; replayed: boolean }> {
+    /** Records a proposal once per (mission, run, payload); a replay returns the first row. A submitted proposal always has its run. */
+    async insertProposal(values: typeof missionProposals.$inferInsert & { runId: string; agentId: string }): Promise<{ row: MissionProposalRow; replayed: boolean }> {
       const [row] = await db.insert(missionProposals).values(values).onConflictDoNothing().returning();
       if (row) return { row, replayed: false };
       const [existing] = await db.select().from(missionProposals).where(and(

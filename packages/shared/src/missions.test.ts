@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { createMissionSchema, suggestedRevisionBudgetCents, type MissionView } from "./missions.js";
+import {
+  createMissionSchema,
+  missionDeliverableOutputHref,
+  missionDeliverablesDownloadPath,
+  missionModelSourceLabel,
+  suggestedRevisionBudgetCents,
+  type MissionView,
+} from "./missions.js";
 
 const view = (budgetCents: number, extraCents: MissionView["revision"] extends infer R ? R extends { extraCents: infer E } ? E : never : never) => ({
   execution: { budgetCents } as MissionView["execution"],
@@ -24,3 +31,22 @@ describe("createMissionSchema", () => {
     expect(createMissionSchema.safeParse(base).success).toBe(false);
   });
 });
+
+describe("missionModelSourceLabel (M5)", () => {
+  it("names the connection a role runs on, or the server key", () => {
+    expect(missionModelSourceLabel({ connection: { connectionId: "c1", name: "Team Claude", provider: "anthropic" } })).toBe("your Team Claude connection");
+    expect(missionModelSourceLabel({})).toBe("server key");
+    expect(missionModelSourceLabel({ connection: null })).toBe("server key");
+  });
+});
+
+describe("deliverable paths (M5)", () => {
+  it("points at the zip, a file's download and a link's URL", () => {
+    expect(missionDeliverablesDownloadPath({ companyId: "c1", id: "m1" })).toBe("/api/companies/c1/missions/m1/deliverables.zip");
+    expect(missionDeliverableOutputHref({ type: "file", issueId: "i", workProductId: "w", title: "t", attachmentId: "a1", filename: null, contentType: null }))
+      .toBe("/api/attachments/a1/content?download=true");
+    expect(missionDeliverableOutputHref({ type: "link", issueId: "i", workProductId: "w", title: "t", url: "https://x.test" })).toBe("https://x.test");
+    expect(missionDeliverableOutputHref({ type: "document", issueId: "i", key: "k", title: null })).toBeNull();
+  });
+});
+

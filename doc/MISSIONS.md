@@ -17,13 +17,21 @@ there), a request can carry files the Strategist reads, the list shows each
 request's status, progress and spend from one call, and drafts live on the
 server.
 
+M5 connects a mission to the rest of the platform: a role can run on a shared
+AI connection, each run is checked against how its estimate said it would be
+billed, deliverables link to the outputs that fill them and download as one
+zip, a plan can publish a deliverable through an Apps connection after a
+person confirms, missions travel with a company export, and the Strategist and
+hired roles get catalog skills.
+
 Approving a plan spends nothing. Work starts only when the board launches the
 mission with an execution budget. Missions are an experimental feature behind
 `enableMissions` (Instance settings → Experimental). The code and its tests are
 the source of truth; see `doc/plans/2026-12-07-orqestra-missions-m1.md` and
 `doc/plans/2026-12-08-orqestra-missions-m2.md` and
 `doc/plans/2026-12-08-orqestra-missions-m3.md` and
-`doc/plans/2026-12-11-orqestra-missions-m4.md` for the decisions behind it.
+`doc/plans/2026-12-11-orqestra-missions-m4.md` and
+`doc/plans/2026-12-12-orqestra-missions-m5.md` for the decisions behind it.
 
 ## Where it lives
 
@@ -124,6 +132,34 @@ The spending class is predicted again from the final configuration. A hire whose
 class differs from the approved estimate stops the mission as
 `role_spending_class_changed`. Tasks are created only once every role is ready.
 
+An agent on Orqestra's own key (`runtimeConfig.platformInference`) is
+`live_priced`: the platform proxy records and prices each call. A hire from such
+an agent keeps the key and copies no credential.
+
+**AI connections (M5).** A company AI connection is a model candidate when it
+is shared (the organization's grant), installed for every agent of the company,
+active and healthy, and its provider has a harness (Anthropic runs on
+`claude_local`). It offers the models agents of that harness already use, or the
+harness's default model. A connection that lists agents is skipped: it refuses
+an agent hired after it. For the same model, the connection replaces the
+candidate from an agent's own key, because the board can see and revoke it. Its
+class comes from the connection's method, and so does the class of an existing
+agent bound to a connection. A role resolved to a connection is hired with
+`runtimeConfig.aiConnection` set to a `shared` binding and no copied key. If
+the connection is no longer open to every agent at hire time, the role fails
+with `role_model_unset`. Both UIs name the source of each role's model: "your
+Team Claude connection" or "server key".
+
+**Billing check (M5).** After each run on a mission task settles (its accounting
+wrote the cost, and no late receipt is owed), the reconciler compares the run's
+cost events with the class the estimate approved for the agent's role. The
+Strategist has no approved class, so its current configuration's class stands
+in. Unpriced metered usage contradicts every class but `unpriced`; priced metered
+usage contradicts `subscription`. A contradiction pauses a running mission as
+`run_billing_unexpected` and logs `mission.run_billing_unexpected` with the run
+and the counts. Each run is checked once (`mission_run_checks`). Resume accepts
+the contradiction, so that agent's later runs no longer pause the mission.
+
 **Progress.** The reconciler reads the node tasks:
 - every task `done` → `completed`: a `report` document on the root task, and the
   root task `done`;
@@ -154,6 +190,56 @@ class differs from the approved estimate stops the mission as
   Reworked tasks run in the mission project, so the execution budget's hard stop
   covers them;
 - no task change for `stallTimeoutHours` → `blocked` (`stalled`).
+
+**Deliverables (M5).** A node task's description says how to hand in each
+deliverable it produces: a document whose key is the deliverable key, or a work
+product with `metadata.deliverableKey` (and `metadata.attachmentId` for a file
+attached to the same task). The issue routes refuse, with 422
+`mission_deliverable_key_refused`, a document key or a work product that names a
+deliverable of the mission that the task's plan node does not produce. Only node
+tasks (`origin_kind` `mission_node`) are checked; other keys are ordinary.
+
+After launch the view's `deliverables` lists each deliverable with the outputs
+its producing tasks linked: documents, links and files. An output on a task that
+does not produce the key is ignored. The report lists them the same way, and a
+required deliverable with no output as "missing". `GET
+/companies/:companyId/missions/:missionId/deliverables.zip` downloads the
+results: a folder per deliverable with its documents as Markdown and its files
+under `files/`, and `manifest.json` at the root. It uses the same company access
+as the mission view and adds no storage.
+
+**Publish steps (M5).** A plan can add a `publish` node that sends one
+deliverable through a write tool of an Apps connection: `publish` names the
+connection, the tool and the deliverable key. The capability snapshot lists the
+candidates as `publishTools`: active write tools of enabled, active connections
+whose purpose is `tool`. Rule `G16` refuses a publish node whose tool is not in
+that list, whose deliverable no node before it produces, or that produces a
+deliverable itself, and a `publish` field on any other kind of node. The publish
+task's description names the tool and the deliverable, says a person confirms
+the call through the tool gateway's existing gated action, and asks for a work
+product with the published URL and the deliverable key, which is how the place
+it went shows among the deliverable's outputs. A revision keeps a started
+publish node's target (rule `F1`).
+
+The view's `pendingConfirmations` lists the `request_confirmation` interactions
+still pending on the mission's node tasks, and the list digest counts them. The
+consumer app shows each one with Approve and decline on the request page and
+marks the request "Needs you"; the board page links each to its task.
+
+**Export and import (M5).** Company export (bundle schema version 8) exports
+mission root, step and node tasks as ordinary tasks, with their documents. Each
+mission whose root task is exported goes in `missions/<slug>.json`, indexed by
+the `missions` section of `.paperclip.yaml`: title, prompt, phase, settings,
+brief, plan, estimate, roles (agents by slug), nodes (tasks by slug), round and
+parent round, and the goal's title. Approvals, interactions, runs, budget
+policies and the capability snapshot stay behind. Import creates each mission as
+history after the tasks: a finished mission keeps its ending, any other arrives
+`cancelled` with the stop code `imported`. Its brief and plan become accepted
+proposals with no run, bound to the imported plan document, and it gets a new
+goal with the old goal's title. It runs nothing; a person continues it with a
+follow-up round, which an imported mission allows. Imported tasks lose their
+mission origin, so they are ordinary tasks. A bundle at version 7 or lower warns
+that it predates mission transfer.
 
 Retry restarts from the stop's phase. In staffing, it hires or checks the failed
 roles again. **Cancel** cancels the open tasks and withdraws open hire approvals.
@@ -296,10 +382,20 @@ The Strategist works a step through its run-scoped agent token:
    `X-Paperclip-Run-Id`.
 
 A `replan` step submits the whole revised plan to `/plan-proposals`, not a
-diff. The Strategist's instructions
-(`server/src/built-ins/agents/strategist/AGENTS.md`) and the step task's text
-spell out the revision rules (keep frozen nodes and staffed roles) and how to
-build on a follow-up round's `parent` block.
+diff. The step task's text names the schemas and the revision rules (keep frozen
+nodes and staffed roles).
+
+**Skills (M5).** The protocol lives in the bundled catalog skill
+`mission-planning` (`packages/skills-catalog/catalog/bundled/paperclip-operations/`):
+the context, each step's rules, submitting, fixing a `422`, follow-up rounds and
+files. The Strategist's `AGENTS.md` keeps its role, a pointer to the skill and
+its boundaries. While a mission waits on the Strategist and it meets every
+requirement, reconcile installs the skill into the company and adds it to the
+Strategist's desired skills (a no-op once there). A plan role may name up to five
+catalog skill ids in `skills`, chosen from the capability snapshot's
+`catalogSkills`; rule `W8` refuses an unknown or repeated id. The hire installs
+each and adds it to the new agent's desired skills, as a skill edit does. A
+reused agent's skills are not changed.
 
 A proposal is accepted only from the Strategist, during a live run on the current
 step task. It is validated against the schemas and the mission rules. A rejected
@@ -307,6 +403,13 @@ proposal returns `422` with its `issues`. If the same run sends the same accepte
 proposal again, it gets the first answer back.
 
 ## Not built yet
+
+M5 does not cover:
+
+- Publishing without a person's confirmation.
+- Exporting approvals, interactions, proposals or budget policies.
+- Resuming an imported mission where it stopped; a follow-up round continues it.
+- Changing a hired agent's model, connection or skills after hire.
 
 M4 does not cover:
 
@@ -325,13 +428,8 @@ M3 does not cover:
   back to the old plan; Retry revises again and Cancel ends the mission.
 - Changing a hired agent's model or adapter.
 
-Still not in M2, M3 or M4:
+Still not built:
 
 - Generic plan decomposition. `POST /issues/:id/accepted-plan-decompositions`
   refuses a mission root task with `409 mission_plan_decomposition_managed`; the
   mission creates its own tasks.
-- Exporting missions. Company export skips mission root, step and node tasks with a warning.
-- Skills for hired agents, and publishing deliverables
-  outside Paperclip.
-- Checking billing after a run, model choice through AI connection bindings, and a
-  mission-planning skill in the skills catalog.

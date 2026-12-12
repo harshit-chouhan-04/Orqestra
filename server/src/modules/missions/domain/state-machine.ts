@@ -99,6 +99,11 @@ export interface MissionFacts {
    * for credits since the phase began, and whether the balance covers new work.
    */
   credits?: { refused: boolean; available: boolean };
+  /**
+   * M5 decision 2: a settled run of this mission was billed in a way the class
+   * its estimate approved did not predict, and no person has accepted it yet.
+   */
+  billingContradiction?: boolean;
   budget: { spentCents: number; reservationCents: number; planningBudgetCents: number; hardStop: boolean };
   /** The open or most recent mission interaction for the current phase. */
   interaction: null | {
@@ -206,6 +211,8 @@ export function decideMission(facts: MissionFacts, now: Date): MissionDecision {
     return { ...stop(facts, "paused", "credits_exhausted", facts.phase as MissionResumePhase),
       nextCheckAt: new Date(now.getTime() + MISSION_CREDITS_RECHECK_MS) };
   }
+  // M5: the estimate's billing was wrong; a person looks before more work runs.
+  if (pausable && facts.billingContradiction) return stop(facts, "paused", "run_billing_unexpected", facts.phase as MissionResumePhase);
   switch (facts.phase) {
     case "blocked":
       return stay(facts);

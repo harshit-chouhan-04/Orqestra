@@ -240,9 +240,13 @@ function ConfirmationForm({ interaction, onResolved }: { interaction: RequestCon
  * approval. A smaller sibling of the admin app's resolver, for the two kinds
  * missions open.
  */
-export function InteractionResolver({ mission, interactionId }: { mission: MissionView; interactionId: string }) {
+export function InteractionResolver({ mission, interactionId, issueId = mission.rootIssueId }: {
+  mission: MissionView;
+  interactionId: string;
+  /** M5: a step's own confirmation lives on the step's task, not the request's. */
+  issueId?: string;
+}) {
   const queryClient = useQueryClient();
-  const issueId = mission.rootIssueId;
   const listQuery = useQuery({
     queryKey: queryKeys.interactions.list(issueId),
     queryFn: () => issuesApi.listInteractions(issueId),

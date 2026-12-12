@@ -4,6 +4,7 @@ import type { AgentEnvConfig } from "./secrets.js";
 import type { RoutineVariable } from "./routine.js";
 import type { IssueCommentAuthorType, PermissionKey } from "../constants.js";
 import type { IssueCommentMetadata, IssueCommentPresentation } from "./issue.js";
+import type { PortableMission } from "../missions.js";
 
 export interface CompanyPortabilityInclude {
   company: boolean;
@@ -272,6 +273,8 @@ export interface CompanyPortabilityManifest {
   skills: CompanyPortabilitySkillManifestEntry[];
   projects: CompanyPortabilityProjectManifestEntry[];
   issues: CompanyPortabilityIssueManifestEntry[];
+  /** M5 decision 15: missions, as history (schema version 8). */
+  missions?: PortableMission[];
   envInputs: CompanyPortabilityEnvInput[];
 }
 

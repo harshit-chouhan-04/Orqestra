@@ -11,10 +11,12 @@ import { predictSpendingClass, observedBillingContradicts } from "./domain/spend
 import { applyStrategistGuards, missingGuardKeys, strategistRequirements, type StrategistGuardInput } from "./domain/strategist-guards.js";
 import { resolveModelForRole, type ModelCandidate } from "./domain/model-resolver.js";
 import { describeEstimate, estimateMission } from "./domain/estimator.js";
-import { diffPlans, isFrozen, type PlanShape } from "./domain/revision.js";
+import { diffPlans, isFrozen, sameTask, type PlanShape } from "./domain/revision.js";
 import { canRequestChanges, decideMission, MISSION_MAX_STEP_ATTEMPTS, MISSION_STAFFING_RECHECK_MS, type MissionExecutionFacts, type MissionFacts } from "./domain/state-machine.js";
 import { copyCredentialEnv, nodeIssueDescription, orderNodes, renderMissionReport, roleInstructions } from "./domain/execution.js";
 import { stepIssueDescription } from "./domain/step-instructions.js";
+import { deliverableKeyRefusal, groupDeliverables } from "./domain/deliverables.js";
+import { importedEnding, planMissionImport, toPortableMission } from "./domain/portable.js";
 import { isModelPriced, priceResolvedModel } from "./adapters/pricing.js";
 import { resetOpenRouterPricesForTests, setOpenRouterPricesForTests } from "../../services/openrouter-prices.js";
 import { canonicalJson, extractMissionData, renderBriefDocument, renderPlanDocument } from "./domain/render.js";
@@ -50,6 +52,7 @@ const role = (roleKey: string, kind: string, reportsToRoleKey: string | null, st
 interface NodeFixture {
   key: string; title: string; description: string; kind: string; ownerRoleKey: string; workstream: string; effort: string;
   dependsOn?: string[]; producesDeliverableKeys?: string[]; verifiesNodeKeys?: string[]; acceptanceCriteriaKeys?: string[];
+  publish?: { connectionId: string; toolName: string; deliverableKey: string };
 }
 const node = (key: string, ownerRoleKey: string, extra: Partial<NodeFixture> = {}): NodeFixture => ({
   key, title: key, description: key, kind: "production", ownerRoleKey, workstream: "main", effort: "M", ...extra,
@@ -609,6 +612,19 @@ describe("mission state machine", () => {
       expect(paused("executing", true)).toMatchObject({ to: "executing", effects: [{ kind: "wake_nodes" }] });
     });
 
+    it("pauses when a run's billing contradicts its approved class, and waits for a person (M5)", () => {
+      expect(decideMission(facts({ phase: "executing", execution: executing(), billingContradiction: true }), T0))
+        .toMatchObject({ to: "paused", code: "run_billing_unexpected", resumePhase: "executing" });
+      expect(decideMission(facts({ phase: "planning", hasBrief: true, step: step({ name: "plan", runActive: false, settledAt: T0 }),
+        stepAttempts: 1, billingContradiction: true }), T0))
+        .toMatchObject({ to: "paused", code: "run_billing_unexpected", resumePhase: "planning" });
+      // A credits pause comes first: out of credits, nothing runs anyway.
+      expect(decideMission(facts({ phase: "executing", execution: executing(), credits: { refused: true, available: false }, billingContradiction: true }), T0))
+        .toMatchObject({ code: "credits_exhausted" });
+      expect(decideMission(facts({ phase: "paused", stopCode: "run_billing_unexpected", resumePhase: "executing", execution: executing() }), T0))
+        .toMatchObject({ to: "paused", effects: [] });
+    });
+
     describe("revisions (M3)", () => {
       const launched = (overrides: Partial<MissionFacts> = {}) => facts({ hasBrief: true, execution: executing(), ...overrides });
 
@@ -759,13 +775,218 @@ describe("mission execution helpers (M2)", () => {
     const report = renderMissionReport({
       missionTitle: "Launch page", workforce: parsed.workforce, graph: parsed.graph, brief: brief(),
       nodes: parsed.graph.nodes.map((entry, index) => ({ nodeKey: entry.key, title: entry.title, kind: entry.kind, identifier: `M-${index + 1}`,
-        issueId: `issue-${index}`, status: "done", documents: entry.key === "build" ? [{ key: "notes", title: "Build notes" }] : [] })),
+        issueId: `issue-${index}`, status: "done" })),
+      deliverables: [{ key: "site", title: "Site", kind: "deployed_app", required: true, outputs: [
+        { type: "document", issueId: "issue-1", key: "site", title: "Site copy" },
+        { type: "link", issueId: "issue-1", workProductId: "w1", title: "Preview", url: "https://preview.example.test" },
+      ] }],
       execution: { budgetCents: 1_000, spentCents: "250.5", includesUnpricedUsage: true, accountingPending: false },
     });
-    expect(report).toContain("**Site** (deployed_app): M-2 (documents: Build notes)");
+    expect(report).toContain("**Site** (deployed_app), from M-2:");
+    expect(report).toContain("  - Site copy (document `site`)");
+    expect(report).toContain("  - [Preview](https://preview.example.test)");
     expect(report).toContain("M-3 checked M-2: done");
     expect(report).toContain("$2.51 of the $10.00 execution budget");
     expect(report).toContain("Some usage could not be priced");
+  });
+});
+
+describe("deliverables (M5)", () => {
+  it("tells a producing task how to link its outputs to the deliverable", () => {
+    const { workforce, graph } = validPlan();
+    const parsed = validateMissionPlan(workforce, graph, planContext());
+    if (!parsed.ok) throw new Error("fixture invalid");
+    const build = parsed.graph.nodes.find((entry) => entry.key === "build")!;
+    const description = nodeIssueDescription({ missionTitle: "Launch page", node: build, brief: brief(), role: null });
+    expect(description).toContain("## How to hand in");
+    expect(description).toContain("a document with the key `site`");
+    expect(description).toContain('`"deliverableKey": "site"`');
+    const plan = parsed.graph.nodes.find((entry) => entry.producesDeliverableKeys.length === 0)!;
+    expect(nodeIssueDescription({ missionTitle: "Launch page", node: plan, brief: brief(), role: null })).not.toContain("How to hand in");
+  });
+
+  it("lists a required deliverable with no output as missing, and an optional one as not produced", () => {
+    const { workforce, graph } = validPlan();
+    const parsed = validateMissionPlan(workforce, graph, planContext());
+    if (!parsed.ok) throw new Error("fixture invalid");
+    const report = renderMissionReport({
+      missionTitle: "Launch page", workforce: parsed.workforce, graph: parsed.graph,
+      brief: brief({ deliverables: [
+        { key: "site", title: "Site", kind: "deployed_app", description: "The page", required: true },
+        { key: "notes", title: "Notes", kind: "document", description: "Notes", required: false },
+      ] }),
+      nodes: [],
+      deliverables: [
+        { key: "site", title: "Site", kind: "deployed_app", required: true, outputs: [] },
+        { key: "notes", title: "Notes", kind: "document", required: false, outputs: [] },
+      ],
+      execution: { budgetCents: 1_000, spentCents: "0", includesUnpricedUsage: false, accountingPending: false },
+    });
+    expect(report).toContain("**Site** (deployed_app): missing. No task linked an output to it.");
+    expect(report).toContain("**Notes** (document): not produced.");
+  });
+});
+
+describe("publish steps (M5)", () => {
+  const BLOG = "33333333-3333-4333-8333-333333333333";
+  const tools = [{ connectionId: BLOG, connectionName: "Company blog", toolName: "create_post", title: "Create a post" }];
+  const publishing = (publish: Partial<NonNullable<NodeFixture["publish"]>> = {}, extra: Partial<NodeFixture> = {}) => {
+    const plan = validPlan();
+    plan.graph.nodes.push(node("post", "dev", { kind: "publish", dependsOn: ["check"],
+      publish: { connectionId: BLOG, toolName: "create_post", deliverableKey: "site", ...publish }, ...extra }));
+    return plan;
+  };
+  const validate = (plan: ReturnType<typeof validPlan>, publishTools = tools) =>
+    validateMissionPlan(plan.workforce, plan.graph, { ...planContext(), publishTools });
+  const codes = (result: ReturnType<typeof validateMissionPlan>) => result.ok ? [] : result.issues.map((issue) => `${issue.code} ${issue.path}: ${issue.message}`);
+
+  it("accepts a publish node that sends a deliverable made before it through an available tool", () => {
+    expect(codes(validate(publishing()))).toEqual([]);
+  });
+
+  it("refuses a tool the company does not have, or none at all", () => {
+    expect(codes(validate(publishing({ toolName: "delete_site" })))).toEqual([
+      `G16 graph.nodes[3].publish: The connection ${BLOG} has no write tool "delete_site" available to publish with`,
+    ]);
+    expect(codes(validate(publishing(), []))).toHaveLength(1);
+  });
+
+  it("refuses a deliverable no node before it produces", () => {
+    const plan = publishing({}, { dependsOn: ["plan"] });
+    expect(codes(validate(plan))).toEqual(['G16 graph.nodes[3].publish.deliverableKey: "post" must depend (directly or transitively) on a node that produces "site"']);
+  });
+
+  it("ties the publish kind to the publish field, and a publish node produces nothing", () => {
+    const plan = validPlan();
+    plan.graph.nodes.push(node("post", "dev", { kind: "publish", dependsOn: ["check"] }));
+    expect(codes(validate(plan))).toEqual(["G16 graph.nodes[3].publish: A publish node must name its connection, tool and deliverable"]);
+    const misplaced = validPlan();
+    misplaced.graph.nodes[1] = { ...misplaced.graph.nodes[1]!, publish: { connectionId: BLOG, toolName: "create_post", deliverableKey: "site" } };
+    expect(codes(validate(misplaced))).toEqual(["G16 graph.nodes[1].publish: Only publish nodes may publish"]);
+    expect(codes(validate(publishing({}, { producesDeliverableKeys: ["site"] }))))
+      .toContain("G16 graph.nodes[3].producesDeliverableKeys: A publish node sends a deliverable; it produces none");
+  });
+
+  it("tells the publish task what to call, that a person confirms it, and how to record where it went", () => {
+    const plan = validate(publishing());
+    if (!plan.ok) throw new Error("fixture invalid");
+    const post = plan.graph.nodes.find((entry) => entry.key === "post")!;
+    const description = nodeIssueDescription({ missionTitle: "Launch page", node: post, brief: brief(), role: null, publishTool: tools[0] });
+    expect(description).toContain("## How to publish");
+    expect(description).toContain("`create_post` of the Apps connection **Company blog**");
+    expect(description).toContain("A person confirms the call before anything is sent");
+    expect(description).toContain('`"deliverableKey": "site"`');
+  });
+
+  it("keeps a started publish node's target in a revision", () => {
+    const plan = validate(publishing());
+    if (!plan.ok) throw new Error("fixture invalid");
+    const post = plan.graph.nodes.find((entry) => entry.key === "post")!;
+    expect(sameTask(post, { ...post, publish: { ...post.publish!, toolName: "delete_site" } })).toBe(false);
+    expect(sameTask(post, { ...post })).toBe(true);
+  });
+
+  it("lets a publish node link the place it published to, and only for its own deliverable", () => {
+    const plan = validate(publishing());
+    if (!plan.ok) throw new Error("fixture invalid");
+    expect(deliverableKeyRefusal(brief(), plan.graph, "post", "site")).toBeNull();
+    const grouped = groupDeliverables(brief(), plan.graph, new Map([["build", "i-build"], ["post", "i-post"]]), {
+      documents: [],
+      workProducts: [{ issueId: "i-post", id: "w1", title: "Blog post", url: "https://blog.example.test/launch", deliverableKey: "site", attachment: null }],
+    });
+    expect(grouped[0]!.outputs).toEqual([{ type: "link", issueId: "i-post", workProductId: "w1", title: "Blog post", url: "https://blog.example.test/launch" }]);
+  });
+});
+
+describe("role skills (M5)", () => {
+  const PLANNING = "paperclipai:bundled:paperclip-operations:task-planning";
+  const withSkills = (skills: string[]) => {
+    const plan = validPlan();
+    (plan.workforce.roles[1] as Record<string, unknown>).skills = skills;
+    return plan;
+  };
+  const issues = (plan: ReturnType<typeof validPlan>, catalog?: Set<string>) => {
+    const result = validateMissionPlan(plan.workforce, plan.graph, { ...planContext(), ...(catalog ? { catalogSkillIds: catalog } : {}) });
+    return result.ok ? [] : result.issues.map((issue) => `${issue.code} ${issue.path}: ${issue.message}`);
+  };
+
+  it("lets a role name catalog skills, and a role without any hires as before", () => {
+    expect(issues(withSkills([PLANNING]), new Set([PLANNING]))).toEqual([]);
+    expect(issues(validPlan(), new Set())).toEqual([]);
+  });
+
+  it("refuses a skill the catalog does not have, a repeat, and more than five", () => {
+    expect(issues(withSkills(["made-up"]), new Set([PLANNING]))).toEqual(['W8 workforce.roles[1].skills[0]: Unknown catalog skill "made-up"']);
+    expect(issues(withSkills([PLANNING, PLANNING]), new Set([PLANNING]))).toEqual([`W8 workforce.roles[1].skills[1]: Skill "${PLANNING}" is listed twice`]);
+    expect(issues(withSkills(["a", "b", "c", "d", "e", "f"]))).toHaveLength(1);
+  });
+});
+
+describe("portable missions (M5)", () => {
+  const plan = validPlan();
+  const portable = (overrides: Record<string, unknown> = {}) => ({
+    slug: "launch", title: "Launch page", prompt: "Build it", constraints: [], phase: "executing", stopCode: null, round: 1,
+    parentSlug: null, goalTitle: "Ship the launch", projectSlug: "site", rootTaskSlug: "pap-1",
+    planningBudgetCents: 500, executionBudgetCents: 2000, settings: {}, estimate: null, brief: brief(),
+    plan: { workforce: plan.workforce, graph: plan.graph, narrativeMarkdown: "" },
+    roles: [{ roleKey: "dev", mode: "hire", agentSlug: "dev-agent" }, { roleKey: "qa", mode: "hire", agentSlug: "gone" }],
+    nodes: [{ nodeKey: "build", kind: "production", roleKey: "dev", position: 1, taskSlug: "pap-2", retired: false }],
+    createdAt: "2026-12-01T00:00:00.000Z", launchedAt: "2026-12-02T00:00:00.000Z", ...overrides,
+  });
+  const refs = {
+    taskIdBySlug: new Map([["pap-1", "root-1"], ["pap-2", "task-2"], ["pap-9", "root-9"]]),
+    agentIdBySlug: new Map([["dev-agent", "agent-1"]]),
+    projectIdBySlug: new Map([["site", "project-1"]]),
+  };
+
+  it("keeps a finished mission's ending and stops any other as imported", () => {
+    expect(importedEnding("completed", null)).toEqual({ phase: "completed", stopCode: null });
+    expect(importedEnding("cancelled", "user_cancelled")).toEqual({ phase: "cancelled", stopCode: "user_cancelled" });
+    expect(importedEnding("executing", null)).toEqual({ phase: "cancelled", stopCode: "imported" });
+    expect(importedEnding("blocked", "stalled")).toEqual({ phase: "cancelled", stopCode: "imported" });
+  });
+
+  it("maps slugs to the new company's ids and says what it could not bring", () => {
+    const { missions, warnings } = planMissionImport([portable()], refs);
+    expect(missions[0]).toMatchObject({
+      phase: "cancelled", stopCode: "imported", rootIssueId: "root-1", projectId: "project-1", goalTitle: "Ship the launch",
+      roles: [{ roleKey: "dev", agentId: "agent-1" }, { roleKey: "qa", agentId: null }],
+      nodes: [{ nodeKey: "build", issueId: "task-2" }],
+    });
+    expect(warnings).toEqual(['Mission "Launch page": 1 role\'s agent was not imported; the role keeps no agent.']);
+  });
+
+  it("imports a round after the round it follows, and skips one whose root task did not come", () => {
+    const { missions, warnings } = planMissionImport([
+      portable({ slug: "round-2", round: 2, parentSlug: "launch", rootTaskSlug: "pap-9", roles: [] }),
+      portable({ phase: "completed", roles: [] }),
+      portable({ slug: "lost", title: "Lost", rootTaskSlug: "pap-404", roles: [] }),
+      { slug: "broken" },
+    ], refs);
+    expect(missions.map((mission) => [mission.slug, mission.parentSlug, mission.round])).toEqual([["launch", null, 1], ["round-2", "launch", 2]]);
+    expect(warnings).toEqual([
+      "Mission 4 in the package is not readable and was skipped.",
+      'Mission "Lost" was skipped because its root task was not imported.',
+    ]);
+  });
+
+  it("exports agents by slug, the estimate's too", () => {
+    const exported = toPortableMission({
+      id: "m1", title: "Launch page", prompt: "Build it", constraints: [], phase: "completed", stopCode: null, round: 1, parentMissionId: null,
+      goalTitle: "Ship the launch", projectId: "project-1", rootIssueId: "root-1", planningBudgetCents: 500, executionBudgetCents: 2000,
+      settingsSnapshot: {}, estimate: { totalCents: 900, planRoles: [{ agentId: "agent-1" }] },
+      briefPayload: { brief: brief() }, planPayload: { workforce: plan.workforce, graph: plan.graph },
+      roles: [{ roleKey: "dev", mode: "hire", agentId: "agent-1" }],
+      nodes: [{ nodeKey: "build", kind: "production", roleKey: "dev", position: 1, issueId: "task-2", retired: false }],
+      createdAt: new Date("2026-12-01T00:00:00.000Z"), launchedAt: null,
+    }, {
+      missionSlugById: new Map([["m1", "launch"]]), taskSlugByIssueId: new Map([["root-1", "pap-1"], ["task-2", "pap-2"]]),
+      agentSlugById: new Map([["agent-1", "dev-agent"]]), projectSlugById: new Map([["project-1", "site"]]),
+    });
+    expect(exported).toMatchObject({ slug: "launch", rootTaskSlug: "pap-1", projectSlug: "site",
+      estimate: { totalCents: 900, planRoles: [{ agentSlug: "dev-agent" }] }, roles: [{ agentSlug: "dev-agent" }], nodes: [{ taskSlug: "pap-2" }] });
+    expect(JSON.stringify(exported)).not.toContain("agent-1");
+    expect(planMissionImport([exported], refs).missions[0]!.estimate).toEqual({ totalCents: 900, planRoles: [{ agentId: "agent-1" }] });
   });
 });
 
