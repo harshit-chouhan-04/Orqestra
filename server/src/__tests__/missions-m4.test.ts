@@ -16,7 +16,8 @@ import { budgetService } from "../services/budgets.js";
 import { issueRoutes } from "../routes/issues.js";
 import { errorHandler } from "../middleware/index.js";
 import { missionFixtures } from "./helpers/missions-fixtures.js";
-import { MISSION_DRAFT_LIMIT } from "@paperclipai/shared";
+import { MISSION_DRAFT_LIMIT, MISSION_SETTINGS_DEFAULTS } from "@paperclipai/shared";
+import { createMissionUnitOfWork } from "../modules/missions/adapters/platform.js";
 
 // Wakeups would start a real agent run; these tests do not need them.
 vi.mock("../services/issue-assignment-wakeup.js", async (importOriginal) => ({
@@ -506,6 +507,37 @@ const support = await getEmbeddedPostgresTestSupport();
       await missionsModule.inputsReady({ companyId, missionId: mission.id, userId: "local-board" });
       await missionsModule.reconcile(mission.id);
       expect((await missionsModule.get(companyId, mission.id)).step).toMatchObject({ name: "replan", issueId: expect.any(String) });
+    });
+  });
+  // A run on Orqestra's key is billed per call by the platform proxy. Found by
+  // the M5 phase 0 spike S21.
+  describe("agents on Orqestra's key", () => {
+    async function platformAgent(companyId: string) {
+      const id = randomUUID();
+      await db.insert(agents).values({ id, companyId, name: "Writer source", role: "engineer", status: "idle", adapterType: "claude_local",
+        adapterConfig: { model: "claude-sonnet-5-5" }, runtimeConfig: { platformInference: true } });
+      return id;
+    }
+
+    it("predicts an agent on Orqestra's key as priced per call, not as a subscription", async () => {
+      const companyId = await seedCompany();
+      await platformAgent(companyId);
+      const snapshot = await createMissionUnitOfWork(db).root.capabilitySnapshot(companyId, null, new Date());
+      expect(snapshot.models).toEqual([expect.objectContaining({ model: "claude-sonnet-5-5", spendingClass: "live_priced" })]);
+    });
+
+    it("keeps Orqestra's key on a mission hire from an agent that uses it", async () => {
+      const companyId = await seedCompany();
+      const sourceAgentId = await platformAgent(companyId);
+      const mission = await createMission(companyId, "Write a launch post");
+      const hired = await createMissionUnitOfWork(db).root.hireMissionAgent({
+        companyId, missionId: mission.id, roleKey: "writer", name: "Writer", title: "Writer", agentRole: "engineer",
+        capabilities: "Writes copy", adapterType: "claude_local", model: "claude-sonnet-5-5", sourceAgentId,
+        expectedSpendingClass: "live_priced", instructions: "Write the copy.", settings: MISSION_SETTINGS_DEFAULTS, requestedByUserId: "local-board",
+      });
+      expect(hired).toMatchObject({ ok: true });
+      const [agent] = await db.select({ runtimeConfig: agents.runtimeConfig }).from(agents).where(eq(agents.id, (hired as { agentId: string }).agentId));
+      expect(agent!.runtimeConfig).toMatchObject({ platformInference: true });
     });
   });
 });
