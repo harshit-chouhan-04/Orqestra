@@ -9,7 +9,8 @@ import { money } from "../lib/spend";
 import { Link } from "react-router-dom";
 import { Skeleton } from "@paperclipai/ui-kit/skeleton";
 import { QueryErrorState, useQueryView } from "../components/QueryView";
-import { OrqestraFrame, OrqestraHeading } from "../components/OrqestraFrame";
+import { OrqestraFrame } from "../components/OrqestraFrame";
+import { cn } from "../lib/utils";
 
 const MEMBER_STATUS: Record<AgentStatus, string> = {
   active: "Available",
@@ -40,31 +41,115 @@ export function memberDisplay(agent: Pick<Agent, "name" | "title" | "capabilitie
   return { name: agent.name, title: agent.title ?? "Team member", description: agent.capabilities };
 }
 
-function MemberCard({ agent, requestTitle }: { agent: Agent; requestTitle: string | null }) {
+/** The shape of a member's status mark: never colour alone, always with a word beside it. */
+type Mark = "free" | "working" | "waiting" | "paused";
+
+const MEMBER_MARK: Record<AgentStatus, Mark> = {
+  active: "free",
+  idle: "free",
+  running: "working",
+  paused: "paused",
+  error: "waiting",
+  pending_approval: "waiting",
+  terminated: "paused",
+};
+
+const MARK_TEXT: Record<Mark, string> = {
+  free: "text-orq-ink-muted",
+  working: "text-orq-accent-deep",
+  waiting: "text-orq-warn",
+  paused: "text-orq-ink-soft",
+};
+
+function StatusMark({ status }: { status: AgentStatus }) {
+  const mark = MEMBER_MARK[status];
+  return (
+    <span className={cn("inline-flex items-center gap-2 text-sm font-medium", MARK_TEXT[mark])}>
+      <span
+        aria-hidden="true"
+        className={cn(
+          "size-2.5 shrink-0",
+          mark === "free" && "rounded-full border border-dashed border-orq-ink-muted",
+          mark === "working" && "rounded-full border-2 border-orq-accent bg-orq-accent-soft",
+          mark === "waiting" && "size-2.25 rotate-45 bg-orq-coral",
+          mark === "paused" && "border-2 border-orq-ink-soft",
+        )}
+      />
+      {MEMBER_STATUS[status]}
+    </span>
+  );
+}
+
+const MONO_TONES = [
+  "bg-orq-accent-soft text-orq-ink",
+  "bg-orq-warn-soft text-orq-ink",
+  "bg-orq-success-soft text-orq-ink",
+  "bg-orq-stone text-orq-ink",
+];
+
+/** Up to two initials from a member's name. */
+export function memberInitials(name: string): string {
+  const words = name.trim().split(/\s+/).filter(Boolean);
+  const letters = words.length > 1 ? words[0]![0]! + words[1]![0]! : (words[0] ?? "?").slice(0, 2);
+  return letters.toUpperCase();
+}
+
+/** A member's round mark: their initials, on a tone that stays the same for the same name. */
+function MemberMark({ name, planner, large }: { name: string; planner: boolean; large: boolean }) {
+  const tone = planner
+    ? "bg-orq-night text-orq-night-ink"
+    : MONO_TONES[[...name].reduce((sum, char) => sum + char.charCodeAt(0), 0) % MONO_TONES.length];
+  return (
+    <span
+      aria-hidden="true"
+      className={cn(
+        "orq-display flex shrink-0 items-center justify-center rounded-full",
+        large ? "size-20 text-4xl sm:size-28 sm:text-5xl" : "size-18 text-3xl sm:size-22 sm:text-4xl",
+        tone,
+      )}
+    >
+      {memberInitials(name)}
+    </span>
+  );
+}
+
+function isPlanner(agent: Pick<Agent, "metadata">): boolean {
+  const builtIn = agent.metadata?.paperclipBuiltInAgent as { key?: unknown } | undefined;
+  return builtIn?.key === MISSION_STRATEGIST_BUILT_IN_KEY;
+}
+
+function MemberRow({ agent, index, requestTitle }: { agent: Agent; index: number; requestTitle: string | null }) {
   const missionId = memberMissionId(agent);
   const display = memberDisplay(agent);
   return (
-    <li className="flex h-full flex-col gap-3 rounded-xl border border-orq-border bg-orq-raised p-5">
-      <div className="flex items-start gap-3">
-        <span className="flex size-10 shrink-0 items-center justify-center rounded-full bg-orq-accent-soft text-base font-semibold text-orq-accent" aria-hidden="true">
-          {display.name.slice(0, 1).toUpperCase()}
-        </span>
-        <div className="min-w-0 space-y-0.5">
-          <p className="truncate text-base font-semibold text-orq-ink">{display.name}</p>
-          <p className="text-sm text-orq-ink-muted">{display.title} · {MEMBER_STATUS[agent.status]}</p>
+    <li className="flex items-start gap-5 border-b border-orq-border py-7 lg:items-center lg:gap-7">
+      <span className="orq-display hidden w-12 shrink-0 text-base tabular-nums text-orq-ink-muted lg:block" aria-hidden="true">
+        {String(index + 1).padStart(2, "0")}
+      </span>
+      <span className="flex shrink-0 justify-center lg:w-30">
+        <MemberMark name={display.name} planner={isPlanner(agent)} large={index === 0} />
+      </span>
+      <div className="grid min-w-0 flex-1 gap-4 lg:grid-cols-5 lg:items-center lg:gap-7">
+        <div className="min-w-0 lg:col-span-3">
+          <h2 className="orq-display text-3xl text-orq-ink sm:text-4xl">{display.name}</h2>
+          <p className="mt-1 text-sm text-orq-ink-muted">{display.title}</p>
+          {display.description ? <p className="mt-2 line-clamp-3 text-base text-orq-ink-soft">{display.description}</p> : null}
         </div>
-      </div>
-      {display.description ? <p className="line-clamp-3 text-sm text-orq-ink">{display.description}</p> : null}
-      {missionId && requestTitle ? (
-        <p className="text-sm text-orq-ink-muted">
-          Joined for <Link to={`/work/${missionId}`} className="text-orq-accent underline underline-offset-4">{requestTitle}</Link>
-        </p>
-      ) : null}
-      <div className="mt-auto flex flex-wrap items-center justify-between gap-2 pt-2 text-sm">
-        <span className="text-orq-ink-muted">
-          This month <span className="font-mono text-orq-ink">{money(agent.spentMonthlyCents)}</span>
-          {agent.budgetMonthlyCents > 0 ? <> of <span className="font-mono">{money(agent.budgetMonthlyCents)}</span></> : null}
-        </span>
+        <div className="flex min-w-0 flex-col gap-1.5 lg:col-span-2">
+          <StatusMark status={agent.status} />
+          {missionId && requestTitle ? (
+            <p className="text-base font-medium text-orq-ink">
+              Joined for{" "}
+              <Link to={`/work/${missionId}`} className="orq-focus underline decoration-orq-border-strong underline-offset-4 hover:text-orq-accent-deep hover:decoration-current">
+                {requestTitle}
+              </Link>
+            </p>
+          ) : null}
+          <p className="text-sm text-orq-ink-muted">
+            This month <span className="font-mono text-orq-ink">{money(agent.spentMonthlyCents)}</span>
+            {agent.budgetMonthlyCents > 0 ? <> of <span className="font-mono">{money(agent.budgetMonthlyCents)}</span></> : null}
+          </p>
+        </div>
       </div>
     </li>
   );
@@ -77,18 +162,30 @@ function TeamGrid({ companyId }: { companyId: string }) {
   const titles = useMemo(() => new Map((missionsQuery.data?.items ?? []).map((mission) => [mission.id, mission.title])), [missionsQuery.data]);
   const members = (agentsQuery.data ?? []).filter((agent) => agent.status !== "terminated");
 
-  if (agentsQuery.isLoading) return <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-3">{[0, 1, 2].map((key) => <Skeleton key={key} className="h-40 rounded-xl" />)}</div>;
+  if (agentsQuery.isLoading) {
+    return (
+      <div className="space-y-px">
+        <p className="orq-kicker border-b border-orq-ink pb-3">Who's on your team</p>
+        {[0, 1, 2].map((key) => <Skeleton key={key} className="h-32 rounded-none" />)}
+      </div>
+    );
+  }
   if (view.kind === "error") return <QueryErrorState size="page" error={view.error} action="load your team" onRetry={view.retry} retrying={view.isFetching} />;
   if (!members.length) {
     return <p className="text-base text-orq-ink-muted">Your team is empty. When you start work on a request, the specialists it needs join here.</p>;
   }
   return (
-    <ul className="grid gap-3 md:grid-cols-2 lg:grid-cols-3">
-      {members.map((agent) => {
-        const missionId = memberMissionId(agent);
-        return <MemberCard key={agent.id} agent={agent} requestTitle={missionId ? titles.get(missionId) ?? null : null} />;
-      })}
-    </ul>
+    <section aria-labelledby="orq-team-list">
+      <p id="orq-team-list" className="orq-kicker border-b border-orq-ink pb-3">
+        Who's on your team · {members.length === 1 ? "1 member" : `${members.length} members`}
+      </p>
+      <ol>
+        {members.map((agent, index) => {
+          const missionId = memberMissionId(agent);
+          return <MemberRow key={agent.id} agent={agent} index={index} requestTitle={missionId ? titles.get(missionId) ?? null : null} />;
+        })}
+      </ol>
+    </section>
   );
 }
 
@@ -96,10 +193,14 @@ export function OrqestraTeam() {
   const { companyId: selectedCompanyId } = useWorkspace();
   return (
     <OrqestraFrame title="Team">
-      <OrqestraHeading
-        title="Your AI team"
-        lede="The specialists who work on your requests. Each one has a monthly spending limit."
-      />
+      <header className="mb-14 grid items-end gap-6 lg:grid-cols-12">
+        <h1 className="orq-display text-6xl leading-none text-orq-ink sm:text-7xl lg:col-span-7 lg:text-8xl">
+          Your <em className="italic">team</em>
+        </h1>
+        <p className="text-lg text-orq-ink-soft lg:col-span-5 lg:text-xl">
+          The specialists who work on your requests. Each one has a monthly spending limit.
+        </p>
+      </header>
       {selectedCompanyId ? <TeamGrid companyId={selectedCompanyId} /> : null}
     </OrqestraFrame>
   );

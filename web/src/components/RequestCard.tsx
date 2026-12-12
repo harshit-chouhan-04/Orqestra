@@ -1,10 +1,9 @@
-import { ChevronRight } from "lucide-react";
 import type { MissionSummary } from "@paperclipai/shared";
 import { timeAgo } from "../lib/timeAgo";
 import { latestUpdate, requestStatus } from "../lib/status";
 import { ledgerCents, money } from "../lib/spend";
 import { Link } from "react-router-dom";
-import { StatusPill } from "./StatusPill";
+import { RequestStatusMark } from "./StatusPill";
 
 /**
  * One request in a list. The list API carries each request's digest (M4), so
@@ -17,16 +16,16 @@ export function RequestCard({ summary }: { summary: MissionSummary }) {
   return (
     <Link
       to={`/work/${summary.id}`}
-      className="orq-focus group flex items-start gap-4 rounded-xl border border-orq-border bg-orq-raised p-4 transition-colors hover:border-orq-accent sm:p-5"
+      className="orq-focus group flex h-full flex-col gap-3 rounded-xl border border-orq-border bg-orq-raised p-5 transition hover:-translate-y-1 hover:border-orq-border-strong hover:shadow-orq-lift motion-reduce:hover:translate-y-0 sm:p-6"
     >
-      <div className="min-w-0 flex-1 space-y-2">
-        <div className="flex flex-wrap items-center gap-2">
-          <StatusPill status={requestStatus(summary)} />
-          <span className="text-xs text-orq-ink-muted">Updated {timeAgo(summary.updatedAt)}</span>
-        </div>
-        <h3 className="line-clamp-2 text-base font-semibold text-orq-ink">{summary.title}</h3>
-        <p className="line-clamp-2 text-sm text-orq-ink-muted">{latestUpdate(summary)}</p>
-        <dl className="flex flex-wrap gap-x-5 gap-y-1 text-sm text-orq-ink-muted">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        {summary.parentMissionId ? <span className="orq-kicker">Follow-up</span> : <span aria-hidden="true" />}
+        <RequestStatusMark status={requestStatus(summary)} />
+      </div>
+      <h3 className="orq-display line-clamp-2 text-2xl leading-tight text-orq-ink">{summary.title}</h3>
+      <p className="line-clamp-2 text-sm text-orq-ink-muted">{latestUpdate(summary)}</p>
+      <div className="mt-auto flex flex-wrap items-end justify-between gap-x-5 gap-y-1 border-t border-orq-border pt-3 text-sm text-orq-ink-muted">
+        <dl className="flex flex-wrap gap-x-5 gap-y-1">
           {summary.digest.launched && steps.total > 0 ? (
             <div className="flex gap-1">
               <dt className="sr-only">Progress</dt>
@@ -38,8 +37,8 @@ export function RequestCard({ summary }: { summary: MissionSummary }) {
             <dd className="font-mono text-orq-ink">{money(ledgerCents(summary.digest.spentCents))}</dd>
           </div>
         </dl>
+        <span>Updated {timeAgo(summary.updatedAt)}</span>
       </div>
-      <ChevronRight className="mt-1 size-5 shrink-0 text-orq-ink-muted transition-transform group-hover:translate-x-0.5" aria-hidden="true" />
     </Link>
   );
 }

@@ -16,6 +16,7 @@ import { Input } from "@paperclipai/ui-kit/input";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@paperclipai/ui-kit/collapsible";
 import { OutOfCreditsNotice, useOutOfCredits } from "./CreditBalance";
 import { MAX_REQUEST_FILES, RequestFileList, type RequestFile } from "./RequestFiles";
+import { BUTTON_PRIMARY, CHIP } from "./PlatformSections";
 
 /** The server's minimum prompt length (`createMissionSchema`). */
 export const MIN_REQUEST_LENGTH = 10;
@@ -35,13 +36,18 @@ export interface RequestComposerSeed {
   draftId?: string | null;
 }
 
+export interface RequestExample {
+  label: string;
+  prompt: string;
+}
+
 function errorText(error: unknown): string {
   return error instanceof ApiError || error instanceof Error ? error.message : "Something went wrong. Try again.";
 }
 
 /**
- * The request box: describe what you need, optionally set a spending limit,
- * and send. Sending creates a mission; nothing is spent on the work itself
+ * The request box, drawn as a sheet: describe what you need, optionally add
+ * files, set a spending limit or pick a project, and send. Sending creates a mission; nothing is spent on the work itself
  * until the plan is approved and work is started.
  */
 export function RequestComposer({
@@ -52,7 +58,8 @@ export function RequestComposer({
 }: {
   companyId: string;
   seed?: RequestComposerSeed | null;
-  examples?: readonly string[];
+  /** Starting points under the sheet: a short label, and the request it fills in. */
+  examples?: readonly RequestExample[];
   size?: "hero" | "compact";
 }) {
   const navigate = useNavigate();
@@ -191,7 +198,7 @@ export function RequestComposer({
 
   return (
     <form
-      className="space-y-4"
+      className="space-y-5"
       onSubmit={(event) => {
         event.preventDefault();
         if (canSend) create.mutate();
@@ -200,54 +207,120 @@ export function RequestComposer({
       {followUpOf ? (
         <p className="text-sm text-orq-ink-muted">Following up on <span className="font-medium text-orq-ink">{followUpOf.title}</span></p>
       ) : null}
-      <div className="rounded-3xl border border-orq-border bg-orq-raised p-3 shadow-orq-lift transition-colors focus-within:border-orq-ink">
-        <label htmlFor={fieldId} className="sr-only">Describe what you need</label>
-        <Textarea
-          id={fieldId}
-          ref={textareaRef}
-          value={prompt}
-          onChange={(event) => {
-            setPrompt(event.target.value);
-            setEdited(true);
-          }}
-          readOnly={sent !== null}
-          onKeyDown={(event) => {
-            if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && canSend) {
-              event.preventDefault();
-              create.mutate();
-            }
-          }}
-          rows={hero ? 4 : 3}
-          maxLength={MISSION_PROMPT_MAX_LENGTH}
-          placeholder="For example: Plan a month of social posts for my bakery, with captions and a calendar."
-          aria-describedby={`${fieldId}-hint`}
-          aria-invalid={error ? true : undefined}
-          className={cn(
-            "resize-none border-0 bg-transparent dark:bg-transparent text-orq-ink shadow-none placeholder:text-orq-ink-muted focus-visible:ring-0",
-            hero ? "min-h-36 text-lg" : "min-h-24 text-base",
-          )}
-        />
-        <div className="flex flex-wrap items-center justify-between gap-3 px-2 pb-1">
-          <p id={`${fieldId}-hint`} className={cn("text-sm", error ? "text-orq-warn" : "text-orq-ink-muted")} aria-live="polite">
-            {error ?? "You'll see a plan and a cost estimate before any work starts."}
-          </p>
-          <Button type="submit" variant="orq" size="lg" disabled={!canSend} className="min-h-11">
-            {create.isPending ? (sent ? "Uploading files…" : "Sending…") : "Get started"}
-            {create.isPending ? null : <ArrowRight aria-hidden="true" />}
-          </Button>
+      <Collapsible>
+        {/* The request sheet: a head row, the request in serif type with a margin note, and a foot row of actions. */}
+        <div className="border border-orq-border-strong bg-orq-raised shadow-orq-lift transition-colors focus-within:border-orq-ink">
+          <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-b border-orq-border px-5 py-4 md:px-7">
+            <span className="orq-kicker">{followUpOf ? "Follow-up request" : "New request"}</span>
+            <p id={`${fieldId}-hint`} className={cn("text-sm sm:text-right", error ? "text-orq-warn" : "text-orq-ink-muted")} aria-live="polite">
+              {error ?? "You'll see a plan and a cost estimate before any work starts."}
+            </p>
+          </div>
+          <div className={cn("grid", hero && "lg:grid-cols-4")}>
+            <div className={cn(hero && "lg:col-span-3")}>
+              <label htmlFor={fieldId} className="sr-only">Describe what you need</label>
+              <Textarea
+                id={fieldId}
+                ref={textareaRef}
+                value={prompt}
+                onChange={(event) => {
+                  setPrompt(event.target.value);
+                  setEdited(true);
+                }}
+                readOnly={sent !== null}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && canSend) {
+                    event.preventDefault();
+                    create.mutate();
+                  }
+                }}
+                rows={hero ? 4 : 3}
+                maxLength={MISSION_PROMPT_MAX_LENGTH}
+                placeholder="For example: Plan a month of social posts for my bakery, with captions and a calendar."
+                aria-describedby={`${fieldId}-hint`}
+                aria-invalid={error ? true : undefined}
+                className={cn(
+                  "resize-none rounded-none border-0 bg-transparent px-5 pb-3 pt-6.5 font-orq-display font-normal tracking-tight text-orq-ink shadow-none placeholder:text-orq-ink-muted focus-visible:ring-0 md:px-7 dark:bg-transparent",
+                  hero ? "min-h-48 text-2xl leading-tight md:text-2xl lg:text-3xl" : "min-h-28 text-xl leading-snug md:text-xl",
+                )}
+              />
+            </div>
+            {hero ? (
+              <aside aria-label="How a request works" className="flex flex-col gap-3.5 border-t border-orq-border px-5 py-5.5 md:px-6 lg:border-l lg:border-t-0">
+                <p className="orq-kicker">Write it your way</p>
+                <p className="text-sm text-orq-ink-muted">Say what you want at the end, and anything you already have. Add files if they help.</p>
+                <p className="orq-kicker mt-1.5">What happens next</p>
+                <p className="text-sm text-orq-ink-muted">Your Planner asks what it needs to know, then shows the steps, the specialists and a cost estimate. Nothing starts until you approve it.</p>
+              </aside>
+            ) : null}
+          </div>
+          <div className="flex flex-wrap items-end justify-between gap-4 border-t border-orq-border py-3.5 pl-5 pr-4 md:pl-7 md:pr-4.5">
+            <div className="flex flex-wrap items-end gap-2.5">
+              <RequestFileList
+                files={files}
+                disabled={create.isPending || sent !== null}
+                onAdd={(picked) => setFiles((current) => [
+                  ...current,
+                  ...picked.slice(0, MAX_REQUEST_FILES - current.length)
+                    .map((file) => ({ key: createUuid(), file, status: "waiting" as const, error: null })),
+                ])}
+                onRemove={(key) => setFiles((current) => current.filter((item) => item.key !== key))}
+              />
+              <CollapsibleTrigger className={cn(CHIP, "group")}>
+                More options
+                <ChevronDown className="size-4 transition-transform group-data-[state=open]:rotate-180" aria-hidden="true" />
+              </CollapsibleTrigger>
+            </div>
+            <button type="submit" disabled={!canSend} className={cn(BUTTON_PRIMARY, "disabled:cursor-not-allowed")}>
+              {create.isPending ? (sent ? "Uploading files…" : "Sending…") : "Get started"}
+              {create.isPending ? null : <ArrowRight className="size-4.5" aria-hidden="true" />}
+            </button>
+          </div>
+          <CollapsibleContent className="border-t border-orq-border px-5 py-5 md:px-7">
+            <label className="flex flex-wrap items-center gap-3 text-sm text-orq-ink">
+              <span>Most I want to spend on the work</span>
+              <span className="relative">
+                <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-orq-ink-muted">$</span>
+                <Input
+                  value={limit}
+                  onChange={(event) => setLimit(event.target.value)}
+                  inputMode="decimal"
+                  placeholder="No limit set"
+                  aria-invalid={limitInvalid || undefined}
+                  className="min-h-11 w-40 rounded-full pl-6 font-mono"
+                />
+              </span>
+            </label>
+            <p className="mt-2 text-sm text-orq-ink-muted">
+              {limitInvalid
+                ? "Enter an amount in dollars, like 25 or 25.50."
+                : "Plans that would cost more than this are flagged before you approve them. You set the exact limit when you start work."}
+            </p>
+            {followUpOf ? null : (
+              <div className="mt-4 space-y-1.5">
+                <label htmlFor={`${fieldId}-project`} className="block text-sm text-orq-ink">Where the work goes</label>
+                <select
+                  id={`${fieldId}-project`}
+                  className="orq-focus min-h-11 rounded-full border border-orq-border-strong bg-orq-surface px-4 text-sm text-orq-ink"
+                  value={projectId}
+                  onChange={(event) => setProjectId(event.target.value)}
+                  aria-describedby={`${fieldId}-project-hint`}
+                >
+                  <option value="">A new project</option>
+                  {existingProjects.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}
+                </select>
+                <p id={`${fieldId}-project-hint`} className="text-sm text-orq-ink-muted">
+                  {projects.isError
+                    ? `Your projects didn't load, so this request gets a new one: ${errorText(projects.error)}`
+                    : projectId
+                      ? "Your team works alongside what's already there. Starting work adds this request's spending limit to that project's limit."
+                      : "This request gets a project of its own."}
+                </p>
+              </div>
+            )}
+          </CollapsibleContent>
         </div>
-      </div>
-
-      <RequestFileList
-        files={files}
-        disabled={create.isPending || sent !== null}
-        onAdd={(picked) => setFiles((current) => [
-          ...current,
-          ...picked.slice(0, MAX_REQUEST_FILES - current.length)
-            .map((file) => ({ key: createUuid(), file, status: "waiting" as const, error: null })),
-        ])}
-        onRemove={(key) => setFiles((current) => current.filter((item) => item.key !== key))}
-      />
+      </Collapsible>
 
       {sent && !create.isPending && (failedFiles.length || files.every((item) => item.status === "uploaded")) ? (
         <div role="alert" className="space-y-2 rounded-lg bg-orq-danger-soft px-3 py-2 text-sm text-orq-danger">
@@ -285,72 +358,24 @@ export function RequestComposer({
         </p>
       ) : null}
 
-      <Collapsible>
-        <CollapsibleTrigger className="orq-focus group inline-flex min-h-11 items-center gap-1 rounded-md text-sm text-orq-ink-muted hover:text-orq-ink">
-          More options
-          <ChevronDown className="size-4 transition-transform group-data-[state=open]:rotate-180" aria-hidden="true" />
-        </CollapsibleTrigger>
-        <CollapsibleContent className="pt-2">
-          <label className="flex flex-wrap items-center gap-3 text-sm text-orq-ink">
-            <span>Most I want to spend on the work</span>
-            <span className="relative">
-              <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-orq-ink-muted">$</span>
-              <Input
-                value={limit}
-                onChange={(event) => setLimit(event.target.value)}
-                inputMode="decimal"
-                placeholder="No limit set"
-                aria-invalid={limitInvalid || undefined}
-                className="w-40 pl-6 font-mono"
-              />
-            </span>
-          </label>
-          <p className="mt-2 text-sm text-orq-ink-muted">
-            {limitInvalid
-              ? "Enter an amount in dollars, like 25 or 25.50."
-              : "Plans that would cost more than this are flagged before you approve them. You set the exact limit when you start work."}
-          </p>
-          {followUpOf ? null : (
-            <div className="mt-4 space-y-1.5">
-              <label htmlFor={`${fieldId}-project`} className="block text-sm text-orq-ink">Where the work goes</label>
-              <select
-                id={`${fieldId}-project`}
-                className="orq-focus min-h-11 rounded-lg border border-orq-border bg-orq-surface px-3 text-sm text-orq-ink"
-                value={projectId}
-                onChange={(event) => setProjectId(event.target.value)}
-                aria-describedby={`${fieldId}-project-hint`}
-              >
-                <option value="">A new project</option>
-                {existingProjects.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}
-              </select>
-              <p id={`${fieldId}-project-hint`} className="text-sm text-orq-ink-muted">
-                {projects.isError
-                  ? `Your projects didn't load, so this request gets a new one: ${errorText(projects.error)}`
-                  : projectId
-                    ? "Your team works alongside what's already there. Starting work adds this request's spending limit to that project's limit."
-                    : "This request gets a project of its own."}
-              </p>
-            </div>
-          )}
-        </CollapsibleContent>
-      </Collapsible>
-
       {examples.length ? (
-        <div className="space-y-2">
-          <p className="text-sm text-orq-ink-muted">Try one of these</p>
-          <ul className="flex flex-wrap gap-2">
-            {examples.map((example) => (
-              <li key={example}>
+        <div className="flex flex-wrap items-center gap-2.5">
+          <p className="orq-kicker mr-1.5">Or start from</p>
+          <ul className="contents">
+            {examples.map((example, index) => (
+              <li key={example.prompt}>
                 <button
                   type="button"
                   onClick={() => {
-                    setPrompt(example);
+                    setPrompt(example.prompt);
                     setEdited(true);
                     textareaRef.current?.focus();
                   }}
-                  className="orq-focus min-h-11 rounded-full border border-orq-border bg-transparent px-4 py-2 text-left text-sm text-orq-ink transition-colors hover:border-orq-ink hover:bg-orq-raised"
+                  title={example.prompt}
+                  className={CHIP}
                 >
-                  {example}
+                  <span className="orq-display text-sm text-orq-ink-muted">{String(index + 1).padStart(2, "0")}</span>
+                  {example.label}
                 </button>
               </li>
             ))}

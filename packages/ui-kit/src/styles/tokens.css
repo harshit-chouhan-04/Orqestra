@@ -63,6 +63,10 @@
   --color-orq-danger: var(--orq-danger);
   --color-orq-danger-soft: var(--orq-danger-soft);
   --color-orq-stone: var(--orq-stone);
+  --color-orq-sunken: var(--orq-sunken);
+  --color-orq-ink-soft: var(--orq-ink-soft);
+  --color-orq-border-strong: var(--orq-border-strong);
+  --color-orq-accent-deep: var(--orq-accent-deep);
   --color-orq-coral: var(--orq-coral);
   --color-orq-sage: var(--orq-sage);
   --color-orq-night: var(--orq-night);
@@ -671,7 +675,8 @@
    a sans for everything you read and use. Light-first; dark follows the app theme.
    Contrast (WCAG 2.x, measured): ink on ivory 16.6:1, ink-muted 5.2:1
    (dark 8.2:1), cobalt on ivory 5.3:1 (dark 7.9:1), white on cobalt 5.8:1,
-   warn 6.4:1, success 7.1:1, night-muted on night 9.7:1.
+   warn 6.4:1, success 7.1:1, night-muted on night 9.7:1; ink-soft on ivory
+   8.6:1 (dark 12.0:1), accent-deep on ivory 7.2:1 (dark 10.2:1). Sunken is the sidebar.
    ========================================================================== */
 :root {
   --orq-surface: #f8f6f1;
@@ -690,6 +695,10 @@
   --orq-danger-soft: #fbe5e1;
   /* Studio accents: drawn shapes and tints, never text. */
   --orq-stone: #eae6de;
+  --orq-sunken: #f1ede5;
+  --orq-ink-soft: #4a4741;
+  --orq-border-strong: #dcd6ca;
+  --orq-accent-deep: #3445b8;
   --orq-coral: #e58b72;
   --orq-sage: #b7c5b0;
   /* The ink band: one dark section per page at most. */
@@ -723,6 +732,10 @@
   --orq-danger: #f2a49a;
   --orq-danger-soft: #3a1a17;
   --orq-stone: #2c2a26;
+  --orq-sunken: #1b1a17;
+  --orq-ink-soft: #d6d1c6;
+  --orq-border-strong: #4a463f;
+  --orq-accent-deep: #b6bef6;
   --orq-coral: #d9826a;
   --orq-sage: #8fa087;
   --orq-night: #0e0d0c;

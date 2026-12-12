@@ -1,15 +1,18 @@
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { ArrowRight, ArrowUpRight, Hand } from "lucide-react";
+import { ArrowRight, ArrowUpRight } from "lucide-react";
 import { Link, useLocation } from "react-router-dom";
 import { missionsApi } from "../api/missions";
 import { useWorkspace } from "../context/WorkspaceContext";
 import { queryKeys } from "../lib/queryKeys";
-import { DISCOVER_CATEGORIES, HOME_EXAMPLE_PROMPTS } from "../lib/discover";
+import { DISCOVER_CATEGORIES } from "../lib/discover";
+import { cn } from "../lib/utils";
 import { requestStatus, sortRequests } from "../lib/status";
 import { OrqestraFrame } from "../components/OrqestraFrame";
 import { RequestComposer, type RequestComposerSeed } from "../components/RequestComposer";
-import { HowItWorks, InControl, PlatformIntro } from "../components/PlatformSections";
+import {
+  BUTTON_PRIMARY, DISPLAY, H2, H3, HowItWorks, InControl, LEDE, PAGE, PlatformIntro, SECTION_Y, TITLE,
+} from "../components/PlatformSections";
 
 /** How many of the newest requests Home reads to find the ones that need you. */
 const RECENT_POOL = 50;
@@ -35,11 +38,15 @@ function greeting(name: string | null | undefined): string {
 }
 
 function scrollToComposer() {
-  window.scrollTo({ top: 0, behavior: "smooth" });
+  // The page scrolls inside the frame's main area, not the window.
+  document.getElementById("orq-main")?.scrollTo?.({ top: 0, behavior: "smooth" });
   document.getElementById("orq-request-box")?.querySelector("textarea")?.focus({ preventScroll: true });
 }
 
-/** A slim line when requests are waiting for you; nothing otherwise. */
+/**
+ * The decision band: shown only when requests are waiting for you, and a
+ * spacer otherwise. Every word comes from the request list.
+ */
 function NeedsYou({ companyId }: { companyId: string }) {
   const listQuery = useQuery({
     queryKey: queryKeys.missions.page(companyId, { limit: RECENT_POOL }),
@@ -50,95 +57,110 @@ function NeedsYou({ companyId }: { companyId: string }) {
     [listQuery.data],
   );
   if (listQuery.isError) {
-    return <p role="status" className="text-sm text-orq-ink-muted">Your requests didn't load. <Link to="/work" className="orq-focus underline underline-offset-2">Open My Work</Link></p>;
+    return (
+      <div className={cn(PAGE, "py-14 md:py-20")}>
+        <p role="status" className="text-sm text-orq-ink-muted">Your requests didn't load. <Link to="/work" className="orq-focus underline underline-offset-2">Open My Work</Link></p>
+      </div>
+    );
   }
-  if (!waiting.length) return null;
+  if (!waiting.length) return <div aria-hidden="true" className="h-14 md:h-24" />;
   const first = waiting[0]!;
   return (
-    <Link
-      to={waiting.length === 1 ? `/work/${first.id}` : "/work"}
-      className="orq-focus group flex min-h-14 items-center gap-3 rounded-full border border-orq-border bg-orq-raised py-2 pl-3 pr-5 text-left transition-colors hover:border-orq-ink"
-    >
-      <span className="grid size-9 shrink-0 place-items-center rounded-full bg-orq-warn-soft text-orq-warn"><Hand className="size-4" aria-hidden="true" /></span>
-      <span className="min-w-0 flex-1 text-sm text-orq-ink">
-        <span className="font-medium">{waiting.length === 1 ? "A request needs you: " : `${waiting.length} requests need you. `}</span>
-        <span className="text-orq-ink-muted">{waiting.length === 1 ? first.title : "Open My Work to see them."}</span>
-      </span>
-      <ArrowRight className="size-4 shrink-0 text-orq-ink-muted transition-transform group-hover:translate-x-0.5" aria-hidden="true" />
-    </Link>
+    <section aria-label="Needs you" className="my-14 bg-orq-night text-orq-night-ink md:my-24">
+      <div className={cn(PAGE, "flex flex-wrap items-center justify-between gap-6 py-5.5")}>
+        <div className="flex min-w-0 flex-wrap items-center gap-x-4.5 gap-y-2">
+          <span className="orq-kicker text-orq-night-muted">Needs you</span>
+          <p className="orq-display min-w-0 text-2xl md:text-3xl">
+            {waiting.length === 1 ? first.title : `${waiting.length} requests are waiting for you.`}
+          </p>
+        </div>
+        <Link
+          to={waiting.length === 1 ? `/work/${first.id}` : "/work"}
+          className="orq-focus inline-flex h-12 shrink-0 items-center gap-2.5 rounded-full bg-orq-night-ink px-5.5 text-sm font-medium text-orq-night transition-opacity hover:opacity-90"
+        >
+          {waiting.length === 1 ? "Open the request" : "Open My Work"} <ArrowRight className="size-4.5" aria-hidden="true" />
+        </Link>
+      </div>
+    </section>
   );
 }
 
 function Hero({ companyId, seed }: { companyId: string; seed: RequestComposerSeed | null }) {
   const { user } = useWorkspace();
   return (
-    <section aria-labelledby="orq-hero" className="orq-page mx-auto px-4 pb-16 pt-12 md:px-6 lg:px-10 lg:pt-20">
-      <div className="grid gap-10 lg:grid-cols-12">
-        <div className="space-y-6 lg:col-span-5">
-          <p className="orq-kicker">{greeting(user.name)}</p>
-          <h1 id="orq-hero" className="orq-display text-5xl text-orq-ink sm:text-6xl lg:text-7xl">
-            Big ideas deserve <em>a team.</em>
-          </h1>
-          <p className="max-w-md text-lg text-orq-ink-muted">
+    <>
+      <section aria-labelledby="orq-hero" className={cn(PAGE, "pt-10 md:pt-16 lg:pt-22")}>
+        <div className="grid items-end gap-x-6 gap-y-8 xl:grid-cols-12">
+          <div className="xl:col-span-8">
+            <p className="orq-kicker mb-5.5">{greeting(user.name)}</p>
+            <h1 id="orq-hero" className={DISPLAY}>
+              {"Big ideas "}<br className="hidden sm:inline" />deserve <em>a team.</em>
+            </h1>
+          </div>
+          <p className={cn(LEDE, "xl:col-span-4")}>
             What do you need done? Describe it in your own words. You'll see a plan and a cost estimate before any work starts.
           </p>
         </div>
-        <div id="orq-request-box" className="space-y-4 lg:col-span-7 lg:pt-4">
-          <NeedsYou companyId={companyId} />
-          <RequestComposer companyId={companyId} seed={seed} examples={seed ? [] : HOME_EXAMPLE_PROMPTS} />
-        </div>
-      </div>
-    </section>
+      </section>
+      <section aria-label="Your request" id="orq-request-box" className={cn(PAGE, "mt-10 md:mt-16")}>
+        <RequestComposer companyId={companyId} seed={seed} examples={seed ? [] : STARTING_POINTS} />
+      </section>
+      <NeedsYou companyId={companyId} />
+    </>
   );
 }
 
-function WhatYouCanAsk({ onPick }: { onPick: (prompt: string) => void }) {
+/** Short starting points under the request box, one per kind of work. */
+const STARTING_POINTS = DISCOVER_CATEGORIES
+  .filter((category) => category.prompts.length)
+  .slice(0, 6)
+  .map((category) => ({ label: category.title, prompt: category.prompts[0]! }));
+
+/** The Discover index: every kind of work, each filling the request box with an example. */
+function StartingPoints({ onPick }: { onPick: (prompt: string) => void }) {
+  const categories = DISCOVER_CATEGORIES.filter((category) => category.prompts.length);
   return (
-    <section aria-labelledby="orq-kinds" className="orq-page mx-auto px-4 py-16 md:px-6 lg:px-10 lg:py-24">
-      <div className="mb-10 grid gap-6 lg:grid-cols-12 lg:items-end">
-        <div className="space-y-4 lg:col-span-7">
-          <p className="orq-kicker">The specialists</p>
-          <h2 id="orq-kinds" className="orq-display text-5xl text-orq-ink sm:text-6xl">A team that <em>fits the job.</em></h2>
+    <section aria-labelledby="orq-kinds" className={cn(PAGE, SECTION_Y)}>
+      <div className="grid gap-x-6 gap-y-8 lg:grid-cols-12">
+        <div className="flex flex-col items-start lg:col-span-4">
+          <p className="orq-kicker mb-3.5">Discover</p>
+          <h2 id="orq-kinds" className={cn(H2, "mb-4.5")}>Not sure where <em>to start?</em></h2>
+          <p className="mb-6 text-sm leading-relaxed text-orq-ink-soft">
+            Pick a kind of work to fill the request box with an example. Your Planner brings in only the specialists it needs, and you can change every word before you send it.
+          </p>
+          <Link to="/discover" className="orq-focus inline-flex min-h-11 items-center gap-1.5 text-sm font-medium text-orq-ink hover:text-orq-accent">
+            <span className="border-b border-current pb-px">Browse every starting point</span> <ArrowRight className="size-3.5" aria-hidden="true" />
+          </Link>
         </div>
-        <p className="text-base text-orq-ink-muted lg:col-span-4 lg:col-start-9">
-          Your Planner brings in only the specialists a request needs, and they hand work to each other so you don't have to. Pick one to start from an example.
-        </p>
+        <ol className="lg:col-span-7 lg:col-start-6">
+          {categories.map((category, index) => (
+            <li key={category.key} className="border-t border-orq-border last:border-b">
+              <button
+                type="button"
+                onClick={() => onPick(category.prompts[0]!)}
+                className="orq-focus group flex min-h-16 w-full items-center gap-4 px-1 py-2.5 text-left transition-all hover:pl-3.5 hover:text-orq-accent-deep"
+              >
+                <span className="orq-display w-10 shrink-0 text-base text-orq-ink-muted">{String(index + 1).padStart(2, "0")}</span>
+                <span className={cn(H3, "flex-1 group-hover:text-orq-accent-deep")}>{category.title}</span>
+                <span className="hidden max-w-64 text-right text-sm text-orq-ink-muted md:block">{category.description}</span>
+                <ArrowUpRight className="size-4.5 shrink-0" aria-hidden="true" />
+              </button>
+            </li>
+          ))}
+        </ol>
       </div>
-      <ul className="grid border-t border-orq-ink sm:grid-cols-2 lg:grid-cols-3">
-        {DISCOVER_CATEGORIES.filter((category) => category.prompts.length).slice(0, 9).map((category) => (
-          <li key={category.key} className="border-b border-orq-border">
-            <button
-              type="button"
-              onClick={() => onPick(category.prompts[0]!)}
-              className="orq-focus group flex min-h-11 w-full items-start gap-4 py-6 pr-4 text-left"
-            >
-              <span className="grid size-12 shrink-0 place-items-center rounded-full bg-orq-stone text-orq-ink transition-colors group-hover:bg-orq-accent group-hover:text-orq-accent-foreground">
-                <category.icon className="size-5" aria-hidden="true" />
-              </span>
-              <span className="min-w-0 flex-1 space-y-1">
-                <span className="orq-display block text-2xl text-orq-ink">{category.title}</span>
-                <span className="block text-sm text-orq-ink-muted">{category.description}</span>
-              </span>
-              <ArrowUpRight className="mt-1 size-4 shrink-0 text-orq-ink-muted group-hover:text-orq-accent" aria-hidden="true" />
-            </button>
-          </li>
-        ))}
-      </ul>
-      <Link to="/discover" className="orq-focus mt-8 inline-flex min-h-11 items-center gap-1 border-b border-orq-ink text-sm text-orq-ink">
-        Browse every starting point <ArrowRight className="size-4" aria-hidden="true" />
-      </Link>
     </section>
   );
 }
 
 function Closer() {
   return (
-    <section aria-labelledby="orq-closer" className="orq-page mx-auto px-4 py-16 md:px-6 lg:px-10 lg:py-24">
-      <div className="flex flex-col items-start gap-6 border-t border-orq-ink pt-12">
-        <h2 id="orq-closer" className="orq-display text-5xl text-orq-ink sm:text-6xl">Start with <em>a sentence.</em></h2>
-        <p className="max-w-lg text-lg text-orq-ink-muted">Say what you want in your own words. You'll see the plan and the estimate before anything is spent.</p>
-        <button type="button" onClick={scrollToComposer} className="orq-focus inline-flex min-h-11 items-center gap-2 rounded-full bg-orq-accent px-6 text-sm font-medium text-orq-accent-foreground hover:bg-orq-accent/90">
-          Write your request <ArrowRight className="size-4" aria-hidden="true" />
+    <section aria-labelledby="orq-closer" className={cn(PAGE, "pb-18 md:pb-32")}>
+      <div className="flex flex-col items-start gap-5.5 border-t border-orq-ink pt-10 md:pt-16">
+        <h2 id="orq-closer" className={cn(TITLE, "text-orq-ink")}>Start with <em>a sentence.</em></h2>
+        <p className={cn(LEDE, "max-w-lg")}>Say what you want in your own words. You'll see the plan and the estimate before anything is spent.</p>
+        <button type="button" onClick={scrollToComposer} className={BUTTON_PRIMARY}>
+          Write your request <ArrowRight className="size-4.5" aria-hidden="true" />
         </button>
       </div>
     </section>
@@ -159,8 +181,8 @@ export function OrqestraHome() {
           <Hero companyId={selectedCompanyId} seed={seed} />
           <PlatformIntro />
           <HowItWorks />
-          <WhatYouCanAsk onPick={(prompt) => { setPicked({ prompt }); scrollToComposer(); }} />
           <InControl />
+          <StartingPoints onPick={(prompt) => { setPicked({ prompt }); scrollToComposer(); }} />
           <Closer />
         </>
       ) : null}

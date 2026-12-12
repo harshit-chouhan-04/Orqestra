@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowUp, Hand, ListChecks, Menu, PanelRightClose, Plus, RotateCcw, Users, Wallet, X } from "lucide-react";
+import { ArrowUp, FileText, Hand, ListChecks, Menu, RotateCcw, Users, Wallet, X } from "lucide-react";
 import type { MissionView } from "@paperclipai/shared";
 import { missionsApi } from "../api/missions";
 import { approvalsApi } from "../api/approvals";
@@ -14,13 +14,11 @@ import {
   phaseHeadline,
   REQUIREMENT_COPY,
   requestStatus,
-  sortRequests,
   stepCounts,
   STOP_COPY,
-  type RequestStatus,
 } from "../lib/status";
 import { useRequestDocuments } from "../lib/useRequestDocuments";
-import { Link, NavLink, useParams, useSearchParams } from "react-router-dom";
+import { Link, useParams, useSearchParams } from "react-router-dom";
 import { Button } from "@paperclipai/ui-kit/button";
 import { Skeleton } from "@paperclipai/ui-kit/skeleton";
 import {
@@ -38,19 +36,16 @@ import { RaiseLimit } from "../components/RaiseLimit";
 import { InteractionResolver } from "../components/InteractionResolver";
 import { PageSkeleton } from "../components/PageSkeleton";
 import { QueryErrorState, useQueryView } from "../components/QueryView";
-import { ORQESTRA_NAV, OrqestraFrame, Wordmark } from "../components/OrqestraFrame";
-import { CreditBalance } from "../components/CreditBalance";
-import { StatusPill } from "../components/StatusPill";
+import { OrqestraFrame, useOpenSidebar } from "../components/OrqestraFrame";
+import { RequestStatusMark, StatusMark } from "../components/StatusPill";
 import { BriefSummary, PlanReview } from "../components/PlanReview";
 import { extraText, StartWorkDialog } from "../components/StartWorkDialog";
-import { SpendMeter } from "../components/SpendMeter";
-import { StepList, TeamList } from "../components/WorkProgress";
+import { SpendLine, SpendMeter, spendLineText } from "../components/SpendMeter";
+import { Monogram, StepList, TeamList } from "../components/WorkProgress";
 import { ResultsView } from "../components/ResultsView";
 
 /** How often an unfinished request rechecks its state while the page is open. */
 const LIVE_REFRESH_MS = 15_000;
-/** How many requests the sidebar lists. */
-const SIDEBAR_LIMIT = 50;
 
 function errorText(error: unknown): string {
   return error instanceof ApiError || error instanceof Error ? error.message : "Something went wrong.";
@@ -180,53 +175,68 @@ function RequirementDecision({ mission, approvalId }: { mission: MissionView; ap
 /** The Planner's mark in the thread: the Orqestra monogram. */
 function PlannerMark() {
   return (
-    <span aria-hidden="true" className="orq-display flex size-9 shrink-0 items-center justify-center rounded-full bg-orq-ink text-base text-orq-surface">
-      O<em>q</em>
+    <span aria-hidden="true" className="flex size-9 shrink-0 items-center justify-center whitespace-nowrap rounded-full bg-orq-ink font-orq-display text-lg tracking-tight text-orq-surface">
+      O<em className="text-orq-accent-soft">q</em>
     </span>
   );
 }
 
 /** What you wrote, on the right. */
-function You({ label = "You", children }: { label?: string; children: ReactNode }) {
+function You({ label, children }: { label?: string; children: ReactNode }) {
   return (
-    <li className="flex justify-end">
-      <div className="max-w-xl space-y-1">
-        <p className="text-right text-xs text-orq-ink-muted">{label}</p>
-        <div className="whitespace-pre-wrap rounded-3xl rounded-br-md bg-orq-stone px-5 py-3 text-base text-orq-ink">{children}</div>
-      </div>
-    </li>
-  );
-}
-
-/** A message from your Planner. The words describe the request's real state; nothing here is invented. */
-function Planner({ lead, children, live }: { lead: ReactNode; children?: ReactNode; live?: boolean }) {
-  return (
-    <li className="flex gap-3">
-      <PlannerMark />
-      <div className="min-w-0 flex-1 space-y-3">
-        <p className="flex flex-wrap items-center gap-2 text-xs text-orq-ink-muted">
-          <span className="font-medium text-orq-ink">Your Planner</span>
-          <span className="rounded-full border border-orq-border px-2 py-0.5">AI</span>
-        </p>
-        <div className="text-base text-orq-ink" aria-live={live ? "polite" : undefined}>{lead}</div>
+    <li className="ml-auto flex w-full max-w-2xl flex-col items-end gap-1">
+      {label ? <p className="text-xs text-orq-ink-muted">{label}</p> : null}
+      <div className="whitespace-pre-wrap max-w-4/5 rounded-3xl rounded-br-md bg-orq-stone px-4.5 py-3 text-base leading-relaxed text-orq-ink">
+        {label ? null : <span className="sr-only">You: </span>}
         {children}
       </div>
     </li>
   );
 }
 
-/** A card inside a Planner message: a plan, a decision, results. */
-function ThreadCard({ title, children, id, tone = "paper" }: { title?: string; children: ReactNode; id?: string; tone?: "paper" | "attention" }) {
+/** A message from your Planner. The words describe the request's real state; nothing here is invented. */
+function Planner({ lead, step, children, live, id }: { lead: ReactNode; step?: string | null; children?: ReactNode; live?: boolean; id?: string }) {
+  return (
+    <li id={id} className="flex items-start gap-3.5">
+      <PlannerMark />
+      <div className="min-w-0 flex-1">
+        <p className="flex min-h-5.5 flex-wrap items-center gap-2 text-sm font-semibold text-orq-ink">
+          Your Planner
+          <span className="rounded-full border border-orq-border-strong px-2 text-xs font-medium tracking-wide text-orq-ink-muted">AI specialist</span>
+        </p>
+        {step ? <p className="mt-0.5 text-xs text-orq-ink-muted">{step}</p> : null}
+        <div className="mt-1.5 text-base leading-relaxed text-orq-ink" aria-live={live ? "polite" : undefined}>{lead}</div>
+        {children}
+      </div>
+    </li>
+  );
+}
+
+/** A card inside a Planner message: a plan, a decision, results. Asks for you are coral. */
+function ThreadCard({ title, kicker, status, children, id, tone = "paper" }: {
+  title?: string;
+  kicker?: string;
+  status?: ReactNode;
+  children: ReactNode;
+  id?: string;
+  tone?: "paper" | "attention";
+}) {
   return (
     <section
       id={id}
       aria-labelledby={id && title ? `${id}-title` : undefined}
       className={cn(
-        "space-y-4 rounded-2xl border p-5 sm:p-6",
-        tone === "attention" ? "border-orq-coral bg-orq-raised" : "border-orq-border bg-orq-raised",
+        "mt-3.5 space-y-4 rounded-sm border px-5.5 py-5",
+        tone === "attention" ? "border-orq-coral bg-orq-warn-soft" : "border-orq-border-strong bg-orq-raised shadow-orq-lift",
       )}
     >
-      {title ? <h2 id={id ? `${id}-title` : undefined} className="orq-display text-2xl text-orq-ink">{title}</h2> : null}
+      {kicker || status || tone === "attention" ? (
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          {kicker ? <p className="orq-kicker">{kicker}</p> : null}
+          {status ?? (tone === "attention" ? <StatusMark state="waiting" label="Needs you" /> : null)}
+        </div>
+      ) : null}
+      {title ? <h2 id={id ? `${id}-title` : undefined} className="orq-display text-2xl text-orq-ink sm:text-3xl">{title}</h2> : null}
       {children}
     </section>
   );
@@ -234,18 +244,18 @@ function ThreadCard({ title, children, id, tone = "paper" }: { title?: string; c
 
 function SystemLine({ children }: { children: ReactNode }) {
   return (
-    <li className="flex items-center gap-3 text-xs text-orq-ink-muted" role="note">
-      <span className="h-px flex-1 bg-orq-border" aria-hidden="true" />
+    <li className="flex items-center gap-3.5 text-xs text-orq-ink-muted" role="note">
+      <span className="h-px flex-1 bg-orq-border-strong" aria-hidden="true" />
       <span className="text-center">{children}</span>
-      <span className="h-px flex-1 bg-orq-border" aria-hidden="true" />
+      <span className="h-px flex-1 bg-orq-border-strong" aria-hidden="true" />
     </li>
   );
 }
 
-/** Shown while the Planner is still working on something: honest, with no made-up progress. */
+/** Shown while the Planner is really working on something: honest, with no made-up progress. */
 function Working({ children }: { children: ReactNode }) {
   return (
-    <span className="inline-flex items-center gap-2 text-orq-ink-muted">
+    <span className="inline-flex items-center gap-2.5 text-sm text-orq-ink-muted">
       <span className="inline-flex gap-1" aria-hidden="true">
         {[0, 1, 2].map((dot) => (
           <span key={dot} className="size-1.5 rounded-full bg-orq-ink-muted motion-safe:animate-pulse" />
@@ -276,11 +286,11 @@ function Thread({ mission, openPanel }: { mission: MissionView; openPanel: (pane
 
   return (
     <>
-      <You label={mission.rounds.length > 1 ? `You · Round ${mission.round}` : "You"}>{mission.prompt}</You>
+      <You label={mission.rounds.length > 1 ? `You · Round ${mission.round}` : undefined}>{mission.prompt}</You>
 
       {mission.brief ? (
         <Planner lead="Here's what I understood from your request.">
-          <ThreadCard>
+          <ThreadCard kicker="Your request, as I understood it">
             {brief.isLoading ? <Skeleton className="h-24" /> : brief.data ? <BriefSummary brief={brief.data} /> : (
               <p className="text-sm text-orq-ink-muted">The summary couldn't be loaded. The full brief is on the request's task.</p>
             )}
@@ -307,7 +317,13 @@ function Thread({ mission, openPanel }: { mission: MissionView; openPanel: (pane
 
       {showPlan ? (
         <Planner lead="Here's the plan: the steps, who does them and what it should cost.">
-          <ThreadCard title="The plan">
+          <ThreadCard
+            kicker="Plan"
+            title="The plan"
+            status={mission.phase === "awaiting_approval"
+              ? <StatusMark state="review" label="Ready for your review" />
+              : mission.phase === "approved" ? <StatusMark state="done" label="Approved" /> : undefined}
+          >
             {plan.isLoading ? <Skeleton className="h-40" /> : <PlanReview mission={mission} plan={plan.data ?? null} />}
           </ThreadCard>
         </Planner>
@@ -316,7 +332,7 @@ function Thread({ mission, openPanel }: { mission: MissionView; openPanel: (pane
       {mission.changeRequest && (mission.revision || mission.phase === "replanning") ? <You label="You asked for changes">{mission.changeRequest}</You> : null}
       {mission.revision ? (
         <Planner lead="Here's what your changes would do.">
-          <ThreadCard title="What changes" id="orq-revision"><RevisionChanges mission={mission} /></ThreadCard>
+          <ThreadCard kicker="Changes to the plan" title="What changes" id="orq-revision"><RevisionChanges mission={mission} /></ThreadCard>
         </Planner>
       ) : mission.phase === "replanning" && mission.changeRequest ? (
         <Planner lead={<Working>Updating the plan. Your team keeps going meanwhile.</Working>} live />
@@ -339,7 +355,7 @@ function Thread({ mission, openPanel }: { mission: MissionView; openPanel: (pane
 
       {mission.phase === "approved" ? (
         <Planner lead={mission.revisionPending ? "Your changes are approved." : "Your plan is approved."}>
-          <ThreadCard title={mission.revisionPending ? "Ready to apply" : "Ready to start"} id="orq-start" tone="attention">
+          <ThreadCard kicker="Start work" title={mission.revisionPending ? "Ready to apply" : "Ready to start"} id="orq-start" tone="attention">
             <p className="text-base text-orq-ink-muted">
               {mission.revisionPending
                 ? "Check the spending limit and apply them when you're ready. Until then your team keeps working on the current plan."
@@ -353,8 +369,8 @@ function Thread({ mission, openPanel }: { mission: MissionView; openPanel: (pane
       {mission.execution ? <SystemLine>Work started</SystemLine> : null}
 
       {mission.execution && !showResults ? (
-        <Planner lead={phaseHeadline(mission)} live>
-          <ThreadCard>
+        <Planner lead={phaseHeadline(mission)} step={mission.digest.steps.activeTitle} live>
+          <ThreadCard kicker="Progress" status={<RequestStatusMark status={requestStatus(mission)} />}>
             <p className="orq-display text-3xl text-orq-ink">
               {counts.done} of {counts.total} {counts.total === 1 ? "step" : "steps"} done
             </p>
@@ -389,7 +405,7 @@ function Thread({ mission, openPanel }: { mission: MissionView; openPanel: (pane
       ) : null}
 
       {showResults ? (
-        <Planner lead={mission.phase === "completed" ? "Your results are ready." : "Here's what was finished before work stopped."}>
+        <Planner id="orq-results" lead={mission.phase === "completed" ? "Your results are ready." : "Here's what was finished before work stopped."}>
           <ResultsView mission={mission} brief={brief.data ?? null} plan={plan.data ?? null} report={report.data ?? null} />
         </Planner>
       ) : null}
@@ -429,9 +445,8 @@ function ChangeComposer({ mission }: { mission: MissionView }) {
         event.preventDefault();
         if (canSend) send.mutate();
       }}
-      className="space-y-2"
     >
-      <div className="flex items-end gap-2 rounded-3xl border border-orq-border bg-orq-raised p-2 pl-5 shadow-orq-lift focus-within:border-orq-ink">
+      <div className="rounded-3xl border border-orq-border-strong bg-orq-raised pb-2.5 pl-4.5 pr-3 pt-3 shadow-orq-lift focus-within:border-orq-ink-muted">
         <label htmlFor={fieldId} className="sr-only">Ask for changes</label>
         <textarea
           id={fieldId}
@@ -449,19 +464,26 @@ function ChangeComposer({ mission }: { mission: MissionView }) {
           }}
           placeholder={left > 0 ? "Ask for changes to this request…" : "You've used every change for this request."}
           aria-describedby={`${fieldId}-hint`}
-          className="max-h-52 min-h-11 flex-1 resize-none bg-transparent py-2.5 text-base text-orq-ink outline-none placeholder:text-orq-ink-muted"
+          className="block max-h-52 min-h-11 w-full resize-none bg-transparent pb-2 pt-1 text-base leading-normal text-orq-ink outline-none placeholder:text-orq-ink-muted"
         />
-        <Button type="submit" variant="orq" size="icon" className="size-11" disabled={!canSend} aria-label="Send changes">
-          <ArrowUp aria-hidden="true" />
-        </Button>
+        <div className="flex items-end justify-between gap-3">
+          <p id={`${fieldId}-hint`} className="min-w-0 flex-1 pb-1 text-xs text-orq-ink-muted" aria-live="polite">
+            {send.isError
+              ? <span role="alert" className="text-orq-danger">Nothing changed: {errorText(send.error)}</span>
+              : send.isPending
+                ? "Sending your changes…"
+                : `Your Planner updates the plan while your team keeps working, and you approve it before anything switches. ${left === 1 ? "This is the last change you can ask for." : `${left} changes left.`}`}
+          </p>
+          <button
+            type="submit"
+            disabled={!canSend}
+            aria-label="Send changes"
+            className="orq-focus flex size-11 shrink-0 items-center justify-center rounded-full bg-orq-accent text-orq-accent-foreground transition-colors hover:bg-orq-accent-deep disabled:bg-orq-border-strong disabled:text-orq-ink-muted"
+          >
+            <ArrowUp className="size-4.5" aria-hidden="true" />
+          </button>
+        </div>
       </div>
-      <p id={`${fieldId}-hint`} className="px-4 text-xs text-orq-ink-muted" aria-live="polite">
-        {send.isError
-          ? <span role="alert" className="text-orq-danger">Nothing changed: {errorText(send.error)}</span>
-          : send.isPending
-            ? "Sending your changes…"
-            : `Your Planner updates the plan while your team keeps working, and you approve it before anything switches. ${left === 1 ? "This is the last change you can ask for." : `${left} changes left.`}`}
-      </p>
     </form>
   );
 }
@@ -475,103 +497,10 @@ function ComposerNote({ mission }: { mission: MissionView }) {
   else if (mission.phase === "approved") note = "Start work from the card above. You can ask for changes once work is running.";
   else if (!mission.execution) note = "You can ask for changes once your plan is approved and work has started.";
   else note = phaseHeadline(mission);
-  return <p className="rounded-full border border-orq-border bg-orq-raised px-5 py-3 text-sm text-orq-ink-muted">{note}</p>;
+  return <p className="rounded-3xl border border-orq-border-strong bg-orq-raised px-4.5 py-3.5 text-sm text-orq-ink-muted">{note}</p>;
 }
 
-/* ---------------- Sidebar and side panel ---------------- */
-
-const STATUS_DOT: Record<RequestStatus, string> = {
-  needs_you: "bg-orq-coral rotate-45 rounded-sm",
-  planning: "border-2 border-orq-accent rounded-full",
-  working: "bg-orq-accent rounded-full",
-  done: "bg-orq-sage rounded-full",
-  stopped: "bg-orq-ink-muted rounded-sm",
-};
-
-function RequestSidebar({ companyId, open, onClose }: { companyId: string; open: boolean; onClose: () => void }) {
-  const listQuery = useQuery({
-    queryKey: queryKeys.missions.page(companyId, { limit: SIDEBAR_LIMIT }),
-    queryFn: () => missionsApi.list(companyId, { limit: SIDEBAR_LIMIT }),
-  });
-  const view = useQueryView(listQuery);
-  const items = useMemo(() => sortRequests(listQuery.data?.items ?? []), [listQuery.data]);
-  const closeRef = useRef<HTMLButtonElement>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    closeRef.current?.focus();
-    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") onClose(); };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [open, onClose]);
-
-  return (
-    <>
-      {open ? <div className="fixed inset-0 z-40 bg-orq-ink/30 lg:hidden" aria-hidden="true" onClick={onClose} /> : null}
-      <aside
-        aria-label="Your requests"
-        className={cn(
-          "fixed inset-y-0 left-0 z-50 flex w-(--orq-sidebar-width) flex-col border-r border-orq-border bg-orq-raised transition-transform lg:static lg:translate-x-0",
-          open ? "translate-x-0" : "-translate-x-full",
-        )}
-      >
-        <div className="flex min-h-16 items-center justify-between gap-2 px-5">
-          <Wordmark />
-          <Button ref={closeRef} variant="ghost" size="icon" className="size-11 lg:hidden" onClick={onClose} aria-label="Close the list">
-            <X aria-hidden="true" />
-          </Button>
-        </div>
-        <div className="px-3">
-          <Link to="/" className="orq-focus flex min-h-11 items-center gap-2 rounded-full border border-orq-border px-4 text-sm text-orq-ink hover:border-orq-ink">
-            <Plus className="size-4" aria-hidden="true" />New request
-          </Link>
-        </div>
-        <nav aria-label="Requests" className="mt-4 min-h-0 flex-1 overflow-y-auto px-3">
-          <p className="orq-kicker px-2 pb-2">Requests</p>
-          {listQuery.isLoading ? (
-            <div className="space-y-2 px-2">{[0, 1, 2].map((key) => <Skeleton key={key} className="h-8 rounded-lg" />)}</div>
-          ) : view.kind === "error" ? (
-            <QueryErrorState error={view.error} action="load your requests" onRetry={view.retry} retrying={view.isFetching} />
-          ) : (
-            <ul className="space-y-0.5">
-              {items.map((item) => {
-                const status = requestStatus(item);
-                return (
-                  <li key={item.id}>
-                    <NavLink
-                      to={`/work/${item.id}`}
-                      onClick={onClose}
-                      className={({ isActive }) => cn(
-                        "orq-focus flex min-h-11 items-center gap-3 rounded-xl px-3 text-sm transition-colors",
-                        isActive ? "bg-orq-stone text-orq-ink" : "text-orq-ink-muted hover:bg-orq-stone/60 hover:text-orq-ink",
-                      )}
-                    >
-                      <span className={cn("size-2 shrink-0", STATUS_DOT[status])} aria-hidden="true" />
-                      <span className="min-w-0 flex-1 truncate">{item.title}</span>
-                      {status === "needs_you" ? <span className="sr-only">(needs you)</span> : null}
-                    </NavLink>
-                  </li>
-                );
-              })}
-            </ul>
-          )}
-        </nav>
-        <nav aria-label="Orqestra" className="border-t border-orq-border p-3">
-          <ul className="grid grid-cols-2 gap-0.5">
-            {ORQESTRA_NAV.filter((item) => item.to !== "/chat" && item.to !== "/automations").map((item) => (
-              <li key={item.to}>
-                <NavLink to={item.to} end className="orq-focus flex min-h-11 items-center gap-2 rounded-lg px-2 text-sm text-orq-ink-muted hover:bg-orq-stone hover:text-orq-ink">
-                  <item.icon className="size-4" aria-hidden="true" />{item.label}
-                </NavLink>
-              </li>
-            ))}
-          </ul>
-          <div className="mt-2 px-1"><CreditBalance /></div>
-        </nav>
-      </aside>
-    </>
-  );
-}
+/* ---------------- Side panel ---------------- */
 
 function SidePanel({ mission, panel, onPanel, onClose }: { mission: MissionView; panel: Panel; onPanel: (panel: Panel) => void; onClose: () => void }) {
   useEffect(() => {
@@ -585,13 +514,13 @@ function SidePanel({ mission, panel, onPanel, onClose }: { mission: MissionView;
 
   return (
     <>
-      <div className="fixed inset-0 z-40 bg-orq-ink/30 xl:hidden" aria-hidden="true" onClick={onClose} />
+      <div className="fixed inset-0 z-40 bg-orq-ink/35 xl:hidden" aria-hidden="true" onClick={onClose} />
       <aside
         aria-label="Request details"
-        className="fixed inset-y-0 right-0 z-50 flex w-full max-w-md flex-col border-l border-orq-border bg-orq-raised xl:static xl:z-auto xl:w-96 xl:max-w-none"
+        className="fixed inset-y-0 right-0 z-50 flex w-full flex-col border-l border-orq-border bg-orq-raised shadow-orq-lift sm:max-w-md xl:static xl:z-auto xl:w-96 xl:max-w-none xl:shadow-none 2xl:w-md"
       >
-        <div className="flex min-h-16 items-center gap-1 border-b border-orq-border px-3">
-          <div role="tablist" aria-label="Request details" className="flex flex-1 gap-1">
+        <div className="flex min-h-17 shrink-0 items-center justify-between gap-2 border-b border-orq-border py-2.5 pl-4 pr-3">
+          <div role="tablist" aria-label="Request details" className="flex gap-0.5 overflow-x-auto">
             {PANELS.map((item) => (
               <button
                 key={item.key}
@@ -600,8 +529,8 @@ function SidePanel({ mission, panel, onPanel, onClose }: { mission: MissionView;
                 aria-selected={panel === item.key}
                 onClick={() => onPanel(item.key)}
                 className={cn(
-                  "orq-focus inline-flex min-h-11 items-center gap-1.5 rounded-full px-3 text-sm",
-                  panel === item.key ? "bg-orq-ink text-orq-surface" : "text-orq-ink-muted hover:bg-orq-stone hover:text-orq-ink",
+                  "orq-focus inline-flex min-h-11 items-center whitespace-nowrap rounded-full px-3 text-sm",
+                  panel === item.key ? "bg-orq-stone font-semibold text-orq-ink" : "text-orq-ink-soft hover:bg-orq-stone hover:text-orq-ink",
                 )}
               >
                 {item.label}
@@ -609,12 +538,17 @@ function SidePanel({ mission, panel, onPanel, onClose }: { mission: MissionView;
             ))}
           </div>
           <Button variant="ghost" size="icon" className="size-11" onClick={onClose} aria-label="Close details">
-            <PanelRightClose aria-hidden="true" />
+            <X aria-hidden="true" />
           </Button>
         </div>
-        <div role="tabpanel" aria-label={PANELS.find((item) => item.key === panel)?.label} className="min-h-0 flex-1 space-y-6 overflow-y-auto p-5">
+        <div role="tabpanel" aria-label={PANELS.find((item) => item.key === panel)?.label} className="min-h-0 flex-1 space-y-6 overflow-y-auto px-6 pb-20 pt-6">
           {panel === "progress" ? (
-            mission.execution ? <StepList mission={mission} /> : <p className="text-base text-orq-ink-muted">Steps appear here once work starts.</p>
+            mission.execution ? (
+              <>
+                <SpendLine mission={mission} />
+                <StepList mission={mission} />
+              </>
+            ) : <p className="text-base text-orq-ink-muted">Steps appear here once work starts. The plan and Start work are in the conversation.</p>
           ) : null}
           {panel === "team" ? (
             mission.team.length ? <TeamList mission={mission} /> : <p className="text-base text-orq-ink-muted">Your team is chosen with the plan. It appears here once the plan is ready.</p>
@@ -633,13 +567,36 @@ function SidePanel({ mission, panel, onPanel, onClose }: { mission: MissionView;
   );
 }
 
+/** The team's faces in the header: initials only, the names said once for screen readers. */
+function TeamFaces({ mission }: { mission: MissionView }) {
+  const team = mission.team.length
+    ? mission.team.map((role) => ({ key: role.roleKey, name: role.agentName ?? role.title }))
+    : (mission.plan?.roles ?? []).map((role) => ({ key: role.roleKey, name: role.title }));
+  if (!team.length) return null;
+  const shown = team.slice(0, 5);
+  return (
+    <p className="flex shrink-0 pl-2">
+      <span className="sr-only">Team: {team.map((member) => member.name).join(", ")}</span>
+      {shown.map((member) => (
+        <Monogram key={member.key} name={member.name} seed={member.key} className="-ml-2 ring-2 ring-orq-surface" />
+      ))}
+      {team.length > shown.length ? (
+        <span aria-hidden="true" className="-ml-2 flex size-7.5 items-center justify-center rounded-full bg-orq-stone text-xs text-orq-ink-soft ring-2 ring-orq-surface">+{team.length - shown.length}</span>
+      ) : null}
+    </p>
+  );
+}
+
+const TOOL = "orq-focus inline-flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-full px-3 text-sm transition-colors";
+
 /* ---------------- The page ---------------- */
 
 function isPanel(value: string | null): value is Panel {
   return value === "progress" || value === "team" || value === "spending";
 }
 
-function Conversation({ mission, onMenu }: { mission: MissionView; onMenu: () => void }) {
+function Conversation({ mission }: { mission: MissionView }) {
+  const onMenu = useOpenSidebar();
   const [params, setParams] = useSearchParams();
   const panelParam = params.get("panel");
   const panel = isPanel(panelParam) ? panelParam : null;
@@ -659,54 +616,75 @@ function Conversation({ mission, onMenu }: { mission: MissionView; onMenu: () =>
     endRef.current?.scrollIntoView?.({ block: "end" });
   }, [mission.id, mission.phase, mission.phaseVersion]);
 
+  const showResults = mission.phase === "completed" || (mission.terminalAt !== null && mission.execution !== null);
+  const status = requestStatus(mission);
+  // Labels beside the tool icons only when there is room: wide screens with the panel closed.
+  const labelClass = panel ? "sr-only" : "sr-only 2xl:not-sr-only";
+
   return (
     <div className="flex min-w-0 flex-1">
-      <div className="flex min-w-0 flex-1 flex-col">
-        <header className="flex min-h-16 items-center gap-2 border-b border-orq-border px-3 sm:px-5">
-          <Button variant="ghost" size="icon" className="size-11 lg:hidden" onClick={onMenu} aria-label="Open your requests">
+      <section aria-label={`${mission.title}, conversation`} className="flex min-w-0 flex-1 flex-col bg-orq-surface">
+        <header className="flex min-h-17 shrink-0 items-center gap-1.5 border-b border-orq-border px-2.5 py-2 sm:gap-4 sm:px-5 sm:py-2.5">
+          <Button variant="ghost" size="icon" className="size-11 lg:hidden" onClick={onMenu} aria-label="Open the menu">
             <Menu aria-hidden="true" />
           </Button>
           <div className="min-w-0 flex-1">
-            <h1 className="orq-display truncate text-2xl text-orq-ink">{mission.title}</h1>
+            <h1 className="orq-display truncate text-xl leading-tight text-orq-ink sm:text-2xl">{mission.title}</h1>
+            <p className="flex items-center gap-3">
+              <RequestStatusMark status={status} />
+              <span className={cn("hidden whitespace-nowrap text-sm tabular-nums text-orq-ink-muted", !panel && "md:inline")}>{spendLineText(mission)}</span>
+            </p>
           </div>
-          <StatusPill status={requestStatus(mission)} className="hidden sm:inline-flex" />
-          <nav aria-label="Request views" className="flex gap-1">
-            {PANELS.map((item) => (
-              <Button
-                key={item.key}
-                variant="ghost"
-                className={cn("min-h-11 px-3", panel === item.key && "bg-orq-stone")}
-                aria-pressed={panel === item.key}
-                onClick={() => setPanel(panel === item.key ? null : item.key)}
-              >
-                <item.icon aria-hidden="true" />
-                <span className="sr-only 2xl:not-sr-only">{item.label}</span>
-              </Button>
+          <div className={cn("hidden", !panel && "lg:block")}><TeamFaces mission={mission} /></div>
+          <nav aria-label="Request views" className="flex shrink-0 gap-0.5">
+            {PANELS.map((item, index) => (
+              <Fragment key={item.key}>
+                <button
+                  type="button"
+                  className={cn(TOOL, panel === item.key ? "bg-orq-ink text-orq-surface" : "text-orq-ink-soft hover:bg-orq-stone hover:text-orq-ink")}
+                  aria-pressed={panel === item.key}
+                  title={item.label}
+                  onClick={() => setPanel(panel === item.key ? null : item.key)}
+                >
+                  <item.icon className="size-4.5" aria-hidden="true" />
+                  <span className={labelClass}>{item.label}</span>
+                </button>
+                {index === 0 && showResults ? (
+                  <button
+                    type="button"
+                    className={cn(TOOL, "text-orq-ink-soft hover:bg-orq-stone hover:text-orq-ink")}
+                    title="Results"
+                    onClick={() => {
+                      setPanel(null);
+                      document.getElementById("orq-results")?.scrollIntoView?.({ block: "start", behavior: "smooth" });
+                    }}
+                  >
+                    <FileText className="size-4.5" aria-hidden="true" />
+                    <span className={labelClass}>Results</span>
+                  </button>
+                ) : null}
+              </Fragment>
             ))}
           </nav>
         </header>
 
         <div className="min-h-0 flex-1 overflow-y-auto">
-          <div className="mx-auto w-full max-w-3xl px-4 pb-10 pt-8 sm:px-6">
-            <div className="mb-8 space-y-3">
-              <StatusPill status={requestStatus(mission)} className="sm:hidden" />
-              <p className="text-sm text-orq-ink-muted">{phaseHeadline(mission)}</p>
-              <Rounds mission={mission} />
-            </div>
-            <ol aria-label="Conversation" className="space-y-8">
+          <div className="mx-auto w-full max-w-3xl px-4 pb-7 pt-6 sm:px-6 sm:pt-9">
+            {mission.rounds.length > 1 ? <div className="mb-6"><Rounds mission={mission} /></div> : null}
+            <ol aria-label="Conversation" className="flex flex-col gap-6.5">
               <Thread mission={mission} openPanel={setPanel} />
             </ol>
             <div ref={endRef} />
           </div>
         </div>
 
-        <div className="border-t border-orq-border bg-orq-surface px-4 pb-4 pt-3 sm:px-6">
-          <div className="mx-auto w-full max-w-3xl space-y-2">
+        <div className="shrink-0 px-2.5 pb-2 sm:px-6 sm:pb-3">
+          <div className="mx-auto w-full max-w-3xl">
             {mission.canRequestChanges ? <ChangeComposer mission={mission} /> : <ComposerNote mission={mission} />}
-            <p className="text-center text-xs text-orq-ink-muted">Your specialists are AI. Check anything important before you use it.</p>
+            <p className="mt-2 text-center text-xs text-orq-ink-muted">Your specialists are AI. They can make mistakes, so check anything important.</p>
           </div>
         </div>
-      </div>
+      </section>
       {panel ? <SidePanel mission={mission} panel={panel} onPanel={setPanel} onClose={closePanel} /> : null}
     </div>
   );
@@ -715,8 +693,6 @@ function Conversation({ mission, onMenu }: { mission: MissionView; onMenu: () =>
 export function OrqestraRequest() {
   const { missionId } = useParams<{ missionId: string }>();
   const { companyId: selectedCompanyId } = useWorkspace();
-  const [menuOpen, setMenuOpen] = useState(false);
-  const closeMenu = useCallback(() => setMenuOpen(false), []);
   const missionQuery = useQuery({
     queryKey: queryKeys.missions.detail(selectedCompanyId ?? "", missionId ?? ""),
     queryFn: () => missionsApi.get(selectedCompanyId!, missionId!),
@@ -736,15 +712,12 @@ export function OrqestraRequest() {
       </div>
     );
   } else {
-    content = <Conversation key={mission.id} mission={mission} onMenu={() => setMenuOpen(true)} />;
+    content = <Conversation key={mission.id} mission={mission} />;
   }
 
   return (
     <OrqestraFrame title={mission?.title ?? "Request"} layout="app">
-      <div className="flex h-dvh">
-        {selectedCompanyId ? <RequestSidebar companyId={selectedCompanyId} open={menuOpen} onClose={closeMenu} /> : null}
-        {content}
-      </div>
+      {content}
     </OrqestraFrame>
   );
 }

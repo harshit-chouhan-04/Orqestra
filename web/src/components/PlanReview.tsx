@@ -3,12 +3,13 @@ import type { MissionBrief, MissionView } from "@paperclipai/shared";
 import { missionModelSourceLabel } from "@paperclipai/shared";
 import type { ParsedPlan } from "../lib/documents";
 import { estimateText, money } from "../lib/spend";
+import { Monogram } from "./WorkProgress";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@paperclipai/ui-kit/collapsible";
 
 function Block({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <section className="space-y-3">
-      <h3 className="text-base font-semibold text-orq-ink">{title}</h3>
+      <h3 className="orq-kicker">{title}</h3>
       {children}
     </section>
   );
@@ -28,13 +29,13 @@ export function BriefSummary({ brief }: { brief: MissionBrief }) {
   return (
     <div className="space-y-6">
       <div className="space-y-2">
-        <p className="text-lg text-orq-ink">{brief.objective}</p>
+        <p className="orq-display text-2xl text-orq-ink">{brief.objective}</p>
         <p className="text-base text-orq-ink-muted">{brief.outcomeSummary}</p>
       </div>
       <Block title="What you'll get">
-        <ul className="space-y-2">
+        <ul className="border-t border-orq-border">
           {brief.deliverables.map((deliverable) => (
-            <li key={deliverable.key} className="flex gap-3 rounded-lg bg-orq-surface p-3">
+            <li key={deliverable.key} className="flex gap-3 border-b border-orq-border py-2.5">
               <FileText className="mt-0.5 size-4 shrink-0 text-orq-accent" aria-hidden="true" />
               <div className="space-y-0.5">
                 <p className="text-sm font-medium text-orq-ink">
@@ -70,71 +71,97 @@ export function PlanReview({ mission, plan }: { mission: MissionView; plan: Pars
   const planRoles = mission.plan?.roles ?? [];
   const steps = plan?.graph.nodes ?? [];
 
+  const stepCount = mission.plan?.nodeCount ?? steps.length;
+
   return (
-    <div className="space-y-8">
-      <Block title={`The steps (${mission.plan?.nodeCount ?? steps.length})`}>
+    <div className="space-y-6">
+      <section aria-label="The steps" className="space-y-3">
+        <h3 className="orq-kicker">The steps ({stepCount})</h3>
         {steps.length ? (
-          <ol className="space-y-2">
-            {steps.map((step, index) => (
-              <li key={step.key} className="flex gap-3">
-                <span className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full bg-orq-accent-soft font-mono text-xs text-orq-accent">{index + 1}</span>
-                <div className="space-y-0.5">
-                  <p className="text-base text-orq-ink">{step.title}</p>
-                  <p className="text-sm text-orq-ink-muted">
-                    {roleTitles.get(step.ownerRoleKey) ?? "A specialist"}
-                    {step.kind === "verification" ? " checks the work" : step.kind === "publish" ? " publishes the result, after your OK" : ""}
-                  </p>
-                </div>
-              </li>
-            ))}
+          <ol className="border-t border-orq-border">
+            {steps.map((step, index) => {
+              const owner = roleTitles.get(step.ownerRoleKey) ?? "A specialist";
+              return (
+                <li key={step.key} className="flex min-h-10 items-center gap-2.5 border-b border-orq-border py-2">
+                  <span className="w-7 shrink-0 font-orq-display text-sm tabular-nums text-orq-ink-muted" aria-hidden="true">{String(index + 1).padStart(2, "0")}</span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-base text-orq-ink">{step.title}</span>
+                    <span className="block text-xs text-orq-ink-muted">
+                      {owner}
+                      {step.kind === "verification" ? " checks the work" : step.kind === "publish" ? " publishes the result, after your OK" : ""}
+                    </span>
+                  </span>
+                  <Monogram name={owner} seed={step.ownerRoleKey} size="sm" />
+                </li>
+              );
+            })}
           </ol>
         ) : (
           <p className="text-sm text-orq-ink-muted">The full list of steps is on the plan document.</p>
         )}
-      </Block>
+      </section>
 
-      <Block title="Your team">
-        <ul className="grid gap-3 sm:grid-cols-2">
-          {planRoles.map((role) => {
-            const proposal = plan?.workforce.roles.find((entry) => entry.roleKey === role.roleKey);
-            const Icon = role.staffing === "hire" ? UserPlus : UserCheck;
-            return (
-              <li key={role.roleKey} className="space-y-1 rounded-lg border border-orq-border p-3">
-                <p className="flex items-center gap-2 text-sm font-medium text-orq-ink">
-                  <Icon className="size-4 text-orq-accent" aria-hidden="true" />
-                  {role.title}
-                </p>
-                <p className="text-sm text-orq-ink-muted">
-                  {role.staffing === "hire" ? "New to your team" : "Already on your team"}
-                  {proposal?.responsibilities[0] ? ` · ${proposal.responsibilities[0]}` : ""}
-                </p>
-              </li>
-            );
-          })}
-        </ul>
-      </Block>
+      <dl className="flex flex-wrap gap-x-8 gap-y-3">
+        {planRoles.length ? (
+          <div>
+            <dt className="text-xs text-orq-ink-muted">Team</dt>
+            <dd className="mt-0.5 flex min-h-6 items-center gap-1">
+              {planRoles.map((role) => <Monogram key={role.roleKey} name={role.title} seed={role.roleKey} size="sm" />)}
+              <span className="sr-only">{planRoles.map((role) => role.title).join(", ")}</span>
+            </dd>
+          </div>
+        ) : null}
+        <div>
+          <dt className="text-xs text-orq-ink-muted">Estimate</dt>
+          <dd className="mt-0.5 text-base font-medium tabular-nums text-orq-ink">
+            {estimate.range ?? "No estimate"}
+            {estimate.range && estimate.partial ? <span className="font-normal text-orq-ink-muted"> for the parts with a known price</span> : null}
+          </dd>
+        </div>
+        <div>
+          <dt className="text-xs text-orq-ink-muted">Steps</dt>
+          <dd className="mt-0.5 text-base font-medium tabular-nums text-orq-ink">{stepCount}</dd>
+        </div>
+      </dl>
 
-      <Block title="Estimated cost">
-        {estimate.range ? (
-          <p className="text-base text-orq-ink">
-            <span className="font-mono text-xl">{estimate.range}</span>
-            {estimate.partial ? <span className="text-orq-ink-muted"> for the parts with a known price</span> : null}
-          </p>
-        ) : (
-          <p className="text-base text-orq-ink-muted">No price estimate is available for this plan.</p>
-        )}
+      {planRoles.length ? (
+        <section aria-label="Your team" className="space-y-2">
+          <h3 className="orq-kicker">Your team</h3>
+          <ul className="grid gap-x-6 sm:grid-cols-2">
+            {planRoles.map((role) => {
+              const proposal = plan?.workforce.roles.find((entry) => entry.roleKey === role.roleKey);
+              const Icon = role.staffing === "hire" ? UserPlus : UserCheck;
+              return (
+                <li key={role.roleKey} className="space-y-0.5 border-t border-orq-border py-2.5">
+                  <p className="flex items-center gap-2 text-sm font-medium text-orq-ink">
+                    <Icon className="size-4 text-orq-accent" aria-hidden="true" />
+                    {role.title}
+                  </p>
+                  <p className="text-sm text-orq-ink-muted">
+                    {role.staffing === "hire" ? "New to your team" : "Already on your team"}
+                    {proposal?.responsibilities[0] ? ` · ${proposal.responsibilities[0]}` : ""}
+                  </p>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      ) : null}
+
+      <div className="space-y-2">
+        {!estimate.range ? <p className="text-sm text-orq-ink-muted">No price estimate is available for this plan.</p> : null}
         {estimate.partial && mission.estimate ? (
-          <p className="rounded-lg bg-orq-warn-soft px-3 py-2 text-sm text-orq-warn">
+          <p className="bg-orq-warn-soft px-3 py-2 text-sm text-orq-warn">
             {mission.estimate.totalNodeCount - mission.estimate.pricedNodeCount} of {mission.estimate.totalNodeCount} steps use AI whose cost is not known in advance, so this is not the full cost.
           </p>
         ) : null}
         {mission.estimate?.capCheck && !mission.estimate.capCheck.withinCap ? (
-          <p className="rounded-lg bg-orq-danger-soft px-3 py-2 text-sm text-orq-danger">
+          <p className="bg-orq-danger-soft px-3 py-2 text-sm text-orq-danger">
             This is more than the {money(mission.estimate.capCheck.capCents)} limit you set.
           </p>
         ) : null}
         <p className="text-sm text-orq-ink-muted">Approving the plan spends nothing. Spending starts only when you start work.</p>
-      </Block>
+      </div>
 
       <Collapsible>
         <CollapsibleTrigger className="orq-focus group inline-flex min-h-11 items-center gap-1 rounded-md text-sm text-orq-ink-muted hover:text-orq-ink">

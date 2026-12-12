@@ -16,6 +16,7 @@ const SIGNED_IN = {
   "POST /api/me/workspace/ensure": { body: { companyId: "c1", issuePrefix: "ADA", name: "Ada's workspace", created: false } },
   "GET /api/instance/settings/experimental": { body: { enableMissions: true, enableOrqestraHome: true } },
   "GET /api/companies/c1/credits": { body: { enabled: true, balanceMicro: "50000000", creditValueUsdCents: 1, signupGrantCredits: 100, canStart: true } },
+  "GET /api/companies/c1/missions": { body: { items: [], nextCursor: null, counts: { active: 0, completed: 0, stopped: 0 } } },
 };
 
 const app = (over: Partial<ConsumerAppView>): ConsumerAppView => ({

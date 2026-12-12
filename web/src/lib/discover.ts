@@ -19,6 +19,8 @@ import {
 export interface DiscoverCategory {
   key: string;
   title: string;
+  /** Short name for the category filter chips. */
+  chip: string;
   description: string;
   icon: LucideIcon;
   prompts: string[];
@@ -28,6 +30,7 @@ export const DISCOVER_CATEGORIES: DiscoverCategory[] = [
   {
     key: "grow",
     title: "Grow my business",
+    chip: "Grow",
     description: "Find customers, sharpen your offer, plan your next move.",
     icon: TrendingUp,
     prompts: [
@@ -38,6 +41,7 @@ export const DISCOVER_CATEGORIES: DiscoverCategory[] = [
   {
     key: "marketing",
     title: "Marketing and social media",
+    chip: "Marketing",
     description: "Campaigns, posts and calendars that sound like you.",
     icon: Megaphone,
     prompts: [
@@ -48,6 +52,7 @@ export const DISCOVER_CATEGORIES: DiscoverCategory[] = [
   {
     key: "research",
     title: "Research and analysis",
+    chip: "Research",
     description: "Answers with sources, comparisons and clear takeaways.",
     icon: Search,
     prompts: [
@@ -58,6 +63,7 @@ export const DISCOVER_CATEGORIES: DiscoverCategory[] = [
   {
     key: "content",
     title: "Create content",
+    chip: "Content",
     description: "Articles, scripts, guides and newsletters.",
     icon: PenLine,
     prompts: [
@@ -68,6 +74,7 @@ export const DISCOVER_CATEGORIES: DiscoverCategory[] = [
   {
     key: "build",
     title: "Build websites and applications",
+    chip: "Websites and apps",
     description: "Landing pages, tools and small apps.",
     icon: Globe,
     prompts: [
@@ -78,6 +85,7 @@ export const DISCOVER_CATEGORIES: DiscoverCategory[] = [
   {
     key: "planning",
     title: "Business planning",
+    chip: "Planning",
     description: "Plans, forecasts and pitch material.",
     icon: Briefcase,
     prompts: [
@@ -88,6 +96,7 @@ export const DISCOVER_CATEGORIES: DiscoverCategory[] = [
   {
     key: "data",
     title: "Data and reports",
+    chip: "Data",
     description: "Turn numbers into summaries and charts.",
     icon: BarChart3,
     prompts: [
@@ -98,6 +107,7 @@ export const DISCOVER_CATEGORIES: DiscoverCategory[] = [
   {
     key: "productivity",
     title: "Personal productivity",
+    chip: "Productivity",
     description: "Plans and routines that save you time.",
     icon: CalendarCheck,
     prompts: [
@@ -108,6 +118,7 @@ export const DISCOVER_CATEGORIES: DiscoverCategory[] = [
   {
     key: "learning",
     title: "Education and learning",
+    chip: "Learning",
     description: "Study guides, lesson plans and explainers.",
     icon: BookOpen,
     prompts: [
@@ -118,6 +129,7 @@ export const DISCOVER_CATEGORIES: DiscoverCategory[] = [
   {
     key: "custom",
     title: "Other custom work",
+    chip: "Something else",
     description: "Anything else. Describe it in your own words.",
     icon: Sparkles,
     prompts: [],

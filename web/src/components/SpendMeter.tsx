@@ -26,7 +26,7 @@ export function SpendMeter({ mission }: { mission: MissionView }) {
       <dl className="grid gap-4 sm:grid-cols-3">
         <div className="space-y-1">
           <dt className="text-sm text-orq-ink-muted">Total so far</dt>
-          <dd className="font-mono text-2xl text-orq-ink">{money(planning + workSpent)}</dd>
+          <dd className="orq-display text-3xl tabular-nums text-orq-ink">{money(planning + workSpent)}</dd>
         </div>
         <div className="space-y-1">
           <dt className="text-sm text-orq-ink-muted">Planning</dt>
@@ -53,7 +53,7 @@ export function SpendMeter({ mission }: { mission: MissionView }) {
             aria-valuemax={execution.budgetCents}
             aria-valuenow={Math.min(workSpent, execution.budgetCents)}
             aria-valuetext={`${money(workSpent)} of ${money(execution.budgetCents)}`}
-            className="h-2 overflow-hidden rounded-full bg-orq-border"
+            className="h-1.5 overflow-hidden rounded-full bg-orq-border-strong"
           >
             <div className={cn("h-full rounded-full transition-all", BAR[level])} style={{ width: `${ratio * 100}%` }} />
           </div>
@@ -72,6 +72,34 @@ export function SpendMeter({ mission }: { mission: MissionView }) {
           {caveats.unpriced ? <li>Some usage has no known price, so the real cost is higher than shown.</li> : null}
         </ul>
       ) : null}
+    </div>
+  );
+}
+
+/** One line of spend for the header and the progress panel: recorded spend against the limit. */
+export function spendLineText(mission: MissionView): string {
+  const planning = ledgerCents(mission.planning.spentCents);
+  const execution = mission.execution;
+  if (!execution) return `${money(planning)} spent on planning`;
+  return `${money(planning + ledgerCents(execution.spentCents))} of ${money(execution.budgetCents)} limit`;
+}
+
+/** The progress panel's short spend line: what work has spent against its limit, as a thin rule. */
+export function SpendLine({ mission }: { mission: MissionView }) {
+  const execution = mission.execution;
+  if (!execution) return null;
+  const workSpent = ledgerCents(execution.spentCents);
+  const level = spendLevel(workSpent, execution.budgetCents, execution.budgetPaused);
+  const ratio = execution.budgetCents > 0 ? Math.min(1, workSpent / execution.budgetCents) : 0;
+  return (
+    <div className="space-y-2">
+      <p className="flex items-baseline justify-between gap-3 text-sm text-orq-ink-muted">
+        <span>Work spent of your limit</span>
+        <span className="tabular-nums"><span className="font-semibold text-orq-ink">{money(workSpent)}</span> of {money(execution.budgetCents)}</span>
+      </p>
+      <div className="h-0.5 bg-orq-border-strong" aria-hidden="true">
+        <div className={cn("h-full", level === "ok" ? "bg-orq-ink" : "bg-orq-warn")} style={{ width: `${ratio * 100}%` }} />
+      </div>
     </div>
   );
 }

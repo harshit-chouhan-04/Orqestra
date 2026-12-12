@@ -152,9 +152,9 @@ describe("Home in the consumer app", () => {
     // No request needs you, so no reminder line.
     expect(view.container.textContent).not.toContain("needs you");
     expect(byText(view.container, "Sign out", "button")).not.toBeNull();
-    // One page of the newest requests, read for the ones that need you: no request per card (M4).
-    expect(server.calls.filter((call) => call.path.startsWith("/api/companies/c1/missions")).map((call) => call.path))
-      .toEqual(["/api/companies/c1/missions?limit=50"]);
+    // One page of the newest requests, shared by the sidebar and the reminder line: no request per card (M4).
+    expect(new Set(server.calls.filter((call) => call.path.startsWith("/api/companies/c1/missions")).map((call) => call.path)))
+      .toEqual(new Set(["/api/companies/c1/missions?limit=50"]));
   });
 });
 
@@ -261,8 +261,9 @@ describe("My Work", () => {
     expect(byText(view.container, "In progress 1", "button")).not.toBeNull();
     expect(view.container.textContent).toContain("Approve one new team member so work can start.");
     expect(view.container.textContent).toContain("$0.37");
-    // Three list reads, one per state, and nothing per card.
+    // The sidebar's list, then three list reads, one per state, and nothing per card.
     expect(server.calls.filter((call) => call.path.startsWith("/api/companies/c1/missions")).map((call) => call.path).sort()).toEqual([
+      "/api/companies/c1/missions?limit=50",
       "/api/companies/c1/missions?state=active",
       "/api/companies/c1/missions?state=completed",
       "/api/companies/c1/missions?state=stopped",
