@@ -1,4 +1,5 @@
 import { and, asc, desc, eq, inArray, isNotNull, lte, notInArray, sql } from "drizzle-orm";
+import { MISSION_STEPS } from "@paperclipai/shared";
 import { companyMissionSettings, missionNodes, missionProposals, missionRoles, missions, type Db } from "@paperclipai/db";
 import { MISSION_TERMINAL_PHASES } from "@paperclipai/shared";
 
@@ -46,6 +47,12 @@ export function missionStore(db: Client) {
     async list(companyId: string, limit: number): Promise<MissionRow[]> {
       return db.select().from(missions).where(eq(missions.companyId, companyId))
         .orderBy(desc(missions.createdAt)).limit(limit);
+    },
+
+    async followUps(companyId: string, parentMissionId: string): Promise<MissionRow[]> {
+      return db.select().from(missions)
+        .where(and(eq(missions.companyId, companyId), eq(missions.parentMissionId, parentMissionId)))
+        .orderBy(asc(missions.createdAt));
     },
 
     async countActive(companyId: string): Promise<number> {
@@ -161,8 +168,48 @@ export function missionStore(db: Client) {
       if (rows.length) await db.insert(missionNodes).values(rows).onConflictDoNothing();
     },
 
+    /** M3: nodes a revision adds. A row left by a retired node with the same key starts over as a new node. */
+    async addRevisionNodes(rows: Array<typeof missionNodes.$inferInsert & { addedInRevisionId: string }>): Promise<void> {
+      if (!rows.length) return;
+      await db.insert(missionNodes).values(rows).onConflictDoUpdate({
+        target: [missionNodes.missionId, missionNodes.nodeKey],
+        set: {
+          kind: sql`excluded.kind`, roleKey: sql`excluded.role_key`, position: sql`excluded.position`,
+          addedInRevisionId: sql`excluded.added_in_revision_id`,
+          issueId: null, retiredAt: null, reworkRound: 0, reworkRequestedAt: null,
+        },
+        setWhere: isNotNull(missionNodes.retiredAt),
+      });
+    },
+
+    async reviseNode(id: string, patch: { kind: string; roleKey: string; position: number }): Promise<void> {
+      await db.update(missionNodes).set(patch).where(eq(missionNodes.id, id));
+    },
+
+    async retireNode(id: string, now: Date): Promise<void> {
+      await db.update(missionNodes).set({ retiredAt: now }).where(eq(missionNodes.id, id));
+    },
+
+    /** M3: the accepted plan or replan proposal behind a plan document revision. */
+    async proposalForRevision(missionId: string, revisionId: string): Promise<MissionProposalRow | null> {
+      const [row] = await db.select().from(missionProposals).where(and(
+        eq(missionProposals.missionId, missionId),
+        eq(missionProposals.status, "accepted"),
+        eq(missionProposals.documentRevisionId, revisionId),
+        inArray(missionProposals.step, MISSION_STEPS.filter((step) => step !== "brief")),
+      )).orderBy(desc(missionProposals.createdAt)).limit(1);
+      return row ?? null;
+    },
+
     async setNodeIssue(id: string, issueId: string): Promise<void> {
       await db.update(missionNodes).set({ issueId }).where(eq(missionNodes.id, id));
+    },
+
+    async startReworkRound(id: string, round: number, now: Date): Promise<boolean> {
+      const rows = await db.update(missionNodes).set({ reworkRound: round, reworkRequestedAt: now })
+        .where(and(eq(missionNodes.id, id), eq(missionNodes.reworkRound, round - 1)))
+        .returning({ id: missionNodes.id });
+      return rows.length > 0;
     },
 
     async companySettings(companyId: string): Promise<{ settings: Record<string, unknown>; version: number }> {

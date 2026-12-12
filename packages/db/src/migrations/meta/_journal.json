@@ -3739,6 +3739,27 @@
       "when": 1796980903815,
       "tag": "0535_watery_impossible_man",
       "breakpoints": true
+    },
+    {
+      "idx": 536,
+      "version": "7",
+      "when": 1796999376814,
+      "tag": "0536_lonely_madrox",
+      "breakpoints": true
+    },
+    {
+      "idx": 537,
+      "version": "7",
+      "when": 1797001399310,
+      "tag": "0537_gorgeous_black_widow",
+      "breakpoints": true
+    },
+    {
+      "idx": 538,
+      "version": "7",
+      "when": 1797006781450,
+      "tag": "0538_illegal_franklin_storm",
+      "breakpoints": true
     }
   ]
 }

@@ -1,4 +1,5 @@
 import type {
+  MissionEstimate,
   MissionContext,
   MissionPlanRoleView,
   MissionResolvedModel,
@@ -9,9 +10,14 @@ import { validateMissionBrief } from "../domain/brief-rules.js";
 import { estimateMission, type RoleResolution } from "../domain/estimator.js";
 import { resolveModelForRole } from "../domain/model-resolver.js";
 import { validateMissionPlan } from "../domain/plan-validator.js";
+import { isFrozen, type RevisionRules } from "../domain/revision.js";
 import { canonicalJson, renderBriefDocument, renderPlanDocument } from "../domain/render.js";
 import { MissionError, type CapabilitySnapshot, type MissionPorts, type MissionRecord, type MissionUnitOfWork } from "./ports.js";
-import { briefOf, missionSettingsOf } from "./reconcile.js";
+import { briefOf, executionSpentCents, missionSettingsOf } from "./reconcile.js";
+import { appliedRevisionId, approvedPlan } from "./staffing.js";
+
+/** The running plan's estimate, stored on a revision's estimate (M3). */
+export type RunningEstimate = Pick<MissionEstimate, "completeness" | "pricedPortion">;
 
 export interface StepActor {
   companyId: string;
@@ -21,7 +27,7 @@ export interface StepActor {
   source: string;
 }
 
-const STEP_PHASE: Record<MissionStep, string> = { brief: "understanding", plan: "planning" };
+const STEP_PHASE: Record<MissionStep, string> = { brief: "understanding", plan: "planning", replan: "replanning" };
 
 /** The caller must be this mission's Strategist, inside a live run on the current step task. */
 async function authorizeStep(ports: MissionPorts, actor: StepActor, missionId: string): Promise<{ mission: MissionRecord; runId: string }> {
@@ -62,6 +68,67 @@ export async function missionContext(uow: MissionUnitOfWork, actor: StepActor, m
     previousErrors: rejection?.validationIssues ?? [],
     executionBudgetCapCents: mission.executionBudgetCapCents,
     capabilitySnapshot: mission.capabilitySnapshot,
+    revision: mission.currentStep === "replan" ? await revisionContext(ports, mission) : null,
+    parent: mission.parentMissionId ? await parentContext(ports, mission.companyId, mission.parentMissionId) : null,
+  };
+}
+
+/** M3 decision 16: the earlier round's brief, final plan, report, produced documents and agents. */
+async function parentContext(ports: MissionPorts, companyId: string, parentId: string): Promise<MissionContext["parent"]> {
+  const parent = await ports.getMission(companyId, parentId);
+  if (!parent) return null;
+  const [briefProposal, plan, report, nodes, roles] = await Promise.all([
+    ports.latestAcceptedProposal(parent.id, "brief"),
+    approvedPlan(ports, parent),
+    ports.rootDocumentBody(companyId, parent.rootIssueId, "report"),
+    ports.listMissionNodes(companyId, parent.id),
+    ports.missionRoles(parent.id),
+  ]);
+  const documents = await ports.issueDocuments(companyId, nodes.flatMap((node) => node.issueId ? [node.issueId] : []));
+  return {
+    missionId: parent.id,
+    round: parent.round,
+    prompt: parent.prompt,
+    brief: briefOf(briefProposal?.payload),
+    plan: plan ? { workforce: plan.workforce, graph: plan.graph } : null,
+    report,
+    documents: nodes.flatMap((node) => node.issueId
+      ? (documents.get(node.issueId) ?? []).map((document) => ({ nodeKey: node.nodeKey, issueId: node.issueId!, identifier: node.identifier, key: document.key, title: document.title }))
+      : []),
+    agents: roles.flatMap((role) => role.agentId ? [{ roleKey: role.roleKey, agentId: role.agentId }] : []),
+  };
+}
+
+/** M3 decision 6: the running plan, its nodes and what a revision must keep. */
+async function revisionContext(ports: MissionPorts, mission: MissionRecord): Promise<MissionContext["revision"]> {
+  const [plan, nodes, roles, spend] = await Promise.all([
+    approvedPlan(ports, mission),
+    ports.listMissionNodes(mission.companyId, mission.id),
+    ports.missionRoles(mission.id),
+    ports.planningSpend(mission.companyId, mission.projectId, null),
+  ]);
+  if (!plan) return null;
+  return {
+    changeRequest: mission.changeRequest ?? "",
+    currentPlan: { workforce: plan.workforce, graph: plan.graph },
+    nodes: nodes.map((node) => ({ nodeKey: node.nodeKey, status: node.status, frozen: isFrozen(node), reworkRound: node.reworkRound })),
+    staffedRoleKeys: roles.filter((role) => role.agentId !== null).map((role) => role.roleKey),
+    execution: { budgetCents: mission.executionBudgetCents ?? 0, spentCents: executionSpentCents(spend.spentCents, mission.launchSpendBaselineCents) },
+  };
+}
+
+/** What a revision proposal must keep: the running plan's frozen nodes and staffed roles. */
+async function revisionRules(ports: MissionPorts, mission: MissionRecord): Promise<RevisionRules> {
+  const [plan, nodes, roles] = await Promise.all([
+    approvedPlan(ports, mission),
+    ports.listMissionNodes(mission.companyId, mission.id),
+    ports.missionRoles(mission.id),
+  ]);
+  const frozenKeys = new Set(nodes.filter((node) => isFrozen(node)).map((node) => node.nodeKey));
+  const staffedKeys = new Set(roles.filter((role) => role.agentId !== null).map((role) => role.roleKey));
+  return {
+    frozenNodes: (plan?.graph.nodes ?? []).filter((node) => frozenKeys.has(node.key)),
+    staffedRoles: (plan?.workforce.roles ?? []).filter((role) => staffedKeys.has(role.roleKey)),
   };
 }
 
@@ -114,13 +181,15 @@ async function submit(
       }
       return { status: "rejected", issues: outcome.issues };
     }
-    const document = await tx.upsertRootDocument(mission.companyId, mission.rootIssueId, step, outcome.document.title, outcome.document.body, runId, actor.agentId);
+    // A revision (M3) is a new revision of the same plan document.
+    const documentKey = step === "brief" ? "brief" : "plan";
+    const document = await tx.upsertRootDocument(mission.companyId, mission.rootIssueId, documentKey, outcome.document.title, outcome.document.body, runId, actor.agentId);
     await tx.insertProposal({ ...base, status: "accepted", payload, validationIssues: [], documentRevisionId: document.revisionId });
     await tx.compareAndSet(mission.id, mission.phaseVersion, outcome.patch(document.revisionId), now);
     await tx.logActivity({
       companyId: mission.companyId,
       actor: { type: "agent", id: actor.agentId, agentId: actor.agentId, runId },
-      action: step === "brief" ? "mission.brief_recorded" : "mission.plan_recorded",
+      action: step === "brief" ? "mission.brief_recorded" : step === "replan" ? "mission.revision_recorded" : "mission.plan_recorded",
       entity: { type: "mission", id: mission.id },
       issueId: mission.rootIssueId,
       details: { stepSequence, revisionId: document.revisionId },
@@ -142,14 +211,17 @@ export function submitBriefProposal(uow: MissionUnitOfWork, actor: StepActor, mi
   });
 }
 
-export function submitPlanProposal(
+/** A plan proposal answers a `plan` step, or (M3) a `replan` step of a launched mission. */
+export async function submitPlanProposal(
   uow: MissionUnitOfWork,
   actor: StepActor,
   missionId: string,
   body: { stepSequence: number; workforce: unknown; graph: unknown; narrativeMarkdown?: string },
   now: Date,
 ) {
-  return submit(uow, actor, missionId, "plan", body.stepSequence, { workforce: body.workforce, graph: body.graph, narrativeMarkdown: body.narrativeMarkdown ?? "" }, now, async (tx, mission) => {
+  // submit() checks the step again under the mission lock.
+  const step = (await uow.root.getMissionById(missionId))?.currentStep === "replan" ? "replan" : "plan";
+  return submit(uow, actor, missionId, step, body.stepSequence, { workforce: body.workforce, graph: body.graph, narrativeMarkdown: body.narrativeMarkdown ?? "" }, now, async (tx, mission) => {
     const brief = briefOf((await tx.latestAcceptedProposal(mission.id, "brief"))?.payload);
     if (!brief) throw new MissionError("conflict", "mission_brief_missing", "The mission has no accepted brief");
     const snapshot = (mission.capabilitySnapshot ?? { takenAt: "", agents: [], models: [] }) as unknown as CapabilitySnapshot;
@@ -157,6 +229,7 @@ export function submitPlanProposal(
       brief,
       reusableAgentIds: new Set(snapshot.agents.map((agent) => agent.agentId)),
       strategistAgentId: mission.strategistAgentId,
+      ...(step === "replan" ? { revision: await revisionRules(tx, mission) } : {}),
     });
     if (!result.ok) return { ok: false, issues: result.issues };
 
@@ -203,8 +276,22 @@ export function submitPlanProposal(
       patch: (revisionId) => ({
         planRevisionId: revisionId,
         planSha256: tx.sha256(canonicalJson({ workforce: result.workforce, graph: result.graph })),
-        estimate: { ...estimate, planRoles: roleViews, planStats: result.stats },
+        estimate: { ...estimate, planRoles: roleViews, planStats: result.stats,
+          ...(step === "replan" ? { running: runningEstimate(mission) } : {}) },
       }),
     };
   });
+}
+
+/**
+ * M3 decision 8: the running plan's estimate, kept on a revision's estimate so
+ * the board sees the extra cost. While no revision of this change request was
+ * proposed yet, the stored estimate is the running plan's; after a rejected
+ * revision, the earlier revision carried it.
+ */
+function runningEstimate(mission: MissionRecord): RunningEstimate | null {
+  const stored = mission.estimate as (MissionEstimate & { running?: RunningEstimate | null }) | null;
+  if (!stored) return null;
+  if (appliedRevisionId(mission) === mission.planRevisionId) return { completeness: stored.completeness, pricedPortion: stored.pricedPortion };
+  return stored.running ?? null;
 }

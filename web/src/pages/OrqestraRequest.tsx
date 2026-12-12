@@ -1,6 +1,6 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, ChevronDown, Hand, RotateCcw } from "lucide-react";
+import { Check, ChevronDown, Hand, MessageSquarePlus, RotateCcw } from "lucide-react";
 import type { MissionView } from "@paperclipai/shared";
 import { missionsApi } from "../api/missions";
 import { approvalsApi } from "../api/approvals";
@@ -12,15 +12,16 @@ import {
   attentionReason,
   JOURNEY_STAGES,
   journeyStage,
-  PHASE_HEADLINE,
+  phaseHeadline,
   REQUIREMENT_COPY,
   requestStatus,
   STOP_COPY,
 } from "../lib/status";
 import { useRequestDocuments } from "../lib/useRequestDocuments";
-import { useParams } from "react-router-dom";
+import { Link, useParams } from "react-router-dom";
 import { Button } from "@paperclipai/ui-kit/button";
 import { Skeleton } from "@paperclipai/ui-kit/skeleton";
+import { Textarea } from "@paperclipai/ui-kit/textarea";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@paperclipai/ui-kit/collapsible";
 import {
   AlertDialog,
@@ -39,7 +40,7 @@ import { QueryErrorState, useQueryView } from "../components/QueryView";
 import { OrqestraFrame } from "../components/OrqestraFrame";
 import { StatusPill } from "../components/StatusPill";
 import { BriefSummary, PlanReview } from "../components/PlanReview";
-import { StartWorkDialog } from "../components/StartWorkDialog";
+import { extraText, StartWorkDialog } from "../components/StartWorkDialog";
 import { SpendMeter } from "../components/SpendMeter";
 import { StepList, TeamList } from "../components/WorkProgress";
 import { ResultsView } from "../components/ResultsView";
@@ -90,6 +91,106 @@ function Journey({ mission }: { mission: MissionView }) {
   );
 }
 
+/** M3: ask for changes while work runs or is stopped. The Planner revises the plan; you approve it first. */
+function ChangeRequestDialog({ mission }: { mission: MissionView }) {
+  const queryClient = useQueryClient();
+  const fieldId = useId();
+  const [open, setOpen] = useState(false);
+  const [text, setText] = useState("");
+  const send = useMutation({
+    mutationFn: () => missionsApi.requestChanges(mission.companyId, mission.id, mission.phaseVersion, text.trim()),
+    onSuccess: (next) => {
+      queryClient.setQueryData(queryKeys.missions.detail(mission.companyId, mission.id), next);
+      queryClient.invalidateQueries({ queryKey: queryKeys.missions.list(mission.companyId) });
+      setOpen(false);
+      setText("");
+    },
+  });
+  const left = mission.replans.max - mission.replans.count;
+  return (
+    <AlertDialog open={open} onOpenChange={(next) => { if (!send.isPending) setOpen(next); }}>
+      <Button variant="outline" className="min-h-11" onClick={() => setOpen(true)} disabled={left <= 0}>
+        <MessageSquarePlus aria-hidden="true" />Ask for changes
+      </Button>
+      <AlertDialogContent>
+        <form
+          className="space-y-4"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (text.trim() && !send.isPending) send.mutate();
+          }}
+        >
+          <AlertDialogHeader>
+            <AlertDialogTitle>What should change?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Your Planner updates the plan while your team keeps working. Finished and started steps stay as they are. You see what changes, and what it costs, before anything switches.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <div className="space-y-2">
+            <label htmlFor={fieldId} className="text-sm font-medium">Your changes</label>
+            <Textarea id={fieldId} value={text} onChange={(event) => setText(event.target.value)} maxLength={5000} rows={4} />
+            <p className="text-sm text-orq-ink-muted">{left === 1 ? "This is the last change you can ask for on this request." : `You can ask for changes ${left} more times on this request.`}</p>
+          </div>
+          {send.isError ? <p role="alert" className="text-sm text-orq-danger">Nothing changed: {errorText(send.error)}</p> : null}
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={send.isPending}>Not now</AlertDialogCancel>
+            <Button type="submit" variant="orq" disabled={!text.trim() || send.isPending}>{send.isPending ? "Sending…" : "Send changes"}</Button>
+          </AlertDialogFooter>
+        </form>
+      </AlertDialogContent>
+    </AlertDialog>
+  );
+}
+
+/** M3 decision 8: what an updated plan changes, and what it adds to the cost. */
+function RevisionChanges({ mission }: { mission: MissionView }) {
+  const revision = mission.revision!;
+  const groups: Array<[string, Array<{ title: string }>]> = [
+    ["Updated steps", revision.changed],
+    ["New steps", revision.added],
+    ["Steps no longer needed", revision.removed],
+    ["New team members", revision.newRoles],
+  ];
+  return (
+    <div className="space-y-4">
+      {mission.changeRequest ? (
+        <p className="orq-reading whitespace-pre-wrap rounded-xl bg-orq-surface p-4 text-base text-orq-ink">{mission.changeRequest}</p>
+      ) : null}
+      <p className="text-base text-orq-ink">
+        {revision.keptCount} {revision.keptCount === 1 ? "step stays" : "steps stay"} as {revision.keptCount === 1 ? "it is" : "they are"}. {extraText(mission)}
+      </p>
+      {groups.filter(([, items]) => items.length).map(([label, items]) => (
+        <div key={label} className="space-y-1">
+          <p className="text-sm font-medium text-orq-ink">{label}</p>
+          <ul className="list-disc space-y-1 pl-5 text-base text-orq-ink">{items.map((item) => <li key={item.title}>{item.title}</li>)}</ul>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** M3 decision 17: the rounds of this request, oldest first. */
+function Rounds({ mission }: { mission: MissionView }) {
+  if (mission.rounds.length < 2) return null;
+  return (
+    <nav aria-label="Rounds of this request">
+      <ol className="flex flex-wrap items-center gap-2 text-sm">
+        {mission.rounds.map((round) => (
+          <li key={round.id}>
+            {round.id === mission.id ? (
+              <span aria-current="page" className="inline-flex min-h-11 items-center rounded-full bg-orq-accent px-3 font-medium text-orq-accent-foreground">Round {round.round}</span>
+            ) : (
+              <Link to={`/work/${round.id}`} className="orq-focus inline-flex min-h-11 items-center rounded-full border border-orq-border px-3 text-orq-ink-muted hover:text-orq-ink">
+                Round {round.round}
+              </Link>
+            )}
+          </li>
+        ))}
+      </ol>
+    </nav>
+  );
+}
+
 function RequestActions({ mission }: { mission: MissionView }) {
   const queryClient = useQueryClient();
   const run = useMutation({
@@ -110,6 +211,7 @@ function RequestActions({ mission }: { mission: MissionView }) {
             <RotateCcw aria-hidden="true" />Try again
           </Button>
         ) : null}
+        {mission.canRequestChanges ? <ChangeRequestDialog mission={mission} /> : null}
         {mission.phase === "paused" && !budgetPause ? (
           <Button variant="orq" className="min-h-11" onClick={() => run.mutate("resume")} disabled={run.isPending}>Resume</Button>
         ) : null}
@@ -179,11 +281,22 @@ function RequestBody({ mission }: { mission: MissionView }) {
     <div className="space-y-6">
       {showResults ? <ResultsView mission={mission} brief={brief.data ?? null} plan={plan.data ?? null} report={report.data ?? null} /> : null}
 
+      {mission.revision ? (
+        <Card title="What changes" id="orq-revision"><RevisionChanges mission={mission} /></Card>
+      ) : mission.phase === "replanning" && mission.changeRequest ? (
+        <Card title="Updating the plan">
+          <p className="text-base text-orq-ink-muted">Your Planner is working on these changes. Your team keeps going meanwhile.</p>
+          <p className="orq-reading whitespace-pre-wrap rounded-xl bg-orq-surface p-4 text-base text-orq-ink">{mission.changeRequest}</p>
+        </Card>
+      ) : null}
+
       {mission.openInteraction ? (
-        <Card title={mission.phase === "awaiting_approval" ? "Approve the plan" : "A few questions"} id="orq-decision">
+        <Card title={mission.phase === "awaiting_approval" ? (mission.revision ? "Approve the changes" : "Approve the plan") : "A few questions"} id="orq-decision">
           <p className="text-sm text-orq-ink-muted">
             {mission.phase === "awaiting_approval"
-              ? "Read the plan below, then approve it or ask for a different one. Approving spends nothing."
+              ? mission.revision
+                ? "Read what changes above, then approve it or ask for something different. Approving spends nothing and changes nothing yet."
+                : "Read the plan below, then approve it or ask for a different one. Approving spends nothing."
               : "Your answers help the Planner get it right."}
           </p>
           <InteractionResolver mission={mission} interactionId={mission.openInteraction.id} />
@@ -191,8 +304,12 @@ function RequestBody({ mission }: { mission: MissionView }) {
       ) : null}
 
       {mission.phase === "approved" ? (
-        <Card title="Ready to start" id="orq-start">
-          <p className="text-base text-orq-ink-muted">Your plan is approved. Set a spending limit and start when you're ready.</p>
+        <Card title={mission.revisionPending ? "Ready to apply" : "Ready to start"} id="orq-start">
+          <p className="text-base text-orq-ink-muted">
+            {mission.revisionPending
+              ? "Your changes are approved. Check the spending limit and apply them when you're ready. Until then your team keeps working on the current plan."
+              : "Your plan is approved. Set a spending limit and start when you're ready."}
+          </p>
           <StartWorkDialog mission={mission} />
         </Card>
       ) : null}
@@ -267,9 +384,10 @@ export function OrqestraRequest() {
         <header className="space-y-5">
           <div className="flex flex-wrap items-center gap-3">
             <StatusPill status={requestStatus(mission)} />
-            <span className="text-sm text-orq-ink-muted">{PHASE_HEADLINE[mission.phase]}</span>
+            <span className="text-sm text-orq-ink-muted">{phaseHeadline(mission)}</span>
           </div>
           <h1 className="orq-display text-3xl font-semibold text-orq-ink">{mission.title}</h1>
+          <Rounds mission={mission} />
           <Collapsible open={promptOpen} onOpenChange={setPromptOpen}>
             <CollapsibleTrigger className="orq-focus group inline-flex min-h-11 items-center gap-1 rounded-md text-sm text-orq-ink-muted hover:text-orq-ink">
               Your request

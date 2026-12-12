@@ -1,15 +1,22 @@
 # Missions
 
-A mission turns one prompt into a plan the board approves (M1), and then runs it (M2):
+A mission turns one prompt into a plan the board approves (M1), runs it (M2),
+and changes course after launch (M3):
 
 prompt → brief → capability snapshot → workforce proposal → validated task graph → cost estimate → approval
 → launch → staffing → tasks → execution → report.
+
+In M3 a failed check sends its work back for rework, the board can ask a
+running or stopped mission for changes (the Strategist revises the plan, the
+board approves and applies it), and a completed mission can get follow-up
+rounds in the same project.
 
 Approving a plan spends nothing. Work starts only when the board launches the
 mission with an execution budget. Missions are an experimental feature behind
 `enableMissions` (Instance settings → Experimental). The code and its tests are
 the source of truth; see `doc/plans/2026-12-07-orqestra-missions-m1.md` and
-`doc/plans/2026-12-08-orqestra-missions-m2.md` for the decisions behind it.
+`doc/plans/2026-12-08-orqestra-missions-m2.md` and
+`doc/plans/2026-12-08-orqestra-missions-m3.md` for the decisions behind it.
 
 ## Where it lives
 
@@ -105,13 +112,105 @@ class differs from the approved estimate stops the mission as
   board raises the budget from the project's budget incident, and the mission
   continues on its own. The mission's Resume refuses this stop;
 - a task cancelled or missing → `blocked` (`node_cancelled`);
-- a verification task the verifier blocked after its inputs were done → `blocked`
-  (`verification_failed`). A person reviews it; there is no automatic rework;
+- a verification task the verifier blocked after its inputs were done is a failed
+  check. **Rework (M3):** the reconciler reads the verifier's reason (its latest
+  comment since the check started), sets each task the check covers
+  (`verifiesNodeKeys`) back to `todo` with a comment that quotes the reason and
+  the round, notes "Recheck after rework, round N of M" on the check, and wakes
+  the reopened tasks' agents. The check stays `blocked` while its inputs are
+  open; the dependency path wakes it again when they are done. The mission stops
+  instead (`blocked`):
+  - `rework_limit_reached` when the check already used `maxReworkRounds`
+    (default 2) rounds;
+  - `rework_used_downstream` when a later non-verification task that depends on
+    the checked work has started: it used the old output, so a person decides;
+  - `verification_failed` when `maxReworkRounds` is 0 (the M2 behavior), or the
+    check covers no task.
+
+  Reworked tasks run in the mission project, so the execution budget's hard stop
+  covers them;
 - no task change for `stallTimeoutHours` → `blocked` (`stalled`).
 
 Retry restarts from the stop's phase. In staffing, it hires or checks the failed
 roles again. **Cancel** cancels the open tasks and withdraws open hire approvals.
 Hired agents stay and are idle; they run only when work wakes them.
+
+## Change requests (M3)
+
+`POST /companies/:id/missions/:id/changes` (`text`, `expectedPhaseVersion`) asks a
+launched mission for changes while it is `executing`, `blocked` or `paused`. The
+mission moves to `replanning`, and the Strategist runs a `replan` step. The work
+keeps running meanwhile. Each request counts against `maxReplans` (default 3; 0
+turns change requests off). Past it, the request is refused with
+`409 mission_replan_limit`.
+
+- **Frozen nodes.** A node whose task is `done` or was started is frozen. A
+  revision keeps it unchanged: same key, kind, role, dependencies, checked nodes,
+  title and description (validator rule `F1`). A role that is already staffed
+  keeps its kind and staffing (`F2`). A revision may change or remove open nodes
+  that did not start, add nodes and roles, and drop roles that own no work.
+- **Approval.** A recorded revision goes through the same approval as a plan. A
+  rejected revision is revised again in `replanning`. An approved revision moves
+  the mission to `approved` with `revisionPending: true`. Approving spends
+  nothing and changes no task.
+- **Apply.** Launch applies the approved revision. `executionBudgetCents` is the
+  new execution total, and the project hard stop becomes the spend before the
+  first launch plus that total. Apply locks the tasks of changed and removed
+  nodes. If one of them started after the revision was planned, nothing is
+  applied: the launch returns `409 mission_revision_stale` and the mission goes
+  back to `replanning` (one more revision). With no revisions left, it stops as
+  `replan_limit`. Otherwise, in one pass:
+  - removed nodes: open tasks are cancelled, and the node row is retired
+    (`retired_at`), so the mission no longer follows it;
+  - changed nodes: the task gets the new title, description, assignee and
+    blockers;
+  - new nodes: rows are added; their tasks are created like M2 tasks once every
+    role is ready;
+  - new roles: staffed through the M2 hire path (`staffing`). Kept tasks keep
+    running. Roles the revision dropped keep their agents, idle.
+- **Running plan.** `missions.applied_plan_revision_id` is the plan the mission
+  runs; `plan_revision_id` is the newest approved or proposed revision.
+- **Spend.** A launched mission is not held to the planning budget. The
+  Strategist's revision runs work in the mission project, so they spend from the
+  execution budget, under the project hard stop. Resume refuses to change the
+  planning budget of a launched mission.
+
+## Follow-up rounds (M3)
+
+A completed mission stays `completed`. To build on its results, the board
+creates a follow-up round: `POST /companies/:id/missions` with `parentMissionId`
+instead of `project`. The parent must be `completed`, in the same company, with
+no other follow-up still open (`409 mission_parent_not_completed`,
+`mission_followup_open`).
+
+- **Project.** The round uses the parent's goal and project, with project mode
+  `continued` (or `attached` when the parent's project was attached). Launch
+  accepts `continued`, because an earlier round created that project.
+- **Budgets.** Create raises the project hard stop to the project's spend so far
+  plus this round's planning budget, and records
+  `planning_spend_baseline_cents`. The round's planning spend is project spend
+  from that baseline up to its launch; its execution spend counts from its own
+  launch, as in M2.
+- **Strategist.** The step context gains `parent`: the parent's prompt, brief,
+  final plan, report, the documents on its tasks, and the agents it staffed.
+  Those agents are in the capability snapshot, so the plan can `reuse` them; a
+  reused agent keeps its history.
+- **Rounds.** `round` is 1 for a new mission and the parent's + 1 for a
+  follow-up. The API returns `parentMissionId`, `round`, and `rounds`: every
+  round of the request, oldest first.
+
+## Board pages for M3
+
+- **Missions page.** A launched mission that is executing, blocked or paused
+  has "Ask for changes". While a revision waits for approval or to be applied,
+  "What the revision changes" lists changed, new and removed steps, new roles
+  and the extra estimate; Launch reads "Apply revision". Progress shows a step's
+  rework round, and a request with follow-ups lists its rounds.
+- **Orqestra.** "Ask for changes" on a running or stopped request sends a change
+  request; on a completed request it starts a follow-up round
+  (`parentMissionId`). The request page shows its rounds, "Being fixed after a
+  check (round 1 of 2)", and "What changes" with the extra cost before the
+  person applies the changes. Credits are per request, across all rounds.
 
 ## Orqestra pages (consumer UI)
 
@@ -129,8 +228,9 @@ plan approval are answered inline through `AttentionInteractionResolver`), its
 project (files with Open and Download). Nothing here is new backend behavior:
 
 - A request cannot take attachments yet; the request box has no file control.
-- "Ask for changes" starts a new request with a constraint that names the
-  earlier one. Finished work is never reworked in place.
+- "Ask for changes" sends a change request while work runs or is stopped, and
+  starts a follow-up round of the request once it is done (see "Board pages for
+  M3"). Finished steps are never changed in place.
 - Drafts live in the browser (`localStorage`), and the UI says so.
 - The list API carries only the phase, so My Work reads each unfinished
   request (at most 30) for its status, progress and cost.
@@ -142,24 +242,42 @@ project (files with Open and Download). Nothing here is new backend behavior:
 The Strategist works a step through its run-scoped agent token:
 
 1. `GET /api/missions/:id/context`: the prompt, constraints, brief, earlier
-   errors, and the capability snapshot.
+   errors, and the capability snapshot. On a `replan` step (M3), `revision` adds
+   the change request, the running plan, each node's status and whether it is
+   frozen, the staffed roles, and execution spend so far. For a follow-up round,
+   `parent` adds the earlier round's results.
 2. `POST /api/missions/:id/brief-proposals` or `/plan-proposals`, sending
    `X-Paperclip-Run-Id`.
+
+A `replan` step submits the whole revised plan to `/plan-proposals`, not a
+diff. The Strategist's instructions
+(`server/src/built-ins/agents/strategist/AGENTS.md`) and the step task's text
+spell out the revision rules (keep frozen nodes and staffed roles) and how to
+build on a follow-up round's `parent` block.
 
 A proposal is accepted only from the Strategist, during a live run on the current
 step task. It is validated against the schemas and the mission rules. A rejected
 proposal returns `422` with its `issues`. If the same run sends the same accepted
 proposal again, it gets the first answer back.
 
-## Not in M2
+## Not built yet
+
+M3 does not cover:
+
+- Rework of work whose downstream tasks already started; the mission stops for
+  a person (`rework_used_downstream`).
+- Stopping running work during a re-plan, or dropping a change request to go
+  back to the old plan; Retry revises again and Cancel ends the mission.
+- Changing a hired agent's model or adapter.
+
+Still not in M2 or M3:
 
 - Generic plan decomposition. `POST /issues/:id/accepted-plan-decompositions`
   refuses a mission root task with `409 mission_plan_decomposition_managed`; the
   mission creates its own tasks.
 - Exporting missions. Company export skips mission root, step and node tasks with a warning.
 - Launching a mission attached to an existing project.
-- Re-planning after launch, automatic rework, changing roles during execution, a
-  batch hire approval, skills for hired agents, and publishing deliverables
+- A batch hire approval, skills for hired agents, and publishing deliverables
   outside Paperclip.
 - Checking billing after a run, model choice through AI connection bindings, and a
   mission-planning skill in the skills catalog.

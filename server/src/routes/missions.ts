@@ -8,6 +8,7 @@ import {
   missionPhaseCommandSchema,
   missionPlanProposalSchema,
   resumeMissionSchema,
+  missionChangeRequestSchema,
   updateMissionSettingsSchema,
 } from "@paperclipai/shared";
 import { validate } from "../middleware/validate.js";
@@ -130,6 +131,18 @@ export function missionRoutes(db: Db) {
       acknowledgeUnpricedWork: req.body.acknowledgeUnpricedWork,
       userId: boardUserId(req),
       canManageBudgets: canManageBudgets(req),
+    }));
+  }));
+
+  // M3: ask a launched mission for changes; the Strategist revises its plan.
+  router.post("/companies/:companyId/missions/:missionId/changes", validate(missionChangeRequestSchema), handle(async (req, res) => {
+    const companyId = await boardScope(req, { write: true });
+    res.json(await missions.requestChanges({
+      companyId,
+      missionId: req.params.missionId as string,
+      expectedPhaseVersion: req.body.expectedPhaseVersion,
+      text: req.body.text,
+      userId: boardUserId(req),
     }));
   }));
 

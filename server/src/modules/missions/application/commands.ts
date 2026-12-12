@@ -1,5 +1,5 @@
 import { isMissionTerminalPhase, type MissionPhase } from "@paperclipai/shared";
-import { resumeTarget, retryTarget } from "../domain/state-machine.js";
+import { canRequestChanges, resumeTarget, retryTarget } from "../domain/state-machine.js";
 import { MissionError, type MissionPatch, type MissionRecord, type MissionUnitOfWork } from "./ports.js";
 import { missionSettingsOf, withdrawOpenHires } from "./reconcile.js";
 
@@ -16,6 +16,7 @@ async function command(
   input: CommandInput,
   action: string,
   build: (mission: MissionRecord) => Promise<MissionPatch> | MissionPatch,
+  details: Record<string, unknown> = {},
 ): Promise<MissionRecord> {
   const result = await uow.transaction(async (tx) => {
     const found = await tx.getMission(input.companyId, input.missionId);
@@ -52,7 +53,7 @@ async function command(
       action,
       entity: { type: "mission", id: mission.id },
       issueId: mission.rootIssueId,
-      details: { from: mission.phase, to: next.phase },
+      details: { from: mission.phase, to: next.phase, ...details },
     });
     await tx.notify(mission.companyId, mission.id);
     return { previous: mission, next };
@@ -90,6 +91,31 @@ export function retryMission(uow: MissionUnitOfWork, input: CommandInput) {
   });
 }
 
+/**
+ * M3 decision 5: the board asks a launched mission for changes. The mission
+ * moves to `replanning` and the Strategist revises the plan; running work is
+ * not stopped. Each request counts against `maxReplans`.
+ */
+export function requestChanges(uow: MissionUnitOfWork, input: CommandInput & { text: string }) {
+  return command(uow, input, "mission.changes_requested", (mission) => {
+    if (!canRequestChanges(mission.phase as MissionPhase, mission.launchedAt !== null)) {
+      throw new MissionError("conflict", "mission_changes_unavailable",
+        "Changes can be requested while a launched mission works or is stopped");
+    }
+    const settings = missionSettingsOf(mission);
+    if (mission.replanCount >= settings.maxReplans) {
+      throw new MissionError("conflict", "mission_replan_limit",
+        `This mission already had ${mission.replanCount} plan revisions, the limit set for it`, { limit: settings.maxReplans });
+    }
+    return {
+      phase: "replanning", stopCode: null, resumePhase: null, changeRequest: input.text, replanCount: mission.replanCount + 1,
+      // A mission launched before M3 runs its current plan revision; pin it before a revision replaces planRevisionId.
+      appliedPlanRevisionId: mission.appliedPlanRevisionId ?? mission.planRevisionId,
+      stepAttempts: 0, proposalRejections: 0, planRejections: 0, overCapReplans: 0, ...clearedStep,
+    };
+  }, { textLength: input.text.length });
+}
+
 /** A paused mission resumes; the requester may raise the planning budget up to the configured maximum. */
 export function resumeMission(uow: MissionUnitOfWork, input: CommandInput & { planningBudgetCents?: number; canManageBudgets: boolean }) {
   return command(uow, input, "mission.resumed", async (mission) => {
@@ -107,13 +133,19 @@ export function resumeMission(uow: MissionUnitOfWork, input: CommandInput & { pl
     const patch: MissionPatch = { phase: target, stopCode: null, resumePhase: null, ...clearedStep };
     if (input.planningBudgetCents !== undefined && input.planningBudgetCents !== mission.planningBudgetCents) {
       if (!input.canManageBudgets) throw new MissionError("forbidden", "mission_budget_permission", "Changing the planning budget needs budget permission");
+      // Once launched, the project's hard stop holds the execution budget; the planning budget no longer sets it.
+      if (mission.launchedAt) {
+        throw new MissionError("conflict", "mission_planning_budget_launched", "A launched mission's budget changes through Launch or the project's budget incident");
+      }
       const settings = missionSettingsOf(mission);
       if (input.planningBudgetCents > settings.planningBudgetMaxCents) {
         throw new MissionError("invalid", "planning_budget_exceeds_max", `The planning budget can be at most ${settings.planningBudgetMaxCents} cents`);
       }
       patch.planningBudgetCents = input.planningBudgetCents;
-      if (mission.projectMode === "created") {
-        await uow.root.updateProjectBudget(mission.companyId, mission.projectId, input.planningBudgetCents, settings.strategistRunReservationCents, input.userId);
+      // The hard stop of a project the mission created (or continued, M3) is spend before this round plus the planning budget.
+      if (mission.projectMode === "created" || mission.projectMode === "continued") {
+        const baseline = Math.ceil(Number(mission.planningSpendBaselineCents ?? "0"));
+        await uow.root.updateProjectBudget(mission.companyId, mission.projectId, baseline + input.planningBudgetCents, settings.strategistRunReservationCents, input.userId);
       }
     }
     return patch;

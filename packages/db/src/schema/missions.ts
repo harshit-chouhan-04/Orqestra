@@ -87,6 +87,18 @@ export const missions = pgTable(
     launchSpendBaselineCents: text("launch_spend_baseline_cents"),
     launchedAt: timestamp("launched_at", { withTimezone: true }),
     launchedByUserId: text("launched_by_user_id"),
+    /** M3: the plan revision the mission runs; a newer approved revision waits for Launch to apply it. Null means planRevisionId (M2 rows). */
+    appliedPlanRevisionId: uuid("applied_plan_revision_id"),
+    /** M3: the completed mission this one is a follow-up round of (same company and project). */
+    parentMissionId: uuid("parent_mission_id"),
+    /** M3: 1 for a new mission, parent + 1 for a follow-up round. */
+    round: integer("round").notNull().default(1),
+    /** M3: project spend when a follow-up round was created; its planning spend counts from here. */
+    planningSpendBaselineCents: text("planning_spend_baseline_cents"),
+    /** M3: the board's open change request while the plan is revised. */
+    changeRequest: text("change_request"),
+    /** M3: plan revisions so far (change requests and stale applies). */
+    replanCount: integer("replan_count").notNull().default(0),
     completedAt: timestamp("completed_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
@@ -100,6 +112,13 @@ export const missions = pgTable(
       .where(sql`${table.nextCheckAt} is not null and ${table.phase} not in ('completed', 'cancelled', 'failed')`),
     stepIssueIdx: index("missions_current_step_issue_idx").on(table.currentStepIssueId)
       .where(sql`${table.currentStepIssueId} is not null`),
+    parentIdx: index("missions_parent_mission_idx").on(table.companyId, table.parentMissionId)
+      .where(sql`${table.parentMissionId} is not null`),
+    parentCompanyFk: foreignKey({
+      columns: [table.companyId, table.parentMissionId],
+      foreignColumns: [table.companyId, table.id],
+      name: "missions_parent_company_fk",
+    }),
     projectCompanyFk: foreignKey({
       columns: [table.companyId, table.projectId],
       foreignColumns: [projects.companyId, projects.id],
@@ -213,6 +232,14 @@ export const missionNodes = pgTable(
     /** Topological position: blockers always have a lower position. */
     position: integer("position").notNull(),
     issueId: uuid("issue_id"),
+    /** M3: rework rounds a failed check has started (verification nodes only). */
+    reworkRound: integer("rework_round").notNull().default(0),
+    /** M3: when the latest rework round was requested; the check failed again only if it started after this. */
+    reworkRequestedAt: timestamp("rework_requested_at", { withTimezone: true }),
+    /** M3: a revision removed this node; its task was cancelled and the mission no longer follows it. */
+    retiredAt: timestamp("retired_at", { withTimezone: true }),
+    /** M3: the plan revision that added (or brought back) this node; part of its task's idempotency key. */
+    addedInRevisionId: uuid("added_in_revision_id"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => ({

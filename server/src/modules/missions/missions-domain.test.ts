@@ -11,8 +11,10 @@ import { predictSpendingClass, observedBillingContradicts } from "./domain/spend
 import { applyStrategistGuards, missingGuardKeys, strategistRequirements, type StrategistGuardInput } from "./domain/strategist-guards.js";
 import { resolveModelForRole, type ModelCandidate } from "./domain/model-resolver.js";
 import { describeEstimate, estimateMission } from "./domain/estimator.js";
-import { decideMission, MISSION_MAX_STEP_ATTEMPTS, MISSION_STAFFING_RECHECK_MS, type MissionExecutionFacts, type MissionFacts } from "./domain/state-machine.js";
+import { diffPlans, isFrozen, type PlanShape } from "./domain/revision.js";
+import { canRequestChanges, decideMission, MISSION_MAX_STEP_ATTEMPTS, MISSION_STAFFING_RECHECK_MS, type MissionExecutionFacts, type MissionFacts } from "./domain/state-machine.js";
 import { copyCredentialEnv, nodeIssueDescription, orderNodes, renderMissionReport, roleInstructions } from "./domain/execution.js";
+import { stepIssueDescription } from "./domain/step-instructions.js";
 import { isModelPriced, priceResolvedModel } from "./adapters/pricing.js";
 import { resetOpenRouterPricesForTests, setOpenRouterPricesForTests } from "../../services/openrouter-prices.js";
 import { canonicalJson, extractMissionData, renderBriefDocument, renderPlanDocument } from "./domain/render.js";
@@ -513,6 +515,58 @@ describe("mission state machine", () => {
       expect(run(executing(), at(24 * 60))).toMatchObject({ to: "blocked", code: "stalled", resumePhase: "executing" });
     });
 
+    // M3: a failed check sends the work it checked back, a limited number of times.
+    describe("rework (M3)", () => {
+      type Node = MissionExecutionFacts["nodes"][number];
+      const node = (overrides: Partial<Node> & Pick<Node, "nodeKey" | "kind">): Node => ({
+        issueStatus: "done", started: true, blockersOpen: false, dependsOn: [], verifiesNodeKeys: [], reworkRound: 0, ...overrides,
+      });
+      /** copy → review (checks copy); publish depends on copy and review. */
+      const failedReview = (overrides: { reworkRound?: number; publishStarted?: boolean; maxReworkRounds?: number } = {}) => executing({
+        maxReworkRounds: overrides.maxReworkRounds ?? 2,
+        nodes: [
+          node({ nodeKey: "copy", kind: "production" }),
+          node({ nodeKey: "faq", kind: "production" }),
+          node({ nodeKey: "review", kind: "verification", issueStatus: "blocked", verifiesNodeKeys: ["copy"], reworkRound: overrides.reworkRound ?? 0 }),
+          node({ nodeKey: "publish", kind: "production", issueStatus: overrides.publishStarted ? "in_progress" : "blocked",
+            started: overrides.publishStarted ?? false, blockersOpen: true, dependsOn: ["copy", "review"] }),
+        ],
+      });
+      const run = (execution: MissionExecutionFacts) => decideMission(facts({ phase: "executing", execution }), at(1));
+
+      it("reopens the checked work for the next round and keeps executing", () => {
+        const decision = run(failedReview());
+        expect(decision).toMatchObject({ to: "executing", code: null,
+          effects: [{ kind: "start_rework", checkNodeKey: "review", nodeKeys: ["copy"], round: 1 }] });
+        expect(decision.nextCheckAt).toEqual(at(1 + 24 * 60));
+        expect(run(failedReview({ reworkRound: 1 }))).toMatchObject({ effects: [{ kind: "start_rework", round: 2 }] });
+      });
+
+      it("stops when the rounds are used up, and behaves as M2 when rework is off", () => {
+        expect(run(failedReview({ reworkRound: 2 }))).toMatchObject({ to: "blocked", code: "rework_limit_reached", resumePhase: "executing", effects: [] });
+        expect(run(failedReview({ maxReworkRounds: 0 }))).toMatchObject({ to: "blocked", code: "verification_failed" });
+        const { maxReworkRounds: _omit, ...noSetting } = failedReview();
+        expect(run(noSetting as MissionExecutionFacts)).toMatchObject({ to: "blocked", code: "verification_failed" });
+      });
+
+      it("refuses to rework work that later work has already used", () => {
+        expect(run(failedReview({ publishStarted: true }))).toMatchObject({ to: "blocked", code: "rework_used_downstream", resumePhase: "executing" });
+      });
+
+      it("stops when a failed check names no work to redo", () => {
+        const execution = failedReview();
+        execution.nodes[2] = { ...execution.nodes[2]!, verifiesNodeKeys: [] };
+        expect(run(execution)).toMatchObject({ to: "blocked", code: "verification_failed" });
+      });
+
+      it("waits while the reworked work is open: the check is not failed", () => {
+        const execution = failedReview({ reworkRound: 1 });
+        execution.nodes[0] = { ...execution.nodes[0]!, issueStatus: "todo" };
+        execution.nodes[2] = { ...execution.nodes[2]!, blockersOpen: true };
+        expect(run(execution)).toMatchObject({ to: "executing", code: null, effects: [] });
+      });
+    });
+
     it("leaves an execution budget pause when the board resolves the budget incident", () => {
       const paused = (budgetPaused: boolean) => decideMission(facts({ phase: "paused", stopCode: "execution_budget_reached", execution: executing({ budgetPaused }) }), T0);
       expect(paused(true)).toMatchObject({ to: "paused", effects: [] });
@@ -542,6 +596,110 @@ describe("mission state machine", () => {
       // Credits back: planning starts over with fresh attempts; execution wakes its tasks.
       expect(paused("planning", true)).toMatchObject({ to: "planning", code: null, counters: { stepAttempts: 0 }, nextCheckAt: T0 });
       expect(paused("executing", true)).toMatchObject({ to: "executing", effects: [{ kind: "wake_nodes" }] });
+    });
+
+    describe("revisions (M3)", () => {
+      const launched = (overrides: Partial<MissionFacts> = {}) => facts({ hasBrief: true, execution: executing(), ...overrides });
+
+      it("starts a replan step, and is not held to the planning budget once launched", () => {
+        const spent = { spentCents: 5_000, reservationCents: 150, planningBudgetCents: 300, hardStop: false };
+        expect(decideMission(launched({ phase: "replanning", budget: spent }), T0)).toMatchObject({
+          to: "replanning", effects: [{ kind: "start_step", step: "replan", retry: false }], counters: { stepAttempts: 1 }, nextCheckAt: at(30),
+        });
+        // The project hard stop still pauses it, and Resume returns to replanning.
+        expect(decideMission(launched({ phase: "replanning", step: step({ name: "replan" }), budget: { ...spent, hardStop: true } }), T0))
+          .toMatchObject({ to: "paused", code: "budget_hard_stop", resumePhase: "replanning" });
+      });
+
+      it("sends a recorded revision to the existing approval, or plans again when it is over the cap", () => {
+        const recorded = launched({ phase: "replanning", step: step({ name: "replan", recorded: true }) });
+        expect(decideMission(recorded, T0)).toMatchObject({ to: "awaiting_approval", effects: [{ kind: "close_step" }, { kind: "open_approval" }] });
+        expect(decideMission({ ...recorded, planIsOverCap: true }, T0)).toMatchObject({
+          to: "replanning", code: "estimate_over_cap", effects: [{ kind: "close_step" }, { kind: "start_step", step: "replan" }],
+        });
+        expect(decideMission({ ...recorded, planIsOverCap: true, overCapReplans: 1 }, T0))
+          .toMatchObject({ to: "blocked", code: "estimate_over_cap", resumePhase: "replanning" });
+      });
+
+      it("retries a failed replan step and blocks after rejected proposals, resuming in replanning", () => {
+        const failed = launched({ phase: "replanning", stepAttempts: 1, step: step({ name: "replan", runActive: false, settledAt: T0 }) });
+        expect(decideMission(failed, at(1))).toMatchObject({ to: "replanning", effects: [{ kind: "close_step" }, { kind: "start_step", step: "replan", retry: true }] });
+        expect(decideMission(launched({ phase: "replanning", proposalRejections: 3, step: step({ name: "replan" }) }), T0))
+          .toMatchObject({ to: "blocked", code: "plan_invalid", resumePhase: "replanning" });
+      });
+
+      it("revises a rejected revision again instead of planning from scratch", () => {
+        const rejected = (planRejections: number) => decideMission(launched({ phase: "awaiting_approval", planRejections,
+          interaction: { kind: "approval", status: "rejected", targetsCurrentPlan: true } }), T0);
+        expect(rejected(0)).toMatchObject({ to: "replanning", code: "plan_rejected", effects: [{ kind: "start_step", step: "replan" }] });
+        expect(rejected(2)).toMatchObject({ to: "blocked", code: "plan_rejection_limit", resumePhase: "replanning" });
+      });
+
+      it("keeps an approved revision waiting for Launch to apply it", () => {
+        expect(decideMission(launched({ phase: "approved" }), at(10_000))).toMatchObject({ to: "approved", effects: [] });
+      });
+
+      it("allows a change request only while launched work runs or is stopped", () => {
+        expect(canRequestChanges("executing", true)).toBe(true);
+        expect(canRequestChanges("blocked", true)).toBe(true);
+        expect(canRequestChanges("paused", true)).toBe(true);
+        expect(canRequestChanges("blocked", false)).toBe(false);
+        for (const phase of ["staffing", "replanning", "awaiting_approval", "approved", "completed"] as const) {
+          expect(canRequestChanges(phase, true)).toBe(false);
+        }
+      });
+    });
+  });
+});
+
+describe("plan revisions (M3)", () => {
+  const running = () => validPlan() as unknown as PlanShape;
+  const nodesOf = (plan: PlanShape) => new Map(plan.graph.nodes.map((entry) => [entry.key, entry]));
+
+  it("freezes a node whose task is done or was started", () => {
+    expect(isFrozen({ status: "done", startedAt: null })).toBe(true);
+    expect(isFrozen({ status: "todo", startedAt: new Date() })).toBe(true);
+    expect(isFrozen({ status: "blocked", startedAt: null })).toBe(false);
+  });
+
+  it("accepts a revision that keeps frozen nodes and changes, removes and adds open ones", () => {
+    const plan = running();
+    const frozen = [nodesOf(plan).get("plan")!];
+    const next = validPlan();
+    next.graph.nodes[1] = { ...next.graph.nodes[1]!, description: "Build it with a waitlist" };
+    next.graph.nodes.push(node("docs", "dev", { dependsOn: ["build"], producesDeliverableKeys: ["site"] }));
+    const result = validateMissionPlan(next.workforce, next.graph, { ...planContext(), revision: { frozenNodes: frozen, staffedRoles: plan.workforce.roles } });
+    expect(result).toMatchObject({ ok: true });
+  });
+
+  it("rejects a revision that changes or drops a frozen node (F1)", () => {
+    const plan = running();
+    const frozen = [nodesOf(plan).get("plan")!, nodesOf(plan).get("build")!];
+    const next = validPlan();
+    next.graph.nodes[0] = { ...next.graph.nodes[0]!, title: "Plan it differently" };
+    const changed = validateMissionPlan(next.workforce, next.graph, { ...planContext(), revision: { frozenNodes: frozen, staffedRoles: [] } });
+    expect(changed.ok ? [] : changed.issues).toEqual([expect.objectContaining({ code: "F1", path: "graph.nodes[0]" })]);
+    const dropped = validateMissionPlan(next.workforce, next.graph, { ...planContext(), revision: { frozenNodes: [{ ...frozen[0]!, key: "gone" }], staffedRoles: [] } });
+    expect(dropped.ok ? [] : dropped.issues).toEqual([expect.objectContaining({ code: "F1", path: "graph.nodes" })]);
+  });
+
+  it("rejects a revision that changes a staffed role's kind or staffing (F2)", () => {
+    const plan = running();
+    const next = validPlan();
+    next.workforce.roles[1] = role("dev", "producer", "lead", { mode: "reuse", agentId: REUSED, rationale: "Here already" });
+    const result = validateMissionPlan(next.workforce, next.graph, { ...planContext(), revision: { frozenNodes: [], staffedRoles: plan.workforce.roles } });
+    expect(result.ok ? [] : result.issues).toEqual([expect.objectContaining({ code: "F2", path: "workforce.roles[1]" })]);
+  });
+
+  it("lists kept, changed, removed and added nodes, and new and dropped roles", () => {
+    const plan = running();
+    const next = validPlan();
+    next.workforce.roles.push(role("writer", "producer", "lead"));
+    next.graph.nodes[1] = { ...next.graph.nodes[1]!, dependsOn: [] };
+    next.graph.nodes.splice(0, 1);
+    next.graph.nodes.push(node("docs", "writer", { dependsOn: ["build"] }));
+    expect(diffPlans(plan, next as unknown as PlanShape)).toEqual({
+      kept: ["check"], changed: ["build"], removed: ["plan"], added: ["docs"], newRoles: ["writer"], droppedRoles: [],
     });
   });
 });
@@ -622,5 +780,23 @@ describe("document rendering", () => {
     expect(body).toContain("Nothing is hired or executed");
     expect(body).toContain("Partial estimate (priced portion only)");
     expect(extractMissionData(body)?.kind).toBe("plan");
+  });
+});
+
+describe("Strategist step instructions (M3)", () => {
+  it("tells a replan step to keep frozen work and staffed roles, and to submit a whole plan", () => {
+    const text = stepIssueDescription({ missionId: "m1", step: "replan", stepSequence: 4 });
+    expect(text).toContain("/api/missions/m1/plan-proposals");
+    expect(text).toContain("\"stepSequence\": 4");
+    expect(text).toMatch(/`frozen` node exactly as it is/);
+    expect(text).toContain("staffedRoleKeys");
+    expect(text).toContain("graph schema");
+  });
+
+  it("leaves the revision rules out of a first plan step, and points every step at a follow-up's parent", () => {
+    const plan = stepIssueDescription({ missionId: "m1", step: "plan", stepSequence: 2 });
+    expect(plan).not.toContain("staffedRoleKeys");
+    expect(plan).toContain("`parent` block");
+    expect(stepIssueDescription({ missionId: "m1", step: "brief", stepSequence: 1 })).toContain("/api/missions/m1/brief-proposals");
   });
 });

@@ -90,21 +90,31 @@ async function gatherFacts(ports: MissionPorts, mission: MissionRecord, settings
 
   let execution: MissionFacts["execution"] = null;
   if (mission.launchedAt) {
-    const [roles, nodes, budgetPaused] = await Promise.all([
+    const [roles, nodes, budgetPaused, plan] = await Promise.all([
       ports.missionRoles(mission.id),
       ports.listMissionNodes(mission.companyId, mission.id),
       ports.projectBudgetPaused(mission.companyId, mission.projectId),
+      approvedPlan(ports, mission),
     ]);
+    const planNodes = new Map((plan?.graph.nodes ?? []).map((node) => [node.key, node]));
+    // M3: roles a revision dropped no longer count for staffing.
+    const planRoles = new Set((plan?.workforce.roles ?? []).map((role) => role.roleKey));
     const changes = nodes.flatMap((node) => node.updatedAt ? [node.updatedAt.getTime()] : []);
     execution = {
-      roles: roles.map((role) => ({ roleKey: role.roleKey, status: role.status, failureCode: role.failureCode })),
+      roles: roles.filter((role) => !plan || planRoles.has(role.roleKey))
+        .map((role) => ({ roleKey: role.roleKey, status: role.status, failureCode: role.failureCode })),
       nodes: nodes.map((node) => ({
         nodeKey: node.nodeKey,
         kind: node.kind,
         issueStatus: node.issueId ? node.status : null,
-        started: node.startedAt !== null,
+        // After a rework request, a check counts as started only once its agent picked it up again.
+        started: node.startedAt !== null && (!node.reworkRequestedAt || node.startedAt > node.reworkRequestedAt),
         blockersOpen: node.openBlockers > 0,
+        dependsOn: planNodes.has(node.nodeKey) ? nodeBlockerKeys(planNodes.get(node.nodeKey)!) : [],
+        verifiesNodeKeys: planNodes.get(node.nodeKey)?.verifiesNodeKeys ?? [],
+        reworkRound: node.reworkRound,
       })),
+      maxReworkRounds: settings.maxReworkRounds,
       nodesCreated: nodes.length > 0 && nodes.every((node) => node.issueId !== null),
       budgetPaused,
       lastChangeAt: new Date(Math.max(mission.phaseEnteredAt.getTime(), ...changes)),
@@ -140,7 +150,7 @@ async function gatherFacts(ports: MissionPorts, mission: MissionRecord, settings
     step,
     planIsOverCap: capCheck?.withinCap === false,
     budget: {
-      spentCents: spend.spentWholeCents,
+      spentCents: Math.ceil(Number(planningSpentCents(mission, spend.spentCents))),
       reservationCents: settings.strategistRunReservationCents,
       planningBudgetCents: mission.planningBudgetCents,
       hardStop: spend.hardStop,
@@ -221,6 +231,7 @@ export async function reconcileMission(uow: MissionUnitOfWork, missionId: string
   const decision = decideMission(facts, now);
 
   let createdNodes: string[] = [];
+  let reopened: string[] = [];
   const committed = await uow.transaction(async (tx) => {
     const locked = await tx.lockMission(mission.id);
     if (!locked || locked.phaseVersion !== mission.phaseVersion) {
@@ -247,13 +258,16 @@ export async function reconcileMission(uow: MissionUnitOfWork, missionId: string
     const has = (kind: MissionDecision["effects"][number]["kind"]) => decision.effects.some((effect) => effect.kind === kind);
     if (has("create_nodes")) createdNodes = await createNodeIssues(tx, locked);
     if (has("cancel_nodes")) await cancelOpenNodes(tx, locked);
+    for (const effect of decision.effects) {
+      if (effect.kind === "start_rework") reopened.push(...await startRework(tx, locked, effect, settings.maxReworkRounds, now));
+    }
     if (has("write_report")) {
       await writeReport(tx, locked);
       await tx.setIssueStatus(locked.companyId, locked.rootIssueId, "done");
       patch.completedAt = now;
     }
     const start = decision.effects.find((effect) => effect.kind === "start_step");
-    if (start?.step === "plan") {
+    if (start?.step === "plan" || start?.step === "replan") {
       patch.capabilitySnapshot = await tx.capabilitySnapshot(locked.companyId, locked.strategistAgentId ?? snapshot.agent?.id ?? null, now) as unknown as Record<string, unknown>;
     }
     const changed = (Object.keys(patch) as Array<keyof MissionPatch>)
@@ -279,8 +293,8 @@ export async function reconcileMission(uow: MissionUnitOfWork, missionId: string
   });
   if (!committed) return;
 
-  // After commit: wake the assignees of new tasks that can start now.
-  for (const issueId of createdNodes) await ports.wakeAssignee(committed.companyId, issueId);
+  // After commit: wake the assignees of new tasks that can start now, and of reworked tasks.
+  for (const issueId of [...createdNodes, ...reopened]) await ports.wakeAssignee(committed.companyId, issueId);
   // After a credits pause, every unfinished node task starts again.
   if (decision.effects.some((effect) => effect.kind === "wake_nodes")) {
     for (const node of await ports.listMissionNodes(committed.companyId, committed.id)) {
@@ -348,6 +362,10 @@ async function storeInteraction(uow: MissionUnitOfWork, mission: MissionRecord, 
  * each blocker exists first. Idempotent: each task has a deterministic
  * idempotency key, and the node row records it. Returns the tasks that can
  * start now (no blockers), whose assignees are woken after commit.
+ *
+ * After a revision (M3) it also finishes the open tasks the revision changed:
+ * a task that now waits for a new node gets it as a blocker, and a task whose
+ * new role was staffed after the revision gets its agent.
  */
 async function createNodeIssues(ports: MissionPorts, mission: MissionRecord): Promise<string[]> {
   const plan = await approvedPlan(ports, mission);
@@ -358,6 +376,7 @@ async function createNodeIssues(ports: MissionPorts, mission: MissionRecord): Pr
   const graphNodes = new Map(plan.graph.nodes.map((node) => [node.key, node]));
   const issueByKey = new Map(nodes.flatMap((node) => node.issueId ? [[node.nodeKey, node.issueId] as const] : []));
   const ready: string[] = [];
+  const created = new Set<string>();
   for (const row of [...nodes].sort((left, right) => left.position - right.position)) {
     if (row.issueId) continue;
     const node = graphNodes.get(row.nodeKey);
@@ -375,13 +394,67 @@ async function createNodeIssues(ports: MissionPorts, mission: MissionRecord): Pr
       originKind: MISSION_NODE_ORIGIN_KIND,
       originId: mission.id,
       createdByUserId: mission.launchedByUserId,
-      idempotencyKey: `mission:${mission.id}:node:${node.key}`,
+      // A node a revision added (or brought back) gets a fresh task, not the retired one.
+      idempotencyKey: `mission:${mission.id}:node:${node.key}${row.addedInRevisionId ? `:${row.addedInRevisionId}` : ""}`,
     });
     await ports.setNodeIssue(row.id, issue.id);
     issueByKey.set(row.nodeKey, issue.id);
+    created.add(row.nodeKey);
     if (!blockedBy.length) ready.push(issue.id);
   }
+  for (const row of nodes) {
+    const node = graphNodes.get(row.nodeKey);
+    if (!node || !row.issueId || created.has(row.nodeKey) || row.status === "done" || row.status === "cancelled" || row.startedAt) continue;
+    const agentId = agentByRole.get(node.ownerRoleKey) ?? null;
+    const waitsForNew = nodeBlockerKeys(node).some((key) => created.has(key));
+    if (!waitsForNew && (row.assigneeAgentId || !agentId)) continue;
+    await ports.updateNodeIssue(mission.companyId, row.issueId, {
+      title: nodeIssueTitle(node),
+      description: nodeIssueDescription({ missionTitle: mission.title, node, brief: plan.brief, role: roleByKey.get(node.ownerRoleKey) ?? null }),
+      assigneeAgentId: agentId,
+      blockedByIssueIds: nodeBlockerKeys(node).map((key) => issueByKey.get(key)).filter((id): id is string => Boolean(id)),
+      ...(waitsForNew ? { status: "blocked" as const } : {}),
+    });
+    if (!waitsForNew && row.status === "todo") ready.push(row.issueId);
+  }
   return ready;
+}
+
+/**
+ * M3 decision 1: reopens the work a failed check covers, quoting the check's
+ * reason, and notes the round on the check. The check stays blocked: its
+ * blockers are open again, and the dependency path wakes it when they are done.
+ * Returns the reopened tasks, whose assignees are woken after commit.
+ */
+async function startRework(
+  ports: MissionPorts,
+  mission: MissionRecord,
+  effect: Extract<MissionDecision["effects"][number], { kind: "start_rework" }>,
+  maxRounds: number,
+  now: Date,
+): Promise<string[]> {
+  const nodes = await ports.listMissionNodes(mission.companyId, mission.id);
+  const check = nodes.find((node) => node.nodeKey === effect.checkNodeKey);
+  if (!check?.issueId || !await ports.startReworkRound(check.id, effect.round, now)) return [];
+  const reason = await ports.verificationFailureNote(mission.companyId, check.issueId);
+  const checkName = check.identifier ?? check.title ?? check.nodeKey;
+  const quoted = reason ? reason.split("\n").map((line) => `> ${line}`).join("\n") : "> The check left no note.";
+  const reopened: string[] = [];
+  for (const node of nodes) {
+    if (!node.issueId || !effect.nodeKeys.includes(node.nodeKey)) continue;
+    const comment = `The check ${checkName} did not pass, so this work is open again (rework round ${effect.round} of ${maxRounds}).\n\nThe check said:\n\n${quoted}`;
+    if (await ports.reopenNodeIssue(mission.companyId, node.issueId, comment)) reopened.push(node.issueId);
+  }
+  await ports.addSystemComment(mission.companyId, check.issueId, `Recheck after rework, round ${effect.round} of ${maxRounds}.`);
+  await ports.logActivity({
+    companyId: mission.companyId,
+    actor: { type: "system", id: "missions" },
+    action: "mission.rework_started",
+    entity: { type: "mission", id: mission.id },
+    issueId: mission.rootIssueId,
+    details: { checkNodeKey: effect.checkNodeKey, nodeKeys: effect.nodeKeys, round: effect.round, maxRounds },
+  });
+  return reopened;
 }
 
 /** Cancels every node task that is still open. Agents stay; they run only when work wakes them. */
@@ -433,6 +506,14 @@ async function writeReport(ports: MissionPorts, mission: MissionRecord): Promise
     },
   });
   await ports.upsertRootDocument(mission.companyId, mission.rootIssueId, "report", "Mission report", body, null, null);
+}
+
+/**
+ * Planning spend of this round (M3 decision 15): project spend since a
+ * follow-up round was created, or all project spend for a first round.
+ */
+export function planningSpentCents(mission: Pick<MissionRecord, "planningSpendBaselineCents">, totalCents: string): string {
+  return executionSpentCents(totalCents, mission.planningSpendBaselineCents);
 }
 
 /** Project spend since launch, as an exact decimal string of cents. */

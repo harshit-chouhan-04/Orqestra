@@ -9,6 +9,7 @@ import {
   type MissionValidationIssue,
   type MissionWorkforceProposal,
 } from "@paperclipai/shared";
+import { revisionIssues, type RevisionRules } from "./revision.js";
 import { duplicateKeyIssues, zodIssues } from "./validation-issues.js";
 
 /** Team size cap per tier, verifiers not counted (W4). */
@@ -26,6 +27,8 @@ export interface PlanValidationContext {
   /** Agents the proposal may reuse (company, readable, not terminated, not the Strategist). */
   reusableAgentIds: ReadonlySet<string>;
   strategistAgentId: string | null;
+  /** M3: a revision of a launched mission keeps its frozen nodes and staffed roles. */
+  revision?: RevisionRules;
 }
 
 export interface MissionGraphStats {
@@ -53,6 +56,7 @@ export function validateMissionPlan(rawWorkforce: unknown, rawGraph: unknown, co
   const issues = [
     ...workforceIssues(workforce, context),
     ...graphIssues(workforce, graph, context.brief),
+    ...(context.revision ? revisionIssues(workforce, graph, context.revision) : []),
   ];
   return issues.length ? { ok: false, issues } : { ok: true, workforce, graph, stats: graphStats(graph) };
 }

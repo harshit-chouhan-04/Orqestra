@@ -93,9 +93,9 @@ export function RequestComposer({
     mutationFn: () => missionsApi.create(companyId, {
       prompt: prompt.trim(),
       idempotencyKey,
-      project: { mode: "create" },
+      // A follow-up is a new round in the earlier request's project (M3); otherwise the request gets its own.
+      ...(followUpOf ? { parentMissionId: followUpOf.id } : { project: { mode: "create" as const } }),
       ...(limitCents ? { executionBudgetCapCents: limitCents } : {}),
-      ...(followUpOf ? { constraints: [`This follows up on an earlier request, "${followUpOf.title}". Build on its results.`] } : {}),
     }),
     onSuccess: (mission) => {
       deleteDraft(companyId, draftId);

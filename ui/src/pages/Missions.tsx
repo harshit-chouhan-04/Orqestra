@@ -10,7 +10,7 @@ import type {
   MissionSummary,
   MissionView,
 } from "@paperclipai/shared";
-import { MISSION_PROMPT_MAX_LENGTH } from "@paperclipai/shared";
+import { MISSION_PROMPT_MAX_LENGTH, suggestedRevisionBudgetCents } from "@paperclipai/shared";
 import { missionsApi } from "../api/missions";
 import { ApiError } from "../api/client";
 import { useCompany } from "../context/CompanyContext";
@@ -41,6 +41,7 @@ const PHASE_STATUS: Record<MissionPhase, string> = {
   approved: "pending",
   staffing: "running",
   executing: "running",
+  replanning: "running",
   completed: "completed",
   blocked: "error",
   paused: "paused",
@@ -58,6 +59,7 @@ const PHASE_LABEL: Record<MissionPhase, string> = {
   approved: "Plan approved, ready to launch",
   staffing: "Staffing the team",
   executing: "Working",
+  replanning: "Revising the plan",
   completed: "Completed",
   blocked: "Stopped",
   paused: "Paused",
@@ -105,6 +107,9 @@ const STOP_COPY: Record<MissionStopCode, string> = {
   node_cancelled: "A mission task was cancelled. Reopen it, then retry.",
   verification_failed: "A verifier did not accept the work. Review its task, reopen it when fixed, then retry.",
   stalled: "No mission task changed for too long. Check the tasks, then retry.",
+  rework_limit_reached: "A verifier still did not accept the work after the allowed rework rounds. Review its task, then retry.",
+  rework_used_downstream: "A verifier rejected work that later tasks already used. Review those tasks, then retry.",
+  replan_limit: "Tasks started while a revision waited, and the mission used its plan revisions. Retry to revise the plan once more.",
 };
 
 const ROLE_STATUS_LABEL: Record<MissionRoleStaffingStatus, string> = {
@@ -306,7 +311,9 @@ function LaunchForm({ mission }: { mission: MissionView }) {
   const queryClient = useQueryClient();
   const { pushToast } = useToastActions();
   const estimate = mission.estimate;
-  const suggested = mission.executionBudgetCapCents ?? estimate?.pricedPortion?.highCents ?? 0;
+  const suggested = mission.revisionPending
+    ? suggestedRevisionBudgetCents(mission)
+    : mission.executionBudgetCapCents ?? estimate?.pricedPortion?.highCents ?? 0;
   const [dollars, setDollars] = useState(() => (suggested > 0 ? (suggested / 100).toFixed(2) : ""));
   const [acknowledged, setAcknowledged] = useState(false);
   const cents = Math.round(Number(dollars) * 100);
@@ -322,7 +329,9 @@ function LaunchForm({ mission }: { mission: MissionView }) {
     onSuccess: (next) => {
       queryClient.setQueryData(queryKeys.missions.detail(mission.companyId, mission.id), next);
       queryClient.invalidateQueries({ queryKey: queryKeys.missions.list(mission.companyId) });
-      pushToast({ title: "Mission launched", body: "The team is being staffed.", tone: "success" });
+      pushToast(mission.revisionPending
+        ? { title: "Revision applied", body: "The plan's tasks are updated.", tone: "success" }
+        : { title: "Mission launched", body: "The team is being staffed.", tone: "success" });
     },
     onError: (error) => pushToast({ title: "Could not launch the mission", body: errorMessage(error), tone: "error" }),
   });
@@ -345,8 +354,10 @@ function LaunchForm({ mission }: { mission: MissionView }) {
       }}
     >
       <p className="text-sm text-muted-foreground">
-        Launching hires the new roles (each hire goes to Approvals when your organization requires it), creates the tasks and lets the agents work.
-        The mission project stops all work when the execution budget is used up.
+        {mission.revisionPending
+          ? "Applying updates changed tasks, cancels removed ones, creates new ones and hires any new roles. The budget is the total for the mission, including what it has spent."
+          : "Launching hires the new roles (each hire goes to Approvals when your organization requires it), creates the tasks and lets the agents work."}
+        {" "}The mission project stops all work when the execution budget is used up.
       </p>
       <label className="flex items-center gap-2 text-sm">
         <span>Execution budget (USD)</span>
@@ -376,10 +387,103 @@ function LaunchForm({ mission }: { mission: MissionView }) {
           </label>
         ) : <span />}
         <Button type="submit" size="sm" disabled={invalid || launch.isPending}>
-          {launch.isPending ? "Launching…" : "Launch mission"}
+          {launch.isPending ? (mission.revisionPending ? "Applying…" : "Launching…") : (mission.revisionPending ? "Apply revision" : "Launch mission")}
         </Button>
       </div>
     </form>
+  );
+}
+
+/** M3: a change request revises the running plan; the agents keep working meanwhile. */
+function ChangeRequestForm({ mission }: { mission: MissionView }) {
+  const queryClient = useQueryClient();
+  const { pushToast } = useToastActions();
+  const [open, setOpen] = useState(false);
+  const [text, setText] = useState("");
+  const send = useMutation({
+    mutationFn: () => missionsApi.requestChanges(mission.companyId, mission.id, mission.phaseVersion, text.trim()),
+    onSuccess: (next) => {
+      queryClient.setQueryData(queryKeys.missions.detail(mission.companyId, mission.id), next);
+      queryClient.invalidateQueries({ queryKey: queryKeys.missions.list(mission.companyId) });
+      setOpen(false);
+      setText("");
+      pushToast({ title: "Changes requested", body: "The Strategist is revising the plan. The agents keep working.", tone: "success" });
+    },
+    onError: (error) => pushToast({ title: "The changes were not requested", body: errorMessage(error), tone: "error" }),
+  });
+  if (!open) {
+    return <Button size="sm" variant="outline" onClick={() => setOpen(true)}>Ask for changes</Button>;
+  }
+  return (
+    <form
+      className="space-y-2"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (text.trim() && !send.isPending) send.mutate();
+      }}
+    >
+      <Textarea
+        value={text}
+        onChange={(event) => setText(event.target.value)}
+        maxLength={5000}
+        rows={3}
+        aria-label="What should change"
+        placeholder="What should change in the plan?"
+      />
+      <p className="text-xs text-muted-foreground">
+        Revision {mission.replans.count + 1} of {mission.replans.max}. Done and started steps stay as they are. You approve the revised plan before anything changes.
+      </p>
+      <div className="flex justify-end gap-2">
+        <Button type="button" size="sm" variant="ghost" onClick={() => setOpen(false)} disabled={send.isPending}>Cancel</Button>
+        <Button type="submit" size="sm" disabled={!text.trim() || send.isPending}>{send.isPending ? "Sending…" : "Send"}</Button>
+      </div>
+    </form>
+  );
+}
+
+/** M3 decision 8: what a revision changes in the running plan. */
+function RevisionSection({ mission }: { mission: MissionView }) {
+  const revision = mission.revision!;
+  const groups: Array<[string, Array<{ title: string }>]> = [
+    ["Changed", revision.changed],
+    ["New", revision.added],
+    ["Removed", revision.removed],
+    ["New roles", revision.newRoles],
+    ["Roles no longer used", revision.droppedRoles],
+  ];
+  const extra = revision.extraCents;
+  return (
+    <div className="space-y-2 text-sm">
+      {mission.changeRequest ? <p className="whitespace-pre-wrap text-muted-foreground">Requested: {mission.changeRequest}</p> : null}
+      <p className="text-muted-foreground">{revision.keptCount} step{revision.keptCount === 1 ? "" : "s"} stay as they are.</p>
+      {groups.filter(([, items]) => items.length).map(([label, items]) => (
+        <div key={label}>
+          <p className="font-medium">{label}</p>
+          <ul className="list-disc pl-5">{items.map((item) => <li key={item.title}>{item.title}</li>)}</ul>
+        </div>
+      ))}
+      <p>
+        {extra
+          ? <>Extra estimate: <span className="font-mono">{formatCents(extra.expectedCents)}</span> <span className="text-muted-foreground">(<span className="font-mono">{formatCents(extra.lowCents)}</span> to <span className="font-mono">{formatCents(extra.highCents)}</span>)</span></>
+          : <span className="text-muted-foreground">The extra cost is not known: some steps use subscription or unpriced models.</span>}
+      </p>
+    </div>
+  );
+}
+
+/** M3 decision 17: the rounds of this request, oldest first. */
+function RoundsSection({ mission }: { mission: MissionView }) {
+  return (
+    <ol className="space-y-1 text-sm">
+      {mission.rounds.map((round) => (
+        <li key={round.id} className="flex items-center justify-between gap-3">
+          {round.id === mission.id
+            ? <span className="font-medium">Round {round.round} (this one)</span>
+            : <Link to={`/missions/${round.id}`} className="underline underline-offset-4">Round {round.round}: {round.title}</Link>}
+          <PhaseBadge phase={round.phase} />
+        </li>
+      ))}
+    </ol>
   );
 }
 
@@ -423,7 +527,14 @@ function ProgressSection({ mission }: { mission: MissionView }) {
                 {node.title}
               </Link>
             ) : <span className="truncate text-muted-foreground">{node.title}</span>}
-            {node.status ? <StatusBadge status={node.status} /> : null}
+            <span className="flex shrink-0 items-center gap-2">
+              {node.reworkRound > 0 && node.status !== "done" ? (
+                <span className="text-xs text-muted-foreground">
+                  {node.kind === "verification" ? "Recheck" : "Rework"} round {node.reworkRound} of {mission.rework.max}
+                </span>
+              ) : null}
+              {node.status ? <StatusBadge status={node.status} /> : null}
+            </span>
           </li>
         ))}
       </ul>
@@ -487,7 +598,14 @@ export function MissionDetail() {
           ) : <span />}
           <MissionActions mission={mission} />
         </div>
+        {mission.canRequestChanges ? <ChangeRequestForm mission={mission} /> : null}
       </header>
+
+      {mission.rounds.length > 1 ? (
+        <Section title="Rounds">
+          <RoundsSection mission={mission} />
+        </Section>
+      ) : null}
 
       {mission.stop ? (
         <Section title="Why it stopped">
@@ -540,8 +658,18 @@ export function MissionDetail() {
         <EstimateSummary mission={mission} />
       </Section>
 
+      {mission.revision ? (
+        <Section title="What the revision changes">
+          <RevisionSection mission={mission} />
+        </Section>
+      ) : mission.phase === "replanning" && mission.changeRequest ? (
+        <Section title="Revising the plan">
+          <p className="whitespace-pre-wrap text-sm text-muted-foreground">Requested: {mission.changeRequest}</p>
+        </Section>
+      ) : null}
+
       {mission.phase === "approved" ? (
-        <Section title="Launch">
+        <Section title={mission.revisionPending ? "Apply the revision" : "Launch"}>
           <LaunchForm mission={mission} />
         </Section>
       ) : null}

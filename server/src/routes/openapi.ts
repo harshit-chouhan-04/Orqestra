@@ -24,7 +24,7 @@ import { slackTestMessageSchema, slackTestMessageResultSchema, slackManagerAutho
 import { experimentalApiMetadata } from "./experimental-api-metadata.js";
 import { LINK_PREVIEW_BATCH_LIMIT, ATTENTION_SOURCE_KINDS } from "@paperclipai/shared";
 import { creditAdjustmentSchema, createDesignerConversationSchema, renameDesignerConversationSchema, sendDesignerMessageSchema } from "@paperclipai/shared";
-import { cancelMissionSchema, createMissionSchema, launchMissionSchema, missionBriefProposalSchema, missionPhaseCommandSchema, missionPlanProposalSchema, resumeMissionSchema, updateMissionSettingsSchema } from "@paperclipai/shared";
+import { cancelMissionSchema, createMissionSchema, launchMissionSchema, missionBriefProposalSchema, missionChangeRequestSchema, missionPhaseCommandSchema, missionPlanProposalSchema, resumeMissionSchema, updateMissionSettingsSchema } from "@paperclipai/shared";
 import { agentCaseHandoffSchema, caseWorkflowDocumentTextSchema, doneCaseHandoffSchema, createWorkflowSchema, updateWorkflowSchema, listWorkflowsSchema, readWorkflowQuerySchema } from "@paperclipai/shared";
 import {
   experimentalApiDocs,
@@ -1556,6 +1556,7 @@ const BOARD_ONLY_OPERATIONS = new Set([
   "POST /api/companies/{companyId}/missions/{missionId}/retry",
   "POST /api/companies/{companyId}/missions/{missionId}/launch",
   "POST /api/companies/{companyId}/missions/{missionId}/resume",
+  "POST /api/companies/{companyId}/missions/{missionId}/changes",
   // Workload identity status and key rotation are board-only (assertBoard in routes/workload-identity.ts).
   "GET /api/companies/{companyId}/workload-identity",
   "POST /api/companies/{companyId}/workload-identity/rotation",
@@ -8479,6 +8480,7 @@ for (const [command, summary, schema] of [
   ["retry", "Retry the mission's current phase", missionPhaseCommandSchema],
   ["launch", "Start work on an approved mission plan", launchMissionSchema],
   ["resume", "Resume a stopped mission", resumeMissionSchema],
+  ["changes", "Ask a launched mission for changes; the Strategist revises its plan", missionChangeRequestSchema],
 ] as const) {
   registry.registerPath({
     method: "post",

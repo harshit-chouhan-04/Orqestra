@@ -64,6 +64,16 @@ export interface MissionRecord {
   launchSpendBaselineCents: string | null;
   launchedAt: Date | null;
   launchedByUserId: string | null;
+  /** M3: the plan revision the mission runs; null means planRevisionId (launched before M3, or not launched). */
+  appliedPlanRevisionId: string | null;
+  /** M3: the board's open change request while the plan is revised. */
+  changeRequest: string | null;
+  replanCount: number;
+  /** M3: the completed mission this one follows up, and this round's number. */
+  parentMissionId: string | null;
+  round: number;
+  /** M3: project spend when a follow-up round was created; its planning spend counts from here. */
+  planningSpendBaselineCents: string | null;
   completedAt: Date | null;
   createdAt: Date;
   updatedAt: Date;
@@ -94,6 +104,12 @@ export interface MissionNodeRecord {
   roleKey: string;
   position: number;
   issueId: string | null;
+  /** M3: rework rounds this verification node has started. */
+  reworkRound: number;
+  /** M3: when its latest rework round was requested. */
+  reworkRequestedAt: Date | null;
+  /** M3: the revision that added (or brought back) this node. */
+  addedInRevisionId: string | null;
 }
 
 export interface MissionNodeState extends MissionNodeRecord {
@@ -140,7 +156,8 @@ export type MissionHireResult =
 
 export type NewMission = Pick<MissionRecord, "id" | "companyId" | "goalId" | "projectId" | "projectMode" | "rootIssueId" | "title"
   | "prompt" | "constraints" | "strategistAgentId" | "strategistApprovalId" | "planningBudgetCents" | "executionBudgetCapCents"
-  | "settingsSnapshot" | "idempotencyKey" | "requestFingerprint" | "createdByUserId" | "nextCheckAt">;
+  | "settingsSnapshot" | "idempotencyKey" | "requestFingerprint" | "createdByUserId" | "nextCheckAt">
+  & Partial<Pick<MissionRecord, "parentMissionId" | "round" | "planningSpendBaselineCents">>;
 
 export type MissionPatch = Partial<Omit<MissionRecord, "id" | "companyId" | "createdAt" | "phaseVersion" | "updatedAt">>;
 
@@ -236,6 +253,16 @@ export interface IssueDraft {
   idempotencyKey: string;
 }
 
+/** M3: what applying a revision writes to a changed node's task. */
+export interface NodeIssueRevision {
+  title: string;
+  description: string;
+  assigneeAgentId: string | null;
+  blockedByIssueIds: string[];
+  /** Only for a task that is waiting: `blocked` while a blocker is open, else `todo`. */
+  status?: "todo" | "blocked";
+}
+
 export interface ActivityInput {
   companyId: string;
   actor: { type: "user" | "agent" | "system"; id: string; agentId?: string | null; runId?: string | null };
@@ -266,11 +293,15 @@ export interface MissionPorts {
   lockMission(id: string): Promise<MissionRecord | null>;
   listMissions(companyId: string, limit: number): Promise<MissionRecord[]>;
   countActiveMissions(companyId: string): Promise<number>;
+  /** M3: the follow-up rounds of a mission, oldest first. */
+  followUps(companyId: string, parentMissionId: string): Promise<MissionRecord[]>;
   compareAndSet(id: string, expectedVersion: number, patch: MissionPatch, now: Date): Promise<MissionRecord | null>;
   insertProposal(values: NewProposal): Promise<{ proposal: ProposalRecord; replayed: boolean }>;
   acceptedProposal(missionId: string, stepSequence: number): Promise<ProposalRecord | null>;
   latestAcceptedProposal(missionId: string, step: MissionStep): Promise<ProposalRecord | null>;
   latestRejectedProposal(missionId: string, stepSequence: number): Promise<ProposalRecord | null>;
+  /** M3: the accepted plan or replan proposal that produced this plan document revision. */
+  proposalForRevision(missionId: string, revisionId: string): Promise<ProposalRecord | null>;
   companySettings(companyId: string): Promise<{ settings: MissionSettingsOverride; version: number }>;
   putCompanySettings(companyId: string, settings: MissionSettingsOverride, expectedVersion: number, userId: string | null, now: Date): Promise<number | null>;
   dueMissions(now: Date, limit: number): Promise<Array<{ id: string; companyId: string }>>;
@@ -294,6 +325,8 @@ export interface MissionPorts {
   // Issues, documents and interactions.
   createIssue(companyId: string, draft: IssueDraft): Promise<{ id: string }>;
   getIssueStatus(companyId: string, id: string): Promise<string | null>;
+  /** M3: the body of a document on the root task, or null. */
+  rootDocumentBody(companyId: string, issueId: string, key: "report"): Promise<string | null>;
   /** The documents on each issue (key and title only). */
   issueDocuments(companyId: string, issueIds: string[]): Promise<Map<string, Array<{ key: string; title: string | null }>>>;
   setIssueStatus(companyId: string, id: string, status: "done" | "cancelled"): Promise<void>;
@@ -323,7 +356,24 @@ export interface MissionPorts {
   updateMissionRole(id: string, fromStatus: MissionRoleStaffingStatus, patch: MissionRolePatch, now: Date, updatedBefore?: Date): Promise<boolean>;
   insertMissionNodes(rows: Array<Pick<MissionNodeRecord, "nodeKey" | "kind" | "roleKey" | "position"> & { companyId: string; missionId: string }>): Promise<void>;
   setNodeIssue(nodeId: string, issueId: string): Promise<void>;
+  /** The mission's current nodes; nodes a revision retired are left out. */
   listMissionNodes(companyId: string, missionId: string): Promise<MissionNodeState[]>;
+  // M3: revisions.
+  /** Inserts the nodes a revision adds; a retired node with the same key comes back as a new node. */
+  addRevisionNodes(rows: Array<Pick<MissionNodeRecord, "nodeKey" | "kind" | "roleKey" | "position"> & { companyId: string; missionId: string; addedInRevisionId: string }>): Promise<void>;
+  reviseNode(nodeId: string, patch: Pick<MissionNodeRecord, "kind" | "roleKey" | "position">): Promise<void>;
+  retireNode(nodeId: string, now: Date): Promise<void>;
+  /** Locks the tasks FOR UPDATE (in id order) and returns what decides whether each is frozen. */
+  lockNodeIssues(companyId: string, issueIds: string[]): Promise<Array<{ id: string; status: string; startedAt: Date | null }>>;
+  updateNodeIssue(companyId: string, issueId: string, revision: NodeIssueRevision): Promise<void>;
+  // M3: rework.
+  /** Why a check failed: its assignee's latest comment since the check last started, or null. */
+  verificationFailureNote(companyId: string, issueId: string): Promise<string | null>;
+  /** Sets a `done` task back to `todo` with a system comment. False when the task is not `done`. */
+  reopenNodeIssue(companyId: string, issueId: string, comment: string): Promise<boolean>;
+  addSystemComment(companyId: string, issueId: string, body: string): Promise<void>;
+  /** Moves a node from round `round - 1` to `round`, requested at `now`. False when another pass already did. */
+  startReworkRound(nodeId: string, round: number, now: Date): Promise<boolean>;
   agentStaffing(companyId: string, agentId: string): Promise<AgentStaffingFacts | null>;
   /** An agent this mission already hired for the role (metadata tag), for crash recovery. */
   findMissionAgent(companyId: string, missionId: string, roleKey: string): Promise<{ id: string; status: string; approvalId: string | null } | null>;

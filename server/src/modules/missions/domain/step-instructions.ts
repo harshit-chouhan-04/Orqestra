@@ -10,7 +10,7 @@ const schemaJson = (schema: z.ZodType) => JSON.stringify(z.toJSONSchema(schema, 
 
 /** The step issue title. */
 export function stepIssueTitle(step: MissionStep, missionTitle: string, attempt: number): string {
-  const label = step === "brief" ? "Write the mission brief" : "Propose the mission plan";
+  const label = step === "brief" ? "Write the mission brief" : step === "replan" ? "Revise the mission plan" : "Propose the mission plan";
   return `${label}: ${missionTitle.slice(0, 120)}${attempt > 1 ? ` (attempt ${attempt})` : ""}`;
 }
 
@@ -39,6 +39,15 @@ export function stepIssueDescription(input: { missionId: string; step: MissionSt
     "",
     "3. On `422`, fix every listed issue and resubmit in this run. On success, stop: the server closes this task.",
     "",
+    "If the context has a `parent` block, this mission is a follow-up round: build on the earlier round's report and documents, "
+      + "and `reuse` its agents (listed in `parent.agents`, and in the capability snapshot) where they fit.",
+    "",
+    ...(input.step === "replan" ? [
+      "This revises a running plan. The context's `revision` block has the change request, the current plan and every node's status.",
+      "Keep each `frozen` node exactly as it is (key, kind, role, dependencies, checked nodes, title and description).",
+      "Keep the kind and staffing of each role in `staffedRoleKeys`. You may change or remove open nodes, add nodes and roles, and drop roles that no longer own work.",
+      "",
+    ] : []),
     "Plan only. Do not hire, create tasks, or change configuration.",
     "",
     ...schemas.flatMap(([name, json]) => [`<details><summary>${name} schema</summary>`, "", "```json", json, "```", "", "</details>", ""]),

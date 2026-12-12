@@ -1,6 +1,10 @@
 # Orqestra Missions M3: iterate on results
 
-Status: decisions approved by the board on 2026-12-08. No code yet.
+Status: decisions approved by the board on 2026-12-08. Phase 0 spikes done on
+2026-12-11 on branch `orqestra/missions-m3` (see "Phase 0 results"). Slices 2
+(rework), 3 (change requests and revisions), 4 (follow-up rounds), 5
+(Strategist protocol), 6 (UI) and 7 (docs and e2e) are built; see
+"Implementation notes".
 Builds on M1 (`doc/plans/2026-12-07-orqestra-missions-m1.md`) and M2
 (`doc/plans/2026-12-08-orqestra-missions-m2.md`), both merged to `master`.
 
@@ -171,6 +175,131 @@ embedded Postgres. A failed spike changes the decision before any code.
 | S13 a second budget on one project | Does a second raise of the lifetime project policy pause and resume correctly, and does a spend baseline give per-round spend? | 15 |
 | S14 frozen nodes under load | While a revision is planned, can a node start between the validator and apply? Measure that the apply check (decision 10) catches it. | 10 |
 
+## Phase 0 results
+
+All five spikes pass (`server/src/__tests__/missions-m3-spikes.test.ts`). No
+decision changes. One decision gets a stricter rule.
+
+- **S10 holds decision 1.** `issueService.update` sets a `done` task back to
+  `todo` and clears `completedAt`. It keeps `startedAt`. The mission's existing
+  wake path (`queueIssueAssignmentWakeup`) sets no idempotency key, so each
+  round wakes the assignee. While the work is open, the check stays `blocked`
+  and is not woken. When the work is `done` again, the check is wakeable again,
+  and the dependency backstop wakes it in each round.
+- **S11 holds decision 1.** The port `verificationFailureNote` reads the
+  latest comment by the check's assignee with `origin = comment`, not deleted,
+  created at or after the check's `startedAt`. It ignores older notes and other
+  authors. Each checkout sets `startedAt` again, so a later round reads its own
+  reason.
+- **S12 holds decision 11.** `issueService.update` with `blockedByIssueIds`
+  replaces the edges and refuses a cycle. The task then wakes for its new
+  blockers only, and only when all of them are `done`. Title, description,
+  assignee and blockers change in one update.
+- **S13 holds decision 15.** A second and a third raise of the project's
+  lifetime hard stop (`upsertPolicy`) each resume the project, and the project
+  stops again at the new cap. The baseline is `computeObservedSpend(...).totalExact`
+  at create time. Round spend is the observed spend minus the baseline.
+- **S14 makes decision 10 stricter.** A node that is checked out after the
+  revision was planned has `startedAt` set, so the frozen set computed again
+  sees it. A check before the apply transaction is not enough: a checkout can
+  start between the check and the write. **Apply locks the issues of every node
+  that the revision changes or removes (`SELECT … FOR UPDATE`) inside its
+  transaction, and computes the frozen set again under that lock.** A checkout
+  that arrives during apply waits for the lock, then gets a 409 when apply
+  retired the node.
+
+Open items:
+
+- The backstop was tested with a fake `enqueueWakeup`. Its de-duplication
+  against wake requests stored by a real heartbeat is not covered; slice 2
+  covers it with the heartbeat's own queue.
+- The live end-to-end run ("Before Phase 0") is still to do. It needs a model
+  key. It runs before slice 2 changes the execution path.
+
+## Implementation notes
+
+Found or decided while building M3. Each is covered by
+`server/src/__tests__/missions-m3.test.ts` unless noted.
+
+- **Slice 2: a check fails again only after its agent picked it up again.**
+  When the reworked work is `done`, the check is still `blocked`, with its old
+  `startedAt` and its inputs closed. The M2 rule saw that as a new failure and
+  started the next round before the verifier rechecked. Each round now records
+  `mission_nodes.rework_requested_at`, and a check counts as started only when
+  its `startedAt` is later. Checkout sets `startedAt` again (S11), so a real
+  recheck that fails still starts the next round. The test failed before the
+  fix.
+- **Slice 2: existing missions get rework.** `maxReworkRounds` is read from the
+  mission's settings snapshot, so a mission created before M3 gets the code
+  default (2). The M2 tests set it to 0 to keep testing the M2 stop.
+- **Slice 2: the reopened tasks' agents are woken after commit,** as M2 wakes
+  new node tasks. A crash between the commit and the wake leaves a reopened
+  task without a wake, the same gap M2 has for new tasks; the stall timeout
+  then stops the mission for a person.
+
+- **Slice 3: the running plan has its own column (amends decision 12).** A
+  revision proposal replaces `plan_revision_id`, but the mission keeps running
+  the old plan until the revision is applied. `missions.applied_plan_revision_id`
+  records the running plan. Launch sets it, and a change request pins it for a
+  mission launched before M3. Execution, staffing, tasks and the report read the
+  running plan; Launch and the approval read the newest revision.
+- **Slice 3: no planning budget once launched (amends decision 8).**
+  `planningSpend` is the project's whole spend, so after launch it includes the
+  work, and the planning-budget check would pause every revision at once.
+  `replanning` skips it. The Strategist's revision runs spend from the
+  execution budget under the project hard stop, like rework (decision 4).
+  Resume refuses `planningBudgetCents` on a launched mission, because the
+  project hard stop holds the execution budget.
+- **Slice 3: the Strategist is not gated in `replanning`.** A launched mission
+  does not recheck the Strategist's setup. If it cannot run, the step times out
+  and the mission stops as `step_attempts_exhausted`.
+- **Slice 3: dropped roles are left alone.** Staffing no longer fails a role row
+  that the running plan does not list. Execution facts count only the running
+  plan's roles.
+- **Slice 3: tasks of revised nodes.** A node that a revision adds back after
+  removing it gets a new task; the task's idempotency key includes the revision
+  (`added_in_revision_id`). A changed task that waits for a new node is set to
+  `blocked` at apply and gets the new task as a blocker when it is created. A
+  changed task whose role is new gets its agent once staffing finishes.
+- **Slice 3: the stale check and the counter.** A stale apply goes back to
+  `replanning` with `replan_count` + 1, keeping the change request. At the limit
+  it stops as `replan_limit` (resume phase `replanning`).
+- **Slice 4: `project` or `parentMissionId`.** Create takes exactly one of
+  them. A follow-up of a mission in an attached project is `attached` too, so
+  Launch still refuses it; only a project a mission created can be continued.
+- **Slice 4: the hard stop at create.** Create sets the project hard stop to
+  the project's spend so far plus the planning budget, not "the current limit
+  plus the budget": headroom left over from the parent's execution budget is
+  not carried into the new round. Resume raises it to the baseline plus the new
+  planning budget.
+- **Slice 4: planning spend in the view.** A round's planning spend is project
+  spend from its baseline up to its launch. This also fixes M2's view, which
+  kept counting execution spend as planning spend after launch.
+- **Slice 4: rounds list.** `rounds` is the round's own ancestry, then its
+  latest follow-ups. A cancelled follow-up drops out of the list once a newer
+  follow-up of the same parent exists, unless it is the round being viewed.
+- **Decided in slice 6: credits per request.** `creditsUsedMicro` counts
+  credits for the whole project, so every round shows the request's total. The
+  request page labels it "across all rounds" once there is more than one round.
+- **Decided in slice 6: no way back to the old plan in M3.** A mission whose
+  revision keeps being rejected stops as `plan_rejection_limit`; Retry revises
+  again and Cancel ends it. Dropping the change request and returning to the
+  old plan is listed under "Not in M3".
+- **Slice 6: the extra cost.** A replan proposal stores the running plan's
+  estimate on its own estimate (`running`), so the view can show the revised
+  plan's estimate minus the running plan's (`revision.extraCents`) without a new
+  column. It is null unless both estimates are complete. Launch suggests the
+  current budget plus the extra high bound (`suggestedRevisionBudgetCents`).
+- **Slice 7: the e2e stubs the mission.** An e2e server cannot produce a
+  launched mission (that needs the Strategist's runs and a staffed team), and
+  its database is private to the server. `tests/e2e/missions-changes.spec.ts`
+  uses a real company and page and stubs the mission endpoints with a mission
+  stopped after its rework rounds; it checks the browser journey and the
+  request body. The server side is covered by `missions-m3.test.ts`.
+- **Slice 6: rework in the view.** A check's rework round is stored on the
+  check node. The view also gives it to the steps the check verifies, because
+  that is the work a person sees being redone.
+
 ## Slices
 
 Each slice is a commit with its tests. Tests go in
@@ -206,6 +335,7 @@ Each slice is a commit with its tests. Tests go in
 - Rework of work whose downstream tasks have started (stops for a person).
 - Stopping running work during a re-plan.
 - Changing a hired agent's model or adapter.
+- Dropping a change request to go back to the old plan (decided in slice 6).
 - A batch hire approval, mission export, publishing outside Paperclip,
   attachments, model choice through AI connection bindings, and a billing
   check after a run. See the proposed M4 and M5 below.

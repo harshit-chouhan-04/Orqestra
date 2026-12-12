@@ -21,10 +21,11 @@ export function formatCreditChange(micro: string): string {
 }
 
 /** Credits a request used, in whole credits rounded up: "Used 37 credits". */
-export function creditsUsedText(micro: string): string {
+/** `rounds`: a request with follow-up rounds counts credits across all of them (M3). */
+export function creditsUsedText(micro: string, rounds = 1): string {
   const value = BigInt(micro);
   const whole = (value + MICRO_PER_CREDIT - 1n) / MICRO_PER_CREDIT;
-  return `Used ${Number(whole).toLocaleString("en-US")} ${whole === 1n ? "credit" : "credits"}`;
+  return `Used ${Number(whole).toLocaleString("en-US")} ${whole === 1n ? "credit" : "credits"}${rounds > 1 ? " across all rounds" : ""}`;
 }
 
 /** Low when below 20 credits, or below 10% of the starting grant when that is larger. */

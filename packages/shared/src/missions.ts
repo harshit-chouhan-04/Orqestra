@@ -24,6 +24,8 @@ export const MISSION_PHASES = [
   "approved",
   "staffing",
   "executing",
+  // M3: the Strategist revises the plan of a launched mission after a change request.
+  "replanning",
   "completed",
   "blocked",
   "paused",
@@ -43,6 +45,7 @@ export const MISSION_RESUME_PHASES = [
   "awaiting_approval",
   "staffing",
   "executing",
+  "replanning",
 ] as const satisfies readonly MissionPhase[];
 export type MissionResumePhase = (typeof MISSION_RESUME_PHASES)[number];
 
@@ -64,7 +67,8 @@ export const FEATURE_GATED_BUILT_IN_AGENT_KEYS: Readonly<Record<string, "enableM
   [MISSION_STRATEGIST_BUILT_IN_KEY]: "enableMissions",
 };
 
-export const MISSION_STEPS = ["brief", "plan"] as const;
+/** `replan` (M3) revises the plan of a launched mission; it records a plan proposal. */
+export const MISSION_STEPS = ["brief", "plan", "replan"] as const;
 export type MissionStep = (typeof MISSION_STEPS)[number];
 
 /** Why the Strategist cannot run a step yet. Each maps to one UI action. */
@@ -111,6 +115,11 @@ export const MISSION_STOP_CODES = [
   "node_cancelled",
   "verification_failed",
   "stalled",
+  // M3: rework after a failed check.
+  "rework_limit_reached",
+  "rework_used_downstream",
+  // M3: a stale revision would go back to replanning, but the mission used its revisions.
+  "replan_limit",
 ] as const;
 export type MissionStopCode = (typeof MISSION_STOP_CODES)[number];
 
@@ -319,6 +328,8 @@ export const missionSettingsOverrideSchema = z.object({
   roleMonthlyBudgetCents: cents(10_000_000).optional(),
   executionRunReservationCents: cents(1_000_000).optional(),
   stallTimeoutHours: z.number().int().min(1).max(24 * 60).optional(),
+  maxReworkRounds: z.number().int().min(0).max(10).optional(),
+  maxReplans: z.number().int().min(0).max(20).optional(),
   requirePricedModelsForRoles: z.boolean().optional(),
   modelPreferences: missionModelPreferencesSchema.optional(),
 }).strict();
@@ -341,6 +352,10 @@ export interface MissionSettings {
   executionRunReservationCents: number;
   /** No node task changes for this long stops the mission as `stalled`. */
   stallTimeoutHours: number;
+  /** Times a failed check sends its work back before the mission stops; 0 turns rework off. */
+  maxReworkRounds: number;
+  /** Plan revisions (change requests and stale applies) a launched mission may have; 0 turns change requests off. */
+  maxReplans: number;
   requirePricedModelsForRoles: boolean;
   modelPreferences: Required<{ [K in MissionModelTier]: MissionModelPreference[] }>;
 }
@@ -360,6 +375,8 @@ export const MISSION_SETTINGS_DEFAULTS: MissionSettings = {
   roleMonthlyBudgetCents: 5_000,
   executionRunReservationCents: 150,
   stallTimeoutHours: 72,
+  maxReworkRounds: 2,
+  maxReplans: 3,
   requirePricedModelsForRoles: false,
   modelPreferences: { frontier: [], strong: [], fast: [] },
 };
@@ -388,14 +405,20 @@ export const MISSION_PROMPT_MAX_LENGTH = 20_000;
 export const createMissionSchema = z.object({
   prompt: z.string().trim().min(10).max(MISSION_PROMPT_MAX_LENGTH),
   idempotencyKey: z.string().trim().min(8).max(200),
+  /** Where the work goes. Left out for a follow-up round, which continues its parent's project. */
   project: z.discriminatedUnion("mode", [
     z.object({ mode: z.literal("create"), name: z.string().trim().min(1).max(200).optional() }).strict(),
     z.object({ mode: z.literal("attach"), projectId: z.string().uuid() }).strict(),
-  ]),
+  ]).optional(),
+  /** M3: a follow-up round of a completed mission, in the same project. */
+  parentMissionId: z.string().uuid().optional(),
   planningBudgetCents: cents(1_000_000).optional(),
   executionBudgetCapCents: cents(100_000_000).optional(),
   constraints: z.array(shortText(1000)).max(20).optional(),
-}).strict();
+}).strict().refine((body) => (body.project === undefined) !== (body.parentMissionId === undefined), {
+  message: "Give either a project or a parentMissionId",
+  path: ["project"],
+});
 export type CreateMission = z.infer<typeof createMissionSchema>;
 
 export const missionBriefProposalSchema = z.object({
@@ -427,6 +450,14 @@ export const launchMissionSchema = z.object({
   acknowledgeUnpricedWork: z.boolean().default(false),
 }).strict();
 export type LaunchMission = z.infer<typeof launchMissionSchema>;
+
+/** M3: the board asks a launched mission for changes; the Strategist revises the plan. */
+export const MISSION_CHANGE_REQUEST_MAX_LENGTH = 5_000;
+export const missionChangeRequestSchema = z.object({
+  expectedPhaseVersion: z.number().int().min(0),
+  text: z.string().trim().min(1).max(MISSION_CHANGE_REQUEST_MAX_LENGTH),
+}).strict();
+export type MissionChangeRequest = z.infer<typeof missionChangeRequestSchema>;
 
 export const cancelMissionSchema = z.object({
   expectedPhaseVersion: z.number().int().min(0),
@@ -501,6 +532,10 @@ export interface MissionSummary {
   id: string;
   companyId: string;
   title: string;
+  /** M3: the mission this one is a follow-up round of. */
+  parentMissionId: string | null;
+  /** M3: 1 for a new mission, the parent's round + 1 for a follow-up. */
+  round: number;
   phase: MissionPhase;
   phaseVersion: number;
   rootIssueId: string;
@@ -533,6 +568,24 @@ export interface MissionNodeView {
   identifier: string | null;
   status: string | null;
   assigneeAgentId: string | null;
+  /** M3: times a failed check sent this step back; 0 when it was never redone. */
+  reworkRound: number;
+}
+
+/** M3 decision 8: what an approved or proposed revision changes in the running plan. */
+export interface MissionRevisionView {
+  /** Steps that stay as they are. */
+  keptCount: number;
+  changed: Array<{ nodeKey: string; title: string }>;
+  added: Array<{ nodeKey: string; title: string }>;
+  removed: Array<{ nodeKey: string; title: string }>;
+  newRoles: Array<{ roleKey: string; title: string }>;
+  droppedRoles: Array<{ roleKey: string; title: string }>;
+  /**
+   * The revised plan's estimate minus the running plan's, per bound. Null when
+   * either estimate is not complete. A bound can be negative.
+   */
+  extraCents: MissionCentsRange | null;
 }
 
 export interface MissionExecutionView {
@@ -555,7 +608,10 @@ export interface MissionView extends MissionSummary {
    */
   creditsUsedMicro: string | null;
   goalId: string;
-  projectMode: "created" | "attached";
+  /** `continued` (M3): a follow-up round in the project its parent created. */
+  projectMode: "created" | "attached" | "continued";
+  /** M3: every round of this request, oldest first (this one included). */
+  rounds: Array<{ id: string; round: number; phase: MissionPhase; title: string }>;
   resumePhase: MissionResumePhase | null;
   stop: { code: MissionStopCode; detail: Record<string, unknown> | null } | null;
   requirements: MissionRequirementView[];
@@ -585,6 +641,18 @@ export interface MissionView extends MissionSummary {
   report: { documentKey: "report"; issueId: string } | null;
   /** Why Launch is not available, or null when it is. */
   launchBlockers: string[];
+  /** M3: the open change request, while the plan is being revised. */
+  changeRequest: string | null;
+  /** M3: plan revisions so far, and the limit. */
+  replans: { count: number; max: number };
+  /** M3: an approved revision waits to be applied with Launch. */
+  revisionPending: boolean;
+  /** M3: the change request action is available. */
+  canRequestChanges: boolean;
+  /** M3: the rework limit per step. */
+  rework: { max: number };
+  /** M3: the difference a revision makes, while it waits for approval or to be applied. */
+  revision: MissionRevisionView | null;
 }
 
 export interface MissionContext {
@@ -599,4 +667,52 @@ export interface MissionContext {
   previousErrors: MissionValidationIssue[];
   executionBudgetCapCents: number | null;
   capabilitySnapshot: unknown;
+  /** M3: present on a `replan` step. */
+  revision: MissionRevisionContext | null;
+  /** M3 decision 16: present for a follow-up round. */
+  parent: MissionParentContext | null;
+}
+
+/** M3 decision 16: what the earlier round produced, for a follow-up round to build on. */
+export interface MissionParentContext {
+  missionId: string;
+  round: number;
+  prompt: string;
+  brief: MissionBrief | null;
+  plan: { workforce: MissionWorkforceProposal; graph: MissionGraph } | null;
+  /** The parent's `report` document, in markdown. */
+  report: string | null;
+  /** Documents on the parent's tasks; read them through the issue documents API. */
+  documents: Array<{ nodeKey: string; issueId: string; identifier: string | null; key: string; title: string | null }>;
+  /** Agents the parent hired or reused; a plan may `reuse` them (they are in the capability snapshot). */
+  agents: Array<{ roleKey: string; agentId: string }>;
+}
+
+/** M3 decision 6: what the Strategist sees when it revises a running plan. */
+export interface MissionRevisionContext {
+  changeRequest: string;
+  /** The plan the mission runs now. */
+  currentPlan: { workforce: MissionWorkforceProposal; graph: MissionGraph };
+  /** Every current node, and whether a revision must keep it unchanged. */
+  nodes: Array<{
+    nodeKey: string;
+    status: string | null;
+    /** Its task is done or was started: the revision keeps this node unchanged. */
+    frozen: boolean;
+    reworkRound: number;
+  }>;
+  /** Roles already staffed: a revision keeps their kind and staffing. */
+  staffedRoleKeys: string[];
+  execution: { budgetCents: number; spentCents: string };
+}
+
+/**
+ * M3: the execution budget Launch suggests when it applies a revision: the
+ * current budget plus the revision's extra estimate (high bound), when known.
+ * The budget is a total for the mission, spend so far included.
+ */
+export function suggestedRevisionBudgetCents(mission: Pick<MissionView, "execution" | "revision">): number {
+  const current = mission.execution?.budgetCents ?? 0;
+  const extra = mission.revision?.extraCents?.highCents ?? 0;
+  return current + Math.max(0, extra);
 }

@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { RequireWorkspace, useWorkspace } from "../context/WorkspaceContext";
 import { AuthPage } from "../pages/AuthPages";
 import { OrqestraHome } from "../pages/OrqestraHome";
+import { RequestComposer } from "../components/RequestComposer";
 import { byLabel, byText, click, fakeServer, locationOf, render, settle, type, type Rendered } from "./harness";
 
 const SESSION = { session: { id: "s1", userId: "u1" }, user: { id: "u1", name: "Ada Lovelace", email: "ada@example.com" } };
@@ -144,5 +145,30 @@ describe("Home in the consumer app", () => {
     expect(view.container.textContent).toContain("Nothing yet.");
     expect(byText(view.container, "Sign out", "button")).not.toBeNull();
     expect(server.calls.some((call) => call.path === "/api/companies/c1/missions")).toBe(true);
+  });
+});
+
+describe("Asking for changes on a finished request", () => {
+  it("sends a follow-up round of the earlier request, not a new project", async () => {
+    const server = fakeServer({
+      "GET /api/auth/get-session": { body: SESSION },
+      "POST /api/me/workspace/ensure": { body: WORKSPACE },
+      "POST /api/companies/c1/missions": { body: { id: "m2" } },
+    });
+    view = render(
+      <RequireWorkspace>
+        <RequestComposer companyId="c1" seed={{ prompt: "", followUpOf: { id: "m1", title: "Spring landing page" } }} />
+      </RequireWorkspace>,
+    );
+    await settle();
+    expect(view.container.textContent).toContain("Following up on Spring landing page");
+    await type(byLabel(view.container, "Describe what you need"), "Add a pricing section with three plans to the page");
+    await click(byText(view.container, "Get started", "button"));
+    await settle();
+    const create = server.calls.find((call) => call.method === "POST" && call.path === "/api/companies/c1/missions");
+    expect(create?.body).toMatchObject({ parentMissionId: "m1", prompt: "Add a pricing section with three plans to the page" });
+    expect(create?.body).not.toHaveProperty("project");
+    expect(create?.body).not.toHaveProperty("constraints");
+    expect(locationOf(view.container)).toBe("/work/m2");
   });
 });

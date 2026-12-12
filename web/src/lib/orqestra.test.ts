@@ -12,6 +12,7 @@ import {
   journeyStage,
   latestUpdate,
   launchBlockerText,
+  phaseHeadline,
   phaseStatus,
   PHASE_HEADLINE,
   REQUIREMENT_COPY,
@@ -26,7 +27,8 @@ import { requestResults } from "./results";
 import { deleteDraft, readDrafts, saveDraft } from "./drafts";
 import { DISCOVER_CATEGORIES } from "./discover";
 import { requestPromptError } from "../components/RequestComposer";
-import { limitError, needsCostAcknowledgement, uncountedSpecialists } from "../components/StartWorkDialog";
+import { extraText, limitError, needsCostAcknowledgement, uncountedSpecialists } from "../components/StartWorkDialog";
+import { reworkText } from "../components/WorkProgress";
 import { groupRequests } from "../pages/OrqestraWork";
 import { spendingOverride } from "../pages/OrqestraSettings";
 import { memberDisplay, memberMissionId } from "../pages/OrqestraTeam";
@@ -159,6 +161,27 @@ describe("status vocabulary", () => {
       { id: "4", phase: "executing", updatedAt: "2026-12-03" },
     ] as never[]) as Array<{ id: string }>;
     expect(sorted.map((entry) => entry.id)).toEqual(["3", "4", "2", "1"]);
+  });
+
+  it("words a revision of a launched request as changes, not as a first start", () => {
+    const revision = { keptCount: 1, changed: [], added: [], removed: [], newRoles: [], droppedRoles: [], extraCents: null };
+    const approved = mission({ phase: "approved", revisionPending: true, revision });
+    expect(attentionReason(approved)).toBe("Apply the approved changes when you're ready.");
+    expect(phaseHeadline(approved)).toBe("Changes approved. Your team keeps working on the current plan until you apply them.");
+    const waiting = mission({ phase: "awaiting_approval", revision, openInteraction: { id: "x", kind: "request_confirmation" } });
+    expect(attentionReason(waiting)).toBe("Review and approve the changes.");
+    expect(phaseHeadline(waiting)).toBe("Your changes are ready to review. Your team keeps working meanwhile.");
+    // A first plan keeps its wording.
+    expect(attentionReason(mission({ phase: "approved" }))).toBe("Start work when you're ready.");
+    expect(phaseHeadline(mission({ phase: "approved" }))).toBe(PHASE_HEADLINE.approved);
+  });
+
+  it("keeps a launched request at Work while its plan is revised, approved or applied", () => {
+    const launched = { execution: { launchedAt: "2026-12-11T00:00:00.000Z" }, plan: null, approvedAt: "2026-12-11T00:00:00.000Z", brief: null } as never as Omit<Parameters<typeof journeyStage>[0], "phase">;
+    for (const phase of ["replanning", "awaiting_approval", "approved", "staffing"] as const) {
+      expect(journeyStage({ ...launched, phase }), phase).toBe(3);
+    }
+    expect(journeyStage({ ...launched, phase: "completed" })).toBe(4);
   });
 
   it("keeps a stopped request at the stage it reached", () => {
@@ -351,5 +374,21 @@ describe("pages", () => {
     for (const category of DISCOVER_CATEGORIES) {
       if (category.key !== "custom") expect(category.prompts.length).toBeGreaterThan(0);
     }
+  });
+});
+
+describe("changes to a running request (M3)", () => {
+  it("says what a revision adds to the cost, or that it is unknown", () => {
+    expect(extraText({ revision: null })).toBe("The extra cost isn't known in advance.");
+    const revision = (lowCents: number, expectedCents: number, highCents: number) => ({ revision: {
+      keptCount: 1, changed: [], added: [], removed: [], newRoles: [], droppedRoles: [], extraCents: { lowCents, expectedCents, highCents } } });
+    expect(extraText(revision(150, 300, 600))).toBe("The changes are estimated to add $1.50 to $6.00.");
+    expect(extraText(revision(-200, 50, 300))).toBe("The changes are estimated to add $0.00 to $3.00.");
+    expect(extraText(revision(-500, -300, -100))).toBe("The changes are not expected to cost more.");
+  });
+
+  it("names the rework round on the work being fixed and on the check", () => {
+    expect(reworkText("production", 1, 2)).toBe("Being fixed after a check (round 1 of 2)");
+    expect(reworkText("verification", 2, 2)).toBe("Checking again after a fix (round 2 of 2)");
   });
 });

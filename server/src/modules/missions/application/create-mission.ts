@@ -1,8 +1,8 @@
 import type { CreateMission } from "@paperclipai/shared";
-import { MISSION_ROOT_ORIGIN_KIND } from "@paperclipai/shared";
+import { isMissionTerminalPhase, MISSION_ROOT_ORIGIN_KIND } from "@paperclipai/shared";
 import { canonicalJson } from "../domain/render.js";
 import { resolvePlanningBudget } from "../domain/settings.js";
-import { MissionError, type MissionRecord, type MissionUnitOfWork } from "./ports.js";
+import { MissionError, type MissionPorts, type MissionRecord, type MissionUnitOfWork } from "./ports.js";
 import { effectiveMissionSettings } from "./settings.js";
 
 export function missionTitle(prompt: string): string {
@@ -16,6 +16,12 @@ export function missionTitle(prompt: string): string {
  * the company lock that company deletion waits on. The Strategist is
  * provisioned first, outside that transaction, with the requester's own
  * permissions; without them the mission waits for someone who has them.
+ *
+ * M3 decisions 13–15: with `parentMissionId`, the mission is a follow-up round
+ * of a completed mission. It reuses the parent's goal and project (mode
+ * `continued`, or `attached` when the parent's project was attached), raises
+ * the project hard stop to its spend so far plus this round's planning budget,
+ * and counts its planning spend from that baseline.
  */
 export async function createMission(
   uow: MissionUnitOfWork,
@@ -32,7 +38,8 @@ export async function createMission(
   }
   const fingerprint = root.sha256(canonicalJson({
     prompt: body.prompt,
-    project: body.project,
+    project: body.project ?? null,
+    parentMissionId: body.parentMissionId ?? null,
     planningBudgetCents: budget.cents,
     executionBudgetCapCents: body.executionBudgetCapCents ?? null,
     constraints: body.constraints ?? [],
@@ -50,8 +57,11 @@ export async function createMission(
   if ((await root.countActiveMissions(companyId)) >= settings.maxActiveMissionsPerCompany) {
     throw new MissionError("conflict", "mission_limit_reached", `At most ${settings.maxActiveMissionsPerCompany} missions can be active at once`);
   }
-  if (body.project.mode === "attach") {
-    const project = await root.getProject(companyId, body.project.projectId);
+  const parentId = body.parentMissionId ?? null;
+  const projectToCheck = body.project?.mode === "attach" ? body.project.projectId
+    : parentId ? (await requireFollowableParent(root, companyId, parentId)).projectId : null;
+  if (projectToCheck) {
+    const project = await root.getProject(companyId, projectToCheck);
     if (!project) throw new MissionError("not_found", "mission_project_not_found", "Project not found");
     if (project.archived) throw new MissionError("invalid", "mission_project_archived", "The project is archived");
   }
@@ -67,22 +77,44 @@ export async function createMission(
     const raced = await replay(await tx.findByIdempotencyKey(companyId, body.idempotencyKey));
     if (raced) return raced;
 
-    const goal = await tx.createGoal(companyId, { title, description: `Mission goal. Prompt:\n\n${body.prompt.slice(0, 2_000)}` });
+    let goalId: string;
     let projectId: string;
+    let projectMode: "created" | "attached" | "continued";
     let policyId: string | null = null;
-    if (body.project.mode === "attach") {
-      // An attached project keeps its own budget; the planning cap is checked before each step.
-      projectId = body.project.projectId;
+    let followUp: { parentMissionId: string; round: number; planningSpendBaselineCents: string } | null = null;
+    if (parentId) {
+      // Locking the parent serializes two follow-ups of the same mission.
+      const parent = (await tx.lockMission(parentId))!;
+      await requireFollowableParent(tx, companyId, parentId);
+      goalId = parent.goalId;
+      projectId = parent.projectId;
+      projectMode = parent.projectMode === "attached" ? "attached" : "continued";
+      policyId = parent.projectBudgetPolicyId;
+      const spend = await tx.planningSpend(companyId, projectId, null);
+      // A project the mission created gets room for this round's planning; an attached one keeps its owner's budget.
+      if (projectMode === "continued") {
+        await tx.updateProjectBudget(companyId, projectId, spend.spentWholeCents + budget.cents, settings.strategistRunReservationCents, input.userId);
+      }
+      followUp = { parentMissionId: parent.id, round: parent.round + 1, planningSpendBaselineCents: spend.spentCents };
     } else {
-      projectId = (await tx.createProject(companyId, { name: body.project.name ?? title, description: `Mission: ${title}`, goalId: goal.id })).id;
-      policyId = (await tx.createProjectBudget(companyId, projectId, budget.cents, settings.strategistRunReservationCents, input.userId)).policyId;
+      const project = body.project!;
+      goalId = (await tx.createGoal(companyId, { title, description: `Mission goal. Prompt:\n\n${body.prompt.slice(0, 2_000)}` })).id;
+      if (project.mode === "attach") {
+        // An attached project keeps its own budget; the planning cap is checked before each step.
+        projectId = project.projectId;
+        projectMode = "attached";
+      } else {
+        projectId = (await tx.createProject(companyId, { name: project.name ?? title, description: `Mission: ${title}`, goalId })).id;
+        projectMode = "created";
+        policyId = (await tx.createProjectBudget(companyId, projectId, budget.cents, settings.strategistRunReservationCents, input.userId)).policyId;
+      }
     }
     const rootIssue = await tx.createIssue(companyId, {
       title: `Mission: ${title}`,
       description: body.prompt,
       status: "todo",
       projectId,
-      goalId: goal.id,
+      goalId,
       parentId: null,
       assigneeAgentId: null,
       originKind: MISSION_ROOT_ORIGIN_KIND,
@@ -93,9 +125,10 @@ export async function createMission(
     const mission = await tx.insertMission({
       id: missionId,
       companyId,
-      goalId: goal.id,
+      goalId,
       projectId,
-      projectMode: body.project.mode === "attach" ? "attached" : "created",
+      projectMode,
+      ...(followUp ?? {}),
       rootIssueId: rootIssue.id,
       title,
       prompt: body.prompt,
@@ -117,9 +150,22 @@ export async function createMission(
       action: "mission.created",
       entity: { type: "mission", id: missionId },
       issueId: rootIssue.id,
-      details: { projectId, projectMode: mission.projectMode, planningBudgetCents: budget.cents, strategistAgentId: strategist.agentId },
+      details: { projectId, projectMode: mission.projectMode, planningBudgetCents: budget.cents, strategistAgentId: strategist.agentId,
+        ...(followUp ? { parentMissionId: followUp.parentMissionId, round: followUp.round } : {}) },
     });
     await tx.notify(companyId, missionId);
     return { mission: patched ?? mission, replayed: false };
   });
+}
+
+/** M3 decision 14: a follow-up needs a completed parent in the same company with no other open follow-up. */
+async function requireFollowableParent(ports: MissionPorts, companyId: string, parentId: string): Promise<MissionRecord> {
+  const parent = await ports.getMission(companyId, parentId);
+  if (!parent) throw new MissionError("not_found", "mission_parent_not_found", "The mission to follow up was not found");
+  if (parent.phase !== "completed") {
+    throw new MissionError("conflict", "mission_parent_not_completed", "Only a completed mission can get a follow-up round", { phase: parent.phase });
+  }
+  const open = (await ports.followUps(companyId, parentId)).find((round) => !isMissionTerminalPhase(round.phase));
+  if (open) throw new MissionError("conflict", "mission_followup_open", "This mission already has a follow-up round in progress", { missionId: open.id });
+  return parent;
 }
