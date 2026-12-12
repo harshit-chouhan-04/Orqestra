@@ -4,11 +4,12 @@ import os from "node:os";
 import path from "node:path";
 import { and, eq, sql } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { activityLog, agents, approvals, budgetPolicies, companies, costEvents, createDb, missionRoles, type Db } from "@paperclipai/db";
+import { activityLog, agents, approvals, budgetPolicies, companies, costEvents, createDb, issues, missionNodes, missionRoles, projects, type Db } from "@paperclipai/db";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { instanceSettingsService } from "../services/instance-settings.js";
 import { createMissions } from "../modules/missions/index.js";
 import { approvalService } from "../services/approvals.js";
+import { budgetService } from "../services/budgets.js";
 import { missionFixtures } from "./helpers/missions-fixtures.js";
 import { MISSION_DRAFT_LIMIT } from "@paperclipai/shared";
 
@@ -293,6 +294,94 @@ const support = await getEmbeddedPostgresTestSupport();
       await missionsModule.cancel({ companyId, missionId: mission.id, expectedPhaseVersion: view.phaseVersion, userId: "local-board" });
       const [team] = await db.select().from(approvals).where(eq(approvals.id, companyApprovals[0]!.id));
       expect(team!.status).toBe("cancelled");
+    });
+  });
+
+  describe("launching into an existing project (M4 slice 5)", () => {
+    /** A mission planned in a shared project that already has a 10 dollar hard stop and 15 dollars of other work. */
+    async function attached() {
+      const ready = await fixtures.approvedMission({ requireHireApproval: false, attachProjectName: "Website" });
+      const { companyId, leadId, mission } = ready;
+      const budgets = budgetService(db, { cancelWorkForScope: vi.fn().mockResolvedValue(undefined) } as never);
+      await budgets.upsertPolicy(companyId, { scopeType: "project", scopeId: mission.projectId, amount: 1_000 }, "owner");
+      const [other] = await db.insert(issues).values({ companyId, projectId: mission.projectId, title: "Someone else's task", status: "todo" }).returning();
+      await spend(companyId, leadId, mission.projectId, other!.id, 1_500);
+      return { ...ready, otherIssueId: other!.id };
+    }
+
+    async function spend(companyId: string, agentId: string, projectId: string, issueId: string | null, costCents: number) {
+      await db.insert(costEvents).values({ companyId, agentId, projectId, issueId, provider: "anthropic", biller: "anthropic", billingType: "metered_api",
+        model: "claude-sonnet-5-5", inputTokens: 100, cachedInputTokens: 0, outputTokens: 20, costCents, occurredAt: new Date() });
+    }
+
+    async function executing() {
+      const ready = await attached();
+      const launched = await ready.missionsModule.launch(fixtures.launchInput(ready.companyId, ready.mission));
+      await ready.missionsModule.reconcile(ready.mission.id);
+      for (const agent of await db.select({ id: agents.id }).from(agents).where(sql`${agents.metadata} ->> 'missionId' = ${ready.mission.id}`)) {
+        await fixtures.makeReady(agent.id);
+      }
+      await ready.missionsModule.reconcile(ready.mission.id);
+      await ready.missionsModule.reconcile(ready.mission.id);
+      const view = await ready.missionsModule.get(ready.companyId, ready.mission.id);
+      expect(view.phase).toBe("executing");
+      const nodes = await db.select({ nodeKey: missionNodes.nodeKey, issueId: missionNodes.issueId }).from(missionNodes).where(eq(missionNodes.missionId, ready.mission.id));
+      return { ...ready, launched, nodeIssue: (key: string) => nodes.find((node) => node.nodeKey === key)!.issueId! };
+    }
+
+    it("launches with no blocker and adds the execution budget to the project's hard stop, past what the project already spent", async () => {
+      const { companyId, mission, missionsModule } = await attached();
+      expect(mission.launchBlockers).toEqual([]);
+      await missionsModule.launch(fixtures.launchInput(companyId, mission));
+      // max(10 dollar stop, 15 dollars spent) + 20 dollar execution budget, so the overspent project can run.
+      const [policy] = await db.select().from(budgetPolicies).where(and(eq(budgetPolicies.scopeType, "project"), eq(budgetPolicies.scopeId, mission.projectId)));
+      expect(policy).toMatchObject({ amount: 3_500, hardStopEnabled: true });
+      const [project] = await db.select({ pausedAt: projects.pausedAt }).from(projects).where(eq(projects.id, mission.projectId));
+      expect(project!.pausedAt).toBeNull();
+      // The change is logged on the project and names the mission.
+      const [entry] = await db.select().from(activityLog).where(and(eq(activityLog.companyId, companyId), eq(activityLog.action, "mission.project_budget_raised")));
+      expect(entry).toMatchObject({ entityType: "project", entityId: mission.projectId,
+        details: { missionId: mission.id, fromCents: 1_000, toCents: 3_500, executionBudgetCents: 2_000 } });
+      // The project's earlier work is not the mission's spend.
+      const view = await missionsModule.get(companyId, mission.id);
+      expect(view.execution).toMatchObject({ spentCents: "0" });
+      expect(view.digest.spentCents).toBe("0");
+    });
+
+    it("counts only its own task tree, including a sub-task an agent placed at the top level", async () => {
+      const { companyId, leadId, mission, missionsModule, otherIssueId, nodeIssue } = await executing();
+      await spend(companyId, leadId, mission.projectId, nodeIssue("build"), 300);
+      // A sub-task an agent asked for under a mission task lands at the top level, with its origin kept.
+      const [flattened] = await db.insert(issues).values({ companyId, projectId: mission.projectId, title: "Draft the FAQ", status: "todo",
+        originIssueId: nodeIssue("build") }).returning();
+      await spend(companyId, leadId, mission.projectId, flattened!.id, 200);
+      await spend(companyId, leadId, mission.projectId, otherIssueId, 400);
+      await spend(companyId, leadId, mission.projectId, null, 50);
+      const view = await missionsModule.get(companyId, mission.id);
+      expect(view.execution).toMatchObject({ spentCents: "500" });
+      const page = await missionsModule.list(companyId, {});
+      expect(page.items.find((item) => item.id === mission.id)!.digest.spentCents).toBe("500");
+    });
+
+    it("stops itself at its own budget while the shared project keeps room, and resumes with a larger budget", async () => {
+      const { companyId, leadId, mission, missionsModule, nodeIssue } = await executing();
+      await spend(companyId, leadId, mission.projectId, nodeIssue("plan"), 2_000);
+      await missionsModule.reconcile(mission.id);
+      const stopped = await missionsModule.get(companyId, mission.id);
+      expect(stopped).toMatchObject({ phase: "paused", stop: { code: "mission_budget_reached" }, resumePhase: "executing" });
+      const [project] = await db.select({ pausedAt: projects.pausedAt }).from(projects).where(eq(projects.id, mission.projectId));
+      expect(project!.pausedAt).toBeNull();
+
+      const resume = (executionBudgetCents?: number) => missionsModule.resume({ companyId, missionId: mission.id, expectedPhaseVersion: stopped.phaseVersion,
+        userId: "local-board", canManageBudgets: true, ...(executionBudgetCents !== undefined ? { executionBudgetCents } : {}) });
+      await expect(resume()).rejects.toMatchObject({ code: "mission_budget_raise_needed" });
+      await expect(resume(2_000)).rejects.toMatchObject({ code: "mission_budget_raise_needed" });
+      const resumed = await resume(3_000);
+      expect(resumed).toMatchObject({ phase: "executing", execution: { budgetCents: 3_000 } });
+      // The project's stop grows by the raise, never shrinks.
+      const [policy] = await db.select({ amount: budgetPolicies.amount }).from(budgetPolicies)
+        .where(and(eq(budgetPolicies.scopeType, "project"), eq(budgetPolicies.scopeId, mission.projectId)));
+      expect(policy!.amount).toBe(4_500);
     });
   });
 });

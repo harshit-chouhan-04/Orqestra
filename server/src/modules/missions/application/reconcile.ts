@@ -53,7 +53,7 @@ async function gatherFacts(ports: MissionPorts, mission: MissionRecord, settings
   const [rootStatus, project, spend, briefProposal] = await Promise.all([
     ports.getIssueStatus(mission.companyId, mission.rootIssueId),
     ports.getProject(mission.companyId, mission.projectId),
-    ports.planningSpend(mission.companyId, mission.projectId, mission.strategistAgentId),
+    ports.missionSpend(mission, mission.strategistAgentId),
     ports.latestAcceptedProposal(mission.id, "brief"),
   ]);
   const brief = briefOf(briefProposal?.payload);
@@ -117,6 +117,8 @@ async function gatherFacts(ports: MissionPorts, mission: MissionRecord, settings
       maxReworkRounds: settings.maxReworkRounds,
       nodesCreated: nodes.length > 0 && nodes.every((node) => node.issueId !== null),
       budgetPaused,
+      ownBudgetReached: mission.projectMode === "attached" && mission.executionBudgetCents !== null
+        && Number(executionSpentCents(spend.spentCents, mission.launchSpendBaselineCents)) >= mission.executionBudgetCents,
       lastChangeAt: new Date(Math.max(mission.phaseEnteredAt.getTime(), ...changes)),
       stallTimeoutMs: settings.stallTimeoutHours * 3_600_000,
     };
@@ -482,7 +484,7 @@ async function writeReport(ports: MissionPorts, mission: MissionRecord): Promise
   const issueIds = nodes.flatMap((node) => node.issueId ? [node.issueId] : []);
   const [documents, spend] = await Promise.all([
     ports.issueDocuments(mission.companyId, issueIds),
-    ports.planningSpend(mission.companyId, mission.projectId, null),
+    ports.missionSpend(mission, null),
   ]);
   const body = renderMissionReport({
     missionTitle: mission.title,

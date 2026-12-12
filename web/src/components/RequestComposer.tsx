@@ -1,8 +1,9 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowRight, ChevronDown } from "lucide-react";
 import { MISSION_PROMPT_MAX_LENGTH } from "@paperclipai/shared";
 import { missionsApi } from "../api/missions";
+import { projectsApi } from "../api/projects";
 import { ApiError } from "../api/client";
 import { queryKeys } from "../lib/queryKeys";
 import { createUuid } from "../lib/uuid";
@@ -108,6 +109,15 @@ export function RequestComposer({
     return () => window.clearTimeout(handle);
   }, [companyId, draftId, prompt, edited, followUpOf?.id, queryClient]);
 
+  // M4: a request may do its work in a project the workspace already has. "" is a new project.
+  const [projectId, setProjectId] = useState("");
+  const projects = useQuery({
+    queryKey: queryKeys.projects.summaries(companyId),
+    queryFn: () => projectsApi.summaries(companyId),
+    enabled: !followUpOf,
+  });
+  const existingProjects = (projects.data?.projects ?? []).filter((project) => project.status !== "archived");
+
   const limitCents = limit.trim() ? parseDollars(limit) : null;
   const limitInvalid = limit.trim() !== "" && (limitCents === null || limitCents <= 0);
 
@@ -120,8 +130,9 @@ export function RequestComposer({
         prompt: prompt.trim(),
         idempotencyKey,
         draftId,
-        // A follow-up is a new round in the earlier request's project (M3); otherwise the request gets its own.
-        ...(followUpOf ? { parentMissionId: followUpOf.id } : { project: { mode: "create" as const } }),
+        // A follow-up is a new round in the earlier request's project (M3); otherwise a new project or one picked (M4).
+        ...(followUpOf ? { parentMissionId: followUpOf.id }
+          : { project: projectId ? { mode: "attach" as const, projectId } : { mode: "create" as const } }),
         ...(limitCents ? { executionBudgetCapCents: limitCents } : {}),
       });
     },
@@ -225,6 +236,28 @@ export function RequestComposer({
               ? "Enter an amount in dollars, like 25 or 25.50."
               : "Plans that would cost more than this are flagged before you approve them. You set the exact limit when you start work."}
           </p>
+          {followUpOf ? null : (
+            <div className="mt-4 space-y-1.5">
+              <label htmlFor={`${fieldId}-project`} className="block text-sm text-orq-ink">Where the work goes</label>
+              <select
+                id={`${fieldId}-project`}
+                className="orq-focus min-h-11 rounded-lg border border-orq-border bg-orq-surface px-3 text-sm text-orq-ink"
+                value={projectId}
+                onChange={(event) => setProjectId(event.target.value)}
+                aria-describedby={`${fieldId}-project-hint`}
+              >
+                <option value="">A new project</option>
+                {existingProjects.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}
+              </select>
+              <p id={`${fieldId}-project-hint`} className="text-sm text-orq-ink-muted">
+                {projects.isError
+                  ? `Your projects didn't load, so this request gets a new one: ${errorText(projects.error)}`
+                  : projectId
+                    ? "Your team works alongside what's already there. Starting work adds this request's spending limit to that project's limit."
+                    : "This request gets a project of its own."}
+              </p>
+            </div>
+          )}
         </CollapsibleContent>
       </Collapsible>
 

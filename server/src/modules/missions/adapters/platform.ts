@@ -55,6 +55,7 @@ import type {
   CapabilityAgent,
   InteractionFacts,
   MissionDigestFacts,
+  PlanningSpend,
   MissionHireInput,
   MissionHireResult,
   MissionNodeState,
@@ -191,10 +192,14 @@ function bindPorts(db: Db, publications: ActivityPublication[] | undefined): Mis
           eq(projects.companyId, companyId), inArray(projects.id, projectIds), eq(projects.pauseReason, "budget"), sql`${projects.pausedAt} is not null`)),
       ]);
       const spentByProject = new Map(projectIds.map((projectId, index) => [projectId, String(spends[index]!.totalExact)]));
+      // M4 decision 7: an attached mission counts its own task tree; one more read for all of them.
+      const attached = page.filter((mission) => mission.projectMode === "attached");
+      const trees = await treeSpends(db, companyId, attached.map((mission) => mission.rootIssueId));
+      const spentByRoot = new Map(attached.map((mission, index) => [mission.rootIssueId, trees[index]!.spentCents]));
       const paused = new Set(pausedRows.map((row) => row.id));
       for (const mission of page) {
         facts.set(mission.id, {
-          projectSpentCents: spentByProject.get(mission.projectId) ?? "0",
+          missionSpentCents: (mission.projectMode === "attached" ? spentByRoot.get(mission.rootIssueId) : spentByProject.get(mission.projectId)) ?? "0",
           budgetPaused: paused.has(mission.projectId),
           roles: roleRows.filter((row) => row.missionId === mission.id),
           nodes: nodeRows.filter((row) => row.missionId === mission.id)
@@ -259,17 +264,32 @@ function bindPorts(db: Db, publications: ActivityPublication[] | undefined): Mis
         reservationCents: String(reservationCents), hardStopEnabled: true, unpricedUsagePolicy: "block",
       }, actorUserId);
     },
-    async planningSpend(companyId, projectId, strategistAgentId) {
-      const observed = await computeObservedSpend(db, { companyId, scopeType: "project", scopeId: projectId, windowKind: "lifetime", metric: "billed_cents" } as never);
-      const block = await budgetService(db).getInvocationBlock(companyId, strategistAgentId, { projectId } as never);
+    async missionSpend(mission, strategistAgentId) {
+      if (mission.projectMode !== "attached") return projectSpend(db, mission.companyId, mission.projectId, strategistAgentId);
+      const [tree] = await treeSpends(db, mission.companyId, [mission.rootIssueId]);
+      const block = await budgetService(db).getInvocationBlock(mission.companyId, strategistAgentId, { projectId: mission.projectId } as never);
       return {
-        spentCents: String(observed.totalExact),
-        spentWholeCents: Math.ceil(Number(observed.totalExact)),
-        includesUnpricedUsage: observed.unpricedEventCount > 0,
-        accountingPending: observed.pendingRunCount > 0,
+        spentCents: tree!.spentCents,
+        spentWholeCents: Math.ceil(Number(tree!.spentCents)),
+        includesUnpricedUsage: tree!.unpricedCount > 0,
+        accountingPending: tree!.runningCount > 0,
         hardStop: block !== null,
       };
     },
+    async projectBudgetAmount(companyId, projectId) {
+      const [policy] = await db.select({ amount: budgetPolicies.amount }).from(budgetPolicies).where(and(
+        eq(budgetPolicies.companyId, companyId), eq(budgetPolicies.scopeType, "project"), eq(budgetPolicies.scopeId, projectId),
+        eq(budgetPolicies.windowKind, "lifetime")));
+      return policy ? Number(policy.amount) : null;
+    },
+    async setAttachedProjectBudget(companyId, projectId, amountCents, actorUserId) {
+      const budgets = publications ? budgetServiceInTransaction(db, publications) : budgetService(db);
+      // Only the amount and the hard stop; the owner's reservation and unpriced-usage choices stay.
+      await budgets.upsertPolicy(companyId, {
+        scopeType: "project", scopeId: projectId, windowKind: "lifetime", amount: amountCents, hardStopEnabled: true,
+      }, actorUserId);
+    },
+    planningSpend: (companyId, projectId, strategistAgentId) => projectSpend(db, companyId, projectId, strategistAgentId),
 
     async createIssue(companyId, draft) {
       const issue = await issueService(db).create(companyId, {
@@ -756,6 +776,56 @@ async function hireMissionAgent(db: Db, input: MissionHireInput): Promise<Missio
   } catch (error) {
     return { ok: false, code: "role_hire_failed", detail: error instanceof Error ? error.message : "The hire failed" };
   }
+}
+
+/** Lifetime spend of the whole project, and whether its hard stop blocks the Strategist. */
+async function projectSpend(db: Db, companyId: string, projectId: string, strategistAgentId: string | null): Promise<PlanningSpend> {
+  const observed = await computeObservedSpend(db, { companyId, scopeType: "project", scopeId: projectId, windowKind: "lifetime", metric: "billed_cents" } as never);
+  const block = await budgetService(db).getInvocationBlock(companyId, strategistAgentId, { projectId } as never);
+  return {
+    spentCents: String(observed.totalExact),
+    spentWholeCents: Math.ceil(Number(observed.totalExact)),
+    includesUnpricedUsage: observed.unpricedEventCount > 0,
+    accountingPending: observed.pendingRunCount > 0,
+    hardStop: block !== null,
+  };
+}
+
+/**
+ * M4 decision 7: the spend of each mission's task tree, in the order of the
+ * roots: the root task, its descendants, and any task whose origin is in the
+ * tree, recursively (S16: an agent's sub-task placed at the top level keeps its
+ * origin). `union` drops repeats, so a cycle ends. Also counts unpriced cost
+ * events and runs still going, which the report and the stop show.
+ */
+async function treeSpends(db: Db, companyId: string, rootIssueIds: readonly string[]) {
+  if (!rootIssueIds.length) return [];
+  const roots = sql.join(rootIssueIds.map((id) => sql`${id}::uuid`), sql`, `);
+  const rows = await db.execute(sql`
+    with recursive tree(root_id, id) as (
+      select id, id from issues where company_id = ${companyId} and id in (${roots})
+      union
+      select tree.root_id, child.id from issues child
+        join tree on child.parent_id = tree.id or child.origin_issue_id = tree.id
+        where child.company_id = ${companyId}
+    )
+    select tree.root_id::text as root_id,
+      coalesce((select sum(ce.cost_cents) from cost_events ce
+        where ce.company_id = ${companyId} and ce.issue_id in (select t.id from tree t where t.root_id = tree.root_id)), 0)::text as spent,
+      (select count(*) from cost_events ce
+        where ce.company_id = ${companyId} and ce.cost_status = 'unpriced' and ce.billing_type <> 'subscription_included'
+          and ce.issue_id in (select t.id from tree t where t.root_id = tree.root_id))::int as unpriced,
+      (select count(*) from heartbeat_runs run
+        where run.company_id = ${companyId} and run.status in ('queued', 'running')
+          and run.issue_id in (select t.id from tree t where t.root_id = tree.root_id))::int as running
+    from tree group by tree.root_id
+  `);
+  const list = (Array.isArray(rows) ? rows : (rows as { rows: unknown[] }).rows) as Array<{ root_id: string; spent: string; unpriced: number; running: number }>;
+  const byRoot = new Map(list.map((row) => [row.root_id, row]));
+  return rootIssueIds.map((id) => {
+    const row = byRoot.get(id);
+    return { spentCents: row ? String(Number(row.spent)) : "0", unpricedCount: Number(row?.unpriced ?? 0), runningCount: Number(row?.running ?? 0) };
+  });
 }
 
 function isUniqueViolation(error: unknown): boolean {

@@ -206,6 +206,8 @@ export interface PlanningSpend {
   hardStop: boolean;
 }
 
+export type MissionSpendScope = Pick<MissionRecord, "companyId" | "projectId" | "projectMode" | "rootIssueId">;
+
 export interface StepRunFacts {
   issueStatus: string | null;
   issueUpdatedAt: Date | null;
@@ -278,7 +280,7 @@ export interface ActivityInput {
   actor: { type: "user" | "agent" | "system"; id: string; agentId?: string | null; runId?: string | null };
   action: string;
   /** The logged entity: a mission, or the company for settings changes. */
-  entity: { type: "mission" | "mission_draft" | "company"; id: string };
+  entity: { type: "mission" | "mission_draft" | "project" | "company"; id: string };
   issueId?: string | null;
   details?: Record<string, unknown>;
 }
@@ -292,8 +294,8 @@ export interface ClarificationQuestion {
 
 /** What a mission digest reads besides the mission row (M4 decision 13). */
 export interface MissionDigestFacts {
-  /** The mission project's lifetime spend, as an exact decimal string of cents. */
-  projectSpentCents: string;
+  /** What the mission spent (see `missionSpend`), as an exact decimal string of cents. */
+  missionSpentCents: string;
   budgetPaused: boolean;
   roles: ReadonlyArray<{ status: string }>;
   /** Live (not retired) nodes, with their task's title and status when the task exists. */
@@ -327,7 +329,7 @@ export interface MissionPorts {
   /** M4: missions in each list state, with the same title filter. */
   countMissionStates(companyId: string, q?: string): Promise<Record<MissionListState, number>>;
   /** M4: the digest facts of a page of missions, with a fixed number of queries. */
-  missionDigestFacts(companyId: string, missions: ReadonlyArray<Pick<MissionRecord, "id" | "projectId">>): Promise<Map<string, MissionDigestFacts>>;
+  missionDigestFacts(companyId: string, missions: ReadonlyArray<Pick<MissionRecord, "id" | "projectId" | "projectMode" | "rootIssueId">>): Promise<Map<string, MissionDigestFacts>>;
   countActiveMissions(companyId: string): Promise<number>;
   /** M3: the follow-up rounds of a mission, oldest first. */
   followUps(companyId: string, parentMissionId: string): Promise<MissionRecord[]>;
@@ -354,7 +356,22 @@ export interface MissionPorts {
   getProject(companyId: string, id: string): Promise<{ id: string; archived: boolean } | null>;
   createProjectBudget(companyId: string, projectId: string, amountCents: number, reservationCents: number, actorUserId: string | null): Promise<{ policyId: string | null }>;
   updateProjectBudget(companyId: string, projectId: string, amountCents: number, reservationCents: number, actorUserId: string | null): Promise<void>;
+  /** Spend of the whole project. */
   planningSpend(companyId: string, projectId: string, strategistAgentId: string | null): Promise<PlanningSpend>;
+  /**
+   * M4 decision 7: what this mission spent. A created or continued project holds
+   * only the mission's work, so that is project spend. In an attached project it
+   * is the spend of the mission's task tree: the root task, its descendants, and
+   * any task whose origin is in the tree, recursively.
+   */
+  missionSpend(mission: MissionSpendScope, strategistAgentId: string | null): Promise<PlanningSpend>;
+  /** M4: the project's lifetime hard stop amount, or null when it has none. */
+  projectBudgetAmount(companyId: string, projectId: string): Promise<number | null>;
+  /**
+   * M4 decision 5: sets an attached project's lifetime hard stop to this amount,
+   * keeping the rest of its owner's policy.
+   */
+  setAttachedProjectBudget(companyId: string, projectId: string, amountCents: number, actorUserId: string | null): Promise<void>;
   /** Credits charged for work on the mission project's tasks; null while credits are off. */
   creditsUsed(companyId: string, projectId: string): Promise<bigint | null>;
 

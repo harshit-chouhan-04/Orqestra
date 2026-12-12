@@ -48,4 +48,7 @@ export const queryKeys = {
     document: (companyId: string, issueId: string, key: string) => ["missions", companyId, "document", issueId, key] as const,
     deliverables: (companyId: string, projectId: string) => ["missions", companyId, "deliverables", projectId] as const,
   },
+  projects: {
+    summaries: (companyId: string) => ["projects", companyId, "summaries"] as const,
+  },
 };

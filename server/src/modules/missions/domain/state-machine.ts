@@ -46,6 +46,8 @@ export interface MissionExecutionFacts {
   nodesCreated: boolean;
   /** The mission project is paused by its hard stop. */
   budgetPaused: boolean;
+  /** M4 decision 8: an attached mission spent its own execution budget. */
+  ownBudgetReached?: boolean;
   /** The latest change to any node task, or when the phase began if later. */
   lastChangeAt: Date;
   stallTimeoutMs: number;
@@ -294,6 +296,9 @@ function decideExecuting(facts: MissionFacts, now: Date): MissionDecision {
       nextCheckAt: new Date(now.getTime() + execution.stallTimeoutMs) };
   }
   if (execution.budgetPaused) return stop(facts, "paused", "execution_budget_reached", "executing");
+  // M4 decision 8: the shared project's stop cannot hold the mission to its own budget, so the mission stops itself
+  // and starts no new task. Runs under way finish.
+  if (execution.ownBudgetReached) return stop(facts, "paused", "mission_budget_reached", "executing");
   if (execution.nodes.some((node) => node.issueStatus === null || node.issueStatus === "cancelled")) {
     return stop(facts, "blocked", "node_cancelled", "executing");
   }

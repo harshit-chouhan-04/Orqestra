@@ -48,7 +48,10 @@ A mission adds no parallel task, approval, or execution system:
   revision. Both live on the root task.
 - **Budgets.** In created-project mode, the planning budget is a lifetime hard stop
   on the mission's project, with a per-run reservation. In attach mode the cap is
-  checked before each step but not enforced mid-run (a soft cap).
+  checked before each step but not enforced mid-run (a soft cap). An attached
+  mission counts only its own spend (M4): cost events on its task tree, which is
+  the root task, its descendants, and any task whose `originIssueId` is in the
+  tree. Created and continued projects count all project spend.
 - **Hiring.** A launched mission hires each `hire` role through the normal
   lifecycle (`requestHire`). When the organization requires approval, the
   agents stay pending and the staffing pass asks once for all of them with one
@@ -91,11 +94,14 @@ The Strategist runs a step only when every guard holds:
 **Launch** (`POST /companies/:id/missions/:id/launch`, board, budget permission):
 `expectedPhaseVersion`, `executionBudgetCents`, and `acknowledgeUnpricedWork`,
 which is required when the estimate is not `complete`. Launch is refused over
-the mission's execution cap, and for missions attached to an existing project,
-whose budget belongs to its owner. Launch records one `mission_roles` row per role
-and one `mission_nodes` row per node (in dependency order). It raises the
-project's lifetime hard stop to planning spend plus the execution budget, with
-the `executionRunReservationCents` reservation.
+the mission's execution cap. Launch records one `mission_roles` row per role
+and one `mission_nodes` row per node (in dependency order). For a project the
+mission created, it raises the project's lifetime hard stop to planning spend
+plus the execution budget, with the `executionRunReservationCents` reservation.
+For an attached project (M4) it adds to the owner's hard stop instead: the new
+amount is max(current amount, project spend) + the execution budget, and the
+owner's other policy settings stay. The change is logged as
+`mission.project_budget_raised` on the project.
 
 **Staffing.** A `reuse` role is ready when its agent can take work. A `hire`
 role is claimed (`pending → hiring`) before the hire. The hired agent carries
@@ -117,6 +123,11 @@ class differs from the approved estimate stops the mission as
 - the project paused by its hard stop → `paused` (`execution_budget_reached`). The
   board raises the budget from the project's budget incident, and the mission
   continues on its own. The mission's Resume refuses this stop;
+- an attached mission whose own spend reached its execution budget → `paused`
+  (`mission_budget_reached`, M4). The shared project keeps running other work.
+  Resume needs a larger `executionBudgetCents` than the budget and the spend,
+  and adds the raise to the project's hard stop. Runs under way finish, so the
+  overrun is at most one run per active task;
 - a task cancelled or missing → `blocked` (`node_cancelled`);
 - a verification task the verifier blocked after its inputs were done is a failed
   check. **Rework (M3):** the reconciler reads the verifier's reason (its latest
@@ -296,7 +307,6 @@ Still not in M2 or M3:
   refuses a mission root task with `409 mission_plan_decomposition_managed`; the
   mission creates its own tasks.
 - Exporting missions. Company export skips mission root, step and node tasks with a warning.
-- Launching a mission attached to an existing project.
 - Skills for hired agents, and publishing deliverables
   outside Paperclip.
 - Checking billing after a run, model choice through AI connection bindings, and a

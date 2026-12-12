@@ -3,7 +3,8 @@
 Status: decisions approved by the board on 2026-12-11, all five as
 recommended. Phase 0 spikes done on 2026-12-11 (see "Phase 0 results"); they
 amend decisions 1, 5 and 7. Slices 2 (list digest and paging), 3 (server
-drafts) and 4 (one team approval) are built; see "Implementation notes".
+drafts), 4 (one team approval) and 5 (launch into an existing project) are
+built; see "Implementation notes".
 Builds on M1, M2 and M3 (`doc/plans/2026-12-08-orqestra-missions-m3.md`, open
 as harshit-chouhan-04/Orqestra#12). M4 starts after M3 is merged.
 
@@ -276,6 +277,23 @@ Run on 2026-12-11 on branch `orqestra/missions-m4-plan`:
     members named, above the team list. The admin inbox card lists the agents
     and says "Approve team"; the approval page lists them and links to the
     mission.
+- **Slice 5, launch into an existing project.** Deviations from decisions 5–9:
+  - Decision 6 needs no blocker. The project budget edit
+    (`POST /budgets/policies`) needs only board access to the company, and
+    Launch already needs budget permission, which is stricter. So
+    `mission_launch_attached_project` is no longer raised, and both UIs dropped
+    its text.
+  - Resuming from `mission_budget_reached` takes a new `executionBudgetCents`
+    on the resume route. It must be more than the current budget and the spend,
+    and at most the mission's cap. The project's hard stop grows by the raise,
+    and the raise is logged like a launch.
+  - A follow-up round of an attached mission starts its planning baseline at
+    zero, because its own task tree starts empty.
+  - The tree spend is one recursive query (`treeSpends` in the missions platform
+    adapter). The list digest reads all attached missions of a page in one call.
+  - The Orqestra composer lists the projects the person may read
+    (`GET /projects?view=summary`), archived ones left out, under More options.
+    The admin form lists the company's open projects.
 
 ## Slices
 

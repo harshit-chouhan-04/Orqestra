@@ -95,7 +95,8 @@ export async function createMission(
       if (projectMode === "continued") {
         await tx.updateProjectBudget(companyId, projectId, spend.spentWholeCents + budget.cents, settings.strategistRunReservationCents, input.userId);
       }
-      followUp = { parentMissionId: parent.id, round: parent.round + 1, planningSpendBaselineCents: spend.spentCents };
+      // M4: an attached round counts its own task tree, which starts empty.
+      followUp = { parentMissionId: parent.id, round: parent.round + 1, planningSpendBaselineCents: projectMode === "attached" ? "0" : spend.spentCents };
     } else {
       const project = body.project!;
       goalId = (await tx.createGoal(companyId, { title, description: `Mission goal. Prompt:\n\n${body.prompt.slice(0, 2_000)}` })).id;

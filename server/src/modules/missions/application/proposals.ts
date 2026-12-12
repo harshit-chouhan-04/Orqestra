@@ -105,7 +105,7 @@ async function revisionContext(ports: MissionPorts, mission: MissionRecord): Pro
     approvedPlan(ports, mission),
     ports.listMissionNodes(mission.companyId, mission.id),
     ports.missionRoles(mission.id),
-    ports.planningSpend(mission.companyId, mission.projectId, null),
+    ports.missionSpend(mission, null),
   ]);
   if (!plan) return null;
   return {

@@ -139,6 +139,7 @@ export const STOP_COPY: Record<MissionStopCode, string> = {
   role_agent_unavailable: "A team member can't take work right now (paused, removed or not approved).",
   role_hire_failed: "A specialist could not be added to your team. Try again.",
   execution_budget_reached: "Work reached your spending limit and is paused. Raise the limit to continue; work picks up on its own.",
+  mission_budget_reached: "This request used its spending limit and is paused. Other work in the project goes on. Raise this request's limit to continue.",
   credits_exhausted: "Paused: out of credits. It continues when you have credits again. Ask your administrator to add credits.",
   node_cancelled: "A step was cancelled. Reopen it, then try again.",
   verification_failed: "A check found a problem with the work. Review that step, reopen it when it's fixed, then try again.",
@@ -173,7 +174,6 @@ export const TEAM_MEMBER_STATUS_LABEL: Record<MissionRoleStaffingStatus, string>
 };
 
 const LAUNCH_BLOCKER_COPY: Record<string, string> = {
-  mission_launch_attached_project: "This request was added to an existing project. Starting work is only available for requests with their own project.",
   mission_plan_missing: "The approved plan could not be read.",
   estimate_over_cap: "The estimate is over the limit you set.",
   role_model_unset: "No AI model is available for",

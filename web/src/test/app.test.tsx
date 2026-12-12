@@ -8,6 +8,7 @@ import { OrqestraHome } from "../pages/OrqestraHome";
 import { OrqestraWork } from "../pages/OrqestraWork";
 import { RequestComposer } from "../components/RequestComposer";
 import { TeamList } from "../components/WorkProgress";
+import { RaiseLimit } from "../components/RaiseLimit";
 import { byLabel, byText, click, fakeServer, locationOf, render, settle, type, type Rendered } from "./harness";
 
 const SESSION = { session: { id: "s1", userId: "u1" }, user: { id: "u1", name: "Ada Lovelace", email: "ada@example.com" } };
@@ -372,5 +373,69 @@ describe("Approving a new team (M4)", () => {
     await click(byText(view.container, "Decline", "button"));
     await settle();
     expect(server.calls.map((call) => `${call.method} ${call.path}`)).toEqual(["POST /api/approvals/ap1/reject"]);
+  });
+});
+
+describe("Working in an existing project (M4)", () => {
+  const base = {
+    "GET /api/auth/get-session": { body: SESSION },
+    "POST /api/me/workspace/ensure": { body: WORKSPACE },
+    "GET /api/companies/c1/projects": { body: { nextCursor: null, projects: [
+      { id: "p1", name: "Website", status: "in_progress", description: null, descriptionTruncated: false },
+      { id: "p2", name: "Old site", status: "archived", description: null, descriptionTruncated: false },
+    ] } },
+  };
+
+  async function choose(select: HTMLElement | null, value: string) {
+    await act(async () => {
+      (select as HTMLSelectElement).value = value;
+      select!.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+  }
+
+  it("sends a new request into a project the person picks, and offers only open projects", async () => {
+    const server = fakeServer({ ...base, "POST /api/companies/c1/missions": { body: { id: "m2" } }, "PUT /api/companies/c1/mission-drafts/*": { body: {} } });
+    view = render(<RequireWorkspace><RequestComposer companyId="c1" /></RequireWorkspace>);
+    await settle();
+    await click(byText(view.container, "More options", "button"));
+    const select = byLabel(view.container, "Where the work goes");
+    expect([...(select as HTMLSelectElement).options].map((option) => option.textContent)).toEqual(["A new project", "Website"]);
+    expect(server.calls.some((call) => call.path === "/api/companies/c1/projects?view=summary")).toBe(true);
+    await choose(select, "p1");
+    expect(view.container.textContent).toContain("Starting work adds this request's spending limit to that project's limit.");
+    await type(byLabel(view.container, "Describe what you need"), "Add a pricing section with three plans to the page");
+    await click(byText(view.container, "Get started", "button"));
+    await settle();
+    const create = server.calls.find((call) => call.method === "POST" && call.path === "/api/companies/c1/missions");
+    expect(create?.body).toMatchObject({ project: { mode: "attach", projectId: "p1" } });
+  });
+
+  it("gives a request its own project by default", async () => {
+    const server = fakeServer({ ...base, "POST /api/companies/c1/missions": { body: { id: "m2" } }, "PUT /api/companies/c1/mission-drafts/*": { body: {} } });
+    view = render(<RequireWorkspace><RequestComposer companyId="c1" /></RequireWorkspace>);
+    await settle();
+    await type(byLabel(view.container, "Describe what you need"), "Add a pricing section with three plans to the page");
+    await click(byText(view.container, "Get started", "button"));
+    await settle();
+    const create = server.calls.find((call) => call.method === "POST" && call.path === "/api/companies/c1/missions");
+    expect(create?.body).toMatchObject({ project: { mode: "create" } });
+  });
+
+  it("continues a request that used its own limit, only with a larger one", async () => {
+    const mission = { id: "m1", companyId: "c1", phaseVersion: 7, phase: "paused", stop: { code: "mission_budget_reached" },
+      execution: { budgetCents: 2_000, spentCents: "2100" } } as unknown as Parameters<typeof RaiseLimit>[0]["mission"];
+    const server = fakeServer({ "POST /api/companies/c1/missions/m1/resume": { body: { ...mission, phase: "executing" } } });
+    view = render(<RaiseLimit mission={mission} />);
+    await settle();
+    const field = byLabel(view.container, "New spending limit for this request") as HTMLInputElement;
+    expect(field.value).toBe("32.00");
+    expect(view.container.textContent).toContain("Spent so far: $21.00 of $20.00.");
+    await type(field, "21");
+    expect(view.container.textContent).toContain("Enter more than $21.00");
+    expect(byText(view.container, "Raise limit and continue", "button")).toHaveProperty("disabled", true);
+    await type(field, "40");
+    await click(byText(view.container, "Raise limit and continue", "button"));
+    await settle();
+    expect(server.calls.map((call) => [call.path, call.body])).toEqual([["/api/companies/c1/missions/m1/resume", { expectedPhaseVersion: 7, executionBudgetCents: 4_000 }]]);
   });
 });

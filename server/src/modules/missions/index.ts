@@ -58,7 +58,7 @@ export function createMissions(db: Db) {
     async requestChanges(input: { companyId: string; missionId: string; expectedPhaseVersion: number; text: string; userId: string | null }) {
       return missionView(uow.root, await requestChanges(uow, { ...input, now: now() }));
     },
-    async resume(input: { companyId: string; missionId: string; expectedPhaseVersion: number; userId: string | null; planningBudgetCents?: number; canManageBudgets: boolean }) {
+    async resume(input: { companyId: string; missionId: string; expectedPhaseVersion: number; userId: string | null; planningBudgetCents?: number; executionBudgetCents?: number; canManageBudgets: boolean }) {
       return missionView(uow.root, await resumeMission(uow, { ...input, now: now() }));
     },
     context: (actor: StepActor, missionId: string) => missionContext(uow, actor, missionId),

@@ -187,6 +187,7 @@ export function missionRoutes(db: Db) {
       missionId: req.params.missionId as string,
       expectedPhaseVersion: req.body.expectedPhaseVersion,
       planningBudgetCents: req.body.planningBudgetCents,
+      executionBudgetCents: req.body.executionBudgetCents,
       userId: boardUserId(req),
       canManageBudgets: canManageBudgets(req),
     }));

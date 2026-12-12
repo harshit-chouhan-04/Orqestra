@@ -27,6 +27,9 @@ export const missionsApi = {
       expectedPhaseVersion,
       ...(planningBudgetCents !== undefined ? { planningBudgetCents } : {}),
     }),
+  /** M4: a mission stopped at its own budget in a shared project continues with a larger execution budget. */
+  resumeWithBudget: (companyId: string, missionId: string, expectedPhaseVersion: number, executionBudgetCents: number) =>
+    api.post<MissionView>(`${base(companyId)}/${missionId}/resume`, { expectedPhaseVersion, executionBudgetCents }),
   /** M3: ask a launched mission for changes; the Strategist revises its plan. */
   requestChanges: (companyId: string, missionId: string, expectedPhaseVersion: number, text: string) =>
     api.post<MissionView>(`${base(companyId)}/${missionId}/changes`, { expectedPhaseVersion, text }),

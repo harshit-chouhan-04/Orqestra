@@ -64,7 +64,7 @@ export async function missionListPage(ports: MissionPorts, companyId: string, qu
   ]);
   const page = rows.slice(0, limit);
   const facts = await ports.missionDigestFacts(companyId, page);
-  const empty: MissionDigestFacts = { projectSpentCents: "0", budgetPaused: false, roles: [], nodes: [] };
+  const empty: MissionDigestFacts = { missionSpentCents: "0", budgetPaused: false, roles: [], nodes: [] };
   return {
     items: page.map((mission) => missionSummary(mission, buildMissionDigest(mission, facts.get(mission.id) ?? empty))),
     nextCursor: rows.length > limit ? page[page.length - 1]!.id : null,
@@ -83,8 +83,8 @@ export function buildMissionDigest(mission: MissionRecord, facts: MissionDigestF
   const roles = launched ? facts.roles : [];
   const active = nodes.filter((node) => node.status !== null && ACTIVE_STEP_STATUSES.has(node.status));
   // The same arithmetic as the view's planning and execution spend.
-  const planning = planningSpentCents(mission, mission.launchSpendBaselineCents ?? facts.projectSpentCents);
-  const execution = launched ? executionSpentCents(facts.projectSpentCents, mission.launchSpendBaselineCents) : "0";
+  const planning = planningSpentCents(mission, mission.launchSpendBaselineCents ?? facts.missionSpentCents);
+  const execution = launched ? executionSpentCents(facts.missionSpentCents, mission.launchSpendBaselineCents) : "0";
   return {
     openInteraction: phase === "clarifying" && mission.clarificationInteractionId
       ? "ask_user_questions"
@@ -118,7 +118,7 @@ type StoredEstimate = MissionEstimate & { planRoles?: MissionPlanRoleView[]; pla
 export async function missionView(ports: MissionPorts, mission: MissionRecord): Promise<MissionView> {
   const [strategist, spend, briefProposal, creditsUsed] = await Promise.all([
     ports.strategist(mission.companyId, mission.strategistApprovalId),
-    ports.planningSpend(mission.companyId, mission.projectId, mission.strategistAgentId),
+    ports.missionSpend(mission, mission.strategistAgentId),
     ports.latestAcceptedProposal(mission.id, "brief"),
     ports.creditsUsed(mission.companyId, mission.projectId),
   ]);
@@ -146,7 +146,7 @@ export async function missionView(ports: MissionPorts, mission: MissionRecord): 
   }
   launched.nodes = launched.nodes.map((node) => ({ ...node, reworkRound: Math.max(node.reworkRound, reworkOfChecked.get(node.nodeKey) ?? 0) }));
   const digest = buildMissionDigest(mission, {
-    projectSpentCents: spend.spentCents,
+    missionSpentCents: spend.spentCents,
     budgetPaused: launched.execution?.budgetPaused ?? false,
     roles: launched.team,
     nodes: launched.nodes,
@@ -262,7 +262,7 @@ async function executionView(
   const [roles, nodes, spend, budgetPaused] = await Promise.all([
     ports.missionRoles(mission.id),
     ports.listMissionNodes(mission.companyId, mission.id),
-    ports.planningSpend(mission.companyId, mission.projectId, null),
+    ports.missionSpend(mission, null),
     ports.projectBudgetPaused(mission.companyId, mission.projectId),
   ]);
   const order = (roleKey: string) => {

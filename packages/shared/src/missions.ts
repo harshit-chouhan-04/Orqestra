@@ -120,6 +120,8 @@ export const MISSION_STOP_CODES = [
   "rework_used_downstream",
   // M3: a stale revision would go back to replanning, but the mission used its revisions.
   "replan_limit",
+  // M4: an attached mission spent its own execution budget; the shared project's stop still has room.
+  "mission_budget_reached",
 ] as const;
 export type MissionStopCode = (typeof MISSION_STOP_CODES)[number];
 
@@ -462,6 +464,8 @@ export const missionPhaseCommandSchema = z.object({
 export const resumeMissionSchema = z.object({
   expectedPhaseVersion: z.number().int().min(0),
   planningBudgetCents: cents(1_000_000).optional(),
+  /** M4: a mission stopped at its own budget resumes with a larger execution budget. */
+  executionBudgetCents: cents(100_000_000).optional(),
 }).strict();
 
 /** Starts execution of an approved plan (M2). Approving a plan never spends money; launching does. */
