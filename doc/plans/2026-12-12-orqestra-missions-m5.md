@@ -2,7 +2,9 @@
 
 Status: decisions approved by the board on 2026-12-12, all five as
 recommended. Phase 0 spikes done on 2026-12-12 (see "Phase 0 results"); they
-amend decisions 1, 5, 6, 9 and 13, and "New storage".
+amend decisions 1, 5, 6, 9 and 13, and "New storage". The Orqestra key fix
+from S21 shipped as harshit-chouhan-04/Orqestra#15. Slice 2 (billing check) is
+built; see "Implementation notes".
 Builds on M1–M4. M4 is open as harshit-chouhan-04/Orqestra#14. M5 starts
 after M4 is merged.
 
@@ -228,6 +230,26 @@ Run on 2026-12-12 on branch `orqestra/missions-m5-plan`:
 - **S26, skills: holds.** The Strategist has no skill today. A catalog skill
   installs into a company by its catalog id. reflection-coach shows the
   built-in path: a catalog `SKILL.md`, a fallback copy, and `bundle.skill`.
+
+## Implementation notes
+
+- **Slice 2, billing check.** Deviations from decisions 1–4:
+  - Checked runs are rows of `mission_run_checks` (migration 0541), one per
+    run, not a column on nodes: a node has many runs, and the Strategist's step
+    runs have no node.
+  - A run belongs to the mission when its task is the root task, or a step or
+    node task the mission created. Runs of sub-tasks an agent created elsewhere
+    are not checked.
+  - The check runs only in the phases where mission runs happen (the same
+    phases as the credits pause), and after the credits pause, which comes
+    first.
+  - An agent with no approved class and not the Strategist is recorded, never
+    contradicting.
+  - Resuming accepts every open contradiction of the mission. That agent's
+    later runs no longer pause it, so a person decides once per agent.
+  - Decision 3 needed no change: both UIs already say "plus unpriced usage".
+    The admin page names the role, the approved class and what the run
+    recorded; the request page explains the pause and offers Resume.
 
 ## Slices
 

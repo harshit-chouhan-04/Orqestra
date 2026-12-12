@@ -110,11 +110,12 @@ const MODEL = "claude-sonnet-5-5";
   // S21: the check after each run compares the run's billing with the class
   // the estimate predicted. On Orqestra, agents run on Orqestra's key.
   describe("S21: run billing", () => {
-    it("predicts an agent on Orqestra's key as a subscription, because the predictor reads only the env", async () => {
+    // The spike found this predicted as a subscription; fixed in harshit-chouhan-04/Orqestra#15.
+    it("predicts an agent on Orqestra's key as priced per call", async () => {
       const companyId = await seedCompany();
       await seedAgent(companyId, { runtimeConfig: { platformInference: true } });
       const snapshot = await createMissionUnitOfWork(db).root.capabilitySnapshot(companyId, null, new Date());
-      expect(snapshot.models).toEqual([expect.objectContaining({ adapterType: "claude_local", model: MODEL, spendingClass: "subscription" })]);
+      expect(snapshot.models).toEqual([expect.objectContaining({ adapterType: "claude_local", model: MODEL, spendingClass: "live_priced" })]);
     });
 
     it("finds that a run on Orqestra's key settles as priced metered usage, which contradicts that prediction", async () => {
@@ -135,19 +136,20 @@ const MODEL = "claude-sonnet-5-5";
       expect(observedBillingContradicts("live_priced", observed)).toBe(false);
     });
 
-    it("drops Orqestra's key from a mission hire, because the hire starts from an empty runtime config", async () => {
+    // The spike found the hire dropped the key; fixed in harshit-chouhan-04/Orqestra#15.
+    it("keeps Orqestra's key on a mission hire", async () => {
       const companyId = await seedCompany();
       const sourceAgentId = await seedAgent(companyId, { runtimeConfig: { platformInference: true } });
       const { mission } = await createMission(companyId);
       const hired = await createMissionUnitOfWork(db).root.hireMissionAgent({
         companyId, missionId: mission.id, roleKey: "writer", name: "Writer", title: "Writer", agentRole: "engineer",
         capabilities: "Writes copy", adapterType: "claude_local", model: MODEL, sourceAgentId,
-        expectedSpendingClass: "subscription" satisfies MissionSpendingClass, instructions: "Write the copy.",
+        expectedSpendingClass: "live_priced" satisfies MissionSpendingClass, instructions: "Write the copy.",
         settings: MISSION_SETTINGS_DEFAULTS, requestedByUserId: "local-board",
       });
       expect(hired).toMatchObject({ ok: true });
       const [agent] = await db.select({ runtimeConfig: agents.runtimeConfig }).from(agents).where(eq(agents.id, (hired as { agentId: string }).agentId));
-      expect((agent!.runtimeConfig as Record<string, unknown>).platformInference).toBeUndefined();
+      expect((agent!.runtimeConfig as Record<string, unknown>).platformInference).toBe(true);
     });
 
     it("can tell a settled run from one whose accounting is still pending", async () => {

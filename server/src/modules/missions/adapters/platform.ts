@@ -14,15 +14,20 @@ import {
   issueRelations,
   issues,
   creditLedgerEntries,
+  costEvents,
   missionNodes,
   missionRoles as missionRoleRows,
+  missionRunChecks,
   projects,
   type Db,
 } from "@paperclipai/db";
 import {
   isAgentUsingPlatformInference,
+  MISSION_NODE_ORIGIN_KIND,
+  MISSION_STEP_ORIGIN_KIND,
   MISSION_STRATEGIST_BUILT_IN_KEY,
   type MissionSettings,
+  type MissionSpendingClass,
   type MissionSettingsOverride,
   TEAM_HIRE_APPROVAL_TYPE,
 } from "@paperclipai/shared";
@@ -177,6 +182,53 @@ function bindPorts(db: Db, publications: ActivityPublication[] | undefined): Mis
     insertDraft: ({ now, ...values }) => store.insertDraft({ ...values, createdAt: now, updatedAt: now }),
     updateDraft: (companyId, userId, draftId, patch) => store.updateDraft(companyId, userId, draftId, patch),
     deleteDraft: (companyId, userId, draftId) => store.deleteDraft(companyId, userId, draftId),
+    async uncheckedRuns(mission, limit) {
+      // The mission's own tasks: the root, and the step and node tasks it created.
+      const missionTasks = db.select({ id: sql<string>`${issues.id}::text` }).from(issues).where(and(
+        eq(issues.companyId, mission.companyId),
+        or(eq(issues.id, mission.rootIssueId), and(eq(issues.originId, mission.id), inArray(issues.originKind, [MISSION_STEP_ORIGIN_KIND, MISSION_NODE_ORIGIN_KIND]))),
+      ));
+      const metered = sql`${costEvents.billingType} = 'metered_api'`;
+      const rows = await db.select({
+        runId: heartbeatRuns.id,
+        agentId: heartbeatRuns.agentId,
+        adapterType: agents.adapterType,
+        adapterConfig: agents.adapterConfig,
+        runtimeConfig: agents.runtimeConfig,
+        unpriced: sql<number>`count(${costEvents.id}) filter (where ${metered} and ${costEvents.costStatus} = 'unpriced')::int`,
+        priced: sql<number>`count(${costEvents.id}) filter (where ${metered} and ${costEvents.costStatus} <> 'unpriced')::int`,
+        subscription: sql<number>`count(${costEvents.id}) filter (where ${costEvents.billingType} like 'subscription%')::int`,
+      }).from(heartbeatRuns)
+        .innerJoin(agents, and(eq(agents.id, heartbeatRuns.agentId), eq(agents.companyId, heartbeatRuns.companyId)))
+        .leftJoin(costEvents, and(eq(costEvents.heartbeatRunId, heartbeatRuns.id), eq(costEvents.companyId, heartbeatRuns.companyId)))
+        .where(and(
+          eq(heartbeatRuns.companyId, mission.companyId),
+          // Settled: accounting wrote the run's cost, and no late receipt is still owed.
+          sql`${heartbeatRuns.costAccountedAt} is not null`,
+          sql`${heartbeatRuns.usageJson}->>'accountingLateReceiptPending' is distinct from 'true'`,
+          sql`coalesce(${heartbeatRuns.contextSnapshot}->>'issueId', ${heartbeatRuns.issueId}::text) in (${missionTasks})`,
+          sql`not exists (select 1 from ${missionRunChecks} where ${missionRunChecks.missionId} = ${mission.id} and ${missionRunChecks.runId} = ${heartbeatRuns.id})`,
+        ))
+        .groupBy(heartbeatRuns.id, agents.id)
+        .orderBy(heartbeatRuns.costAccountedAt, heartbeatRuns.id)
+        .limit(limit);
+      return rows.map((row) => ({
+        runId: row.runId,
+        agentId: row.agentId,
+        observed: { unpricedMeteredEvents: row.unpriced, pricedMeteredEvents: row.priced, subscriptionEvents: row.subscription },
+        agentSpendingClass: spendingClassOf(row.adapterType, (row.adapterConfig ?? {}) as Record<string, unknown>, row.runtimeConfig),
+      }));
+    },
+    recordRunChecks: (companyId, missionId, rows, now) => store.insertRunChecks(rows.map((row) => ({ ...row, companyId, missionId, checkedAt: now }))),
+    acceptRunChecks: (missionId, now) => store.acceptRunChecks(missionId, now),
+    acceptedBillingAgents: (missionId) => store.acceptedBillingAgents(missionId),
+    async openBillingMismatch(missionId) {
+      const row = await store.openBillingMismatch(missionId);
+      return row ? {
+        runId: row.runId, agentId: row.agentId, expectedClass: row.expectedClass as MissionSpendingClass | null,
+        observed: row.observed, contradicts: row.contradicts, acceptedAt: row.acceptedAt, checkedAt: row.checkedAt,
+      } : null;
+    },
     async missionDigestFacts(companyId, page) {
       const facts = new Map<string, MissionDigestFacts>();
       if (!page.length) return facts;

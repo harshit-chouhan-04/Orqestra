@@ -10,6 +10,7 @@ import type {
 } from "@paperclipai/shared";
 import type { TokenPricer } from "../domain/estimator.js";
 import type { ModelCandidate } from "../domain/model-resolver.js";
+import type { ObservedRunBilling } from "../domain/spending-class.js";
 import type { StrategistAgentFacts, StrategistBudgetFacts, StrategistProvisioningState } from "../domain/strategist-guards.js";
 import type { MissionListState, MissionSettings } from "@paperclipai/shared";
 
@@ -309,6 +310,26 @@ export interface MissionDigestFacts {
  * Everything the mission use cases need from the database and the rest of the
  * server. Bound either to the root database or to one transaction.
  */
+/** M5: a settled run on a mission task that the billing check has not read yet. */
+export interface UncheckedRun {
+  runId: string;
+  agentId: string;
+  observed: ObservedRunBilling;
+  /** The class the agent's current configuration predicts, for agents with no approved class (the Strategist). */
+  agentSpendingClass: MissionSpendingClass | null;
+}
+
+/** M5: a run the billing check read. */
+export interface MissionRunCheckRecord {
+  runId: string;
+  agentId: string;
+  expectedClass: MissionSpendingClass | null;
+  observed: ObservedRunBilling;
+  contradicts: boolean;
+  acceptedAt: Date | null;
+  checkedAt: Date;
+}
+
 export interface MissionPorts {
   // Mission rows.
   insertMission(values: NewMission): Promise<MissionRecord>;
@@ -368,6 +389,19 @@ export interface MissionPorts {
    * any task whose origin is in the tree, recursively.
    */
   missionSpend(mission: MissionSpendScope, strategistAgentId: string | null): Promise<PlanningSpend>;
+  /**
+   * M5 decision 1: settled runs (accounting done, no late receipt pending) on
+   * the mission's root, step and node tasks that no check has read, oldest first.
+   */
+  uncheckedRuns(mission: Pick<MissionRecord, "id" | "companyId" | "rootIssueId">, limit: number): Promise<UncheckedRun[]>;
+  /** M5: record runs as checked; a run already recorded is left as it is. */
+  recordRunChecks(companyId: string, missionId: string, rows: Array<Omit<MissionRunCheckRecord, "acceptedAt" | "checkedAt">>, now: Date): Promise<void>;
+  /** M5 decision 2: a person resumed; every open contradiction of the mission is accepted. */
+  acceptRunChecks(missionId: string, now: Date): Promise<void>;
+  /** M5: agents of the mission whose billing contradiction a person accepted. */
+  acceptedBillingAgents(missionId: string): Promise<string[]>;
+  /** M5: the newest contradiction no person accepted yet, or null. */
+  openBillingMismatch(missionId: string): Promise<MissionRunCheckRecord | null>;
   /** M4 decision 12: the files on a task, oldest first. */
   issueAttachments(companyId: string, issueId: string): Promise<MissionAttachmentContext[]>;
   /** M4: the project's lifetime hard stop amount, or null when it has none. */

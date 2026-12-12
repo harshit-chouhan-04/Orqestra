@@ -1,4 +1,5 @@
 import type {
+  MissionBillingMismatch,
   MissionExecutionView,
   MissionNodeView,
   MissionTeamRoleView,
@@ -210,6 +211,18 @@ export async function missionView(ports: MissionPorts, mission: MissionRecord): 
     rework: { max: settings.maxReworkRounds },
     revision: await revisionView(ports, mission, plan, mission.phase === "approved" ? launchPlan : null),
     inputsHeldUntil: mission.inputsHeldUntil?.toISOString() ?? null,
+    billingMismatch: await billingMismatchView(ports, mission),
+  };
+}
+
+/** M5: the contradiction that paused the mission, until a person resumes it. */
+async function billingMismatchView(ports: MissionPorts, mission: MissionRecord): Promise<MissionBillingMismatch | null> {
+  const check = await ports.openBillingMismatch(mission.id);
+  if (!check?.expectedClass) return null;
+  const role = (await ports.missionRoles(mission.id)).find((entry) => entry.agentId === check.agentId);
+  return {
+    runId: check.runId, agentId: check.agentId, roleKey: role?.roleKey ?? null, expectedClass: check.expectedClass,
+    observed: check.observed, checkedAt: check.checkedAt.toISOString(),
   };
 }
 

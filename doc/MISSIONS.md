@@ -124,6 +124,20 @@ The spending class is predicted again from the final configuration. A hire whose
 class differs from the approved estimate stops the mission as
 `role_spending_class_changed`. Tasks are created only once every role is ready.
 
+An agent on Orqestra's own key (`runtimeConfig.platformInference`) is
+`live_priced`: the platform proxy records and prices each call. A hire from such
+an agent keeps the key and copies no credential.
+
+**Billing check (M5).** After each run on a mission task settles (its accounting
+wrote the cost, and no late receipt is owed), the reconciler compares the run's
+cost events with the class the estimate approved for the agent's role. The
+Strategist has no approved class, so its current configuration's class stands
+in. Unpriced metered usage contradicts every class but `unpriced`; priced metered
+usage contradicts `subscription`. A contradiction pauses a running mission as
+`run_billing_unexpected` and logs `mission.run_billing_unexpected` with the run
+and the counts. Each run is checked once (`mission_run_checks`). Resume accepts
+the contradiction, so that agent's later runs no longer pause the mission.
+
 **Progress.** The reconciler reads the node tasks:
 - every task `done` → `completed`: a `report` document on the root task, and the
   root task `done`;

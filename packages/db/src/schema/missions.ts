@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import {
+  boolean,
   foreignKey,
   index,
   integer,
@@ -286,6 +287,39 @@ export const missionDrafts = pgTable(
       columns: [table.companyId, table.parentMissionId],
       foreignColumns: [missions.companyId, missions.id],
       name: "mission_drafts_parent_company_fk",
+    }),
+  }),
+);
+
+/**
+ * M5: one row per settled run of a mission that the billing check read. A
+ * run is checked once. A contradiction pauses the mission; resuming accepts
+ * it, and the agent's later runs no longer pause the mission.
+ */
+export const missionRunChecks = pgTable(
+  "mission_run_checks",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    companyId: uuid("company_id").notNull().references(() => companies.id),
+    missionId: uuid("mission_id").notNull(),
+    runId: uuid("run_id").notNull(),
+    agentId: uuid("agent_id").notNull(),
+    /** The class the estimate approved for the agent, or null when the mission has none for it. */
+    expectedClass: text("expected_class"),
+    /** Counts of the run's cost events: unpricedMeteredEvents, pricedMeteredEvents, subscriptionEvents. */
+    observed: jsonb("observed").$type<{ unpricedMeteredEvents: number; pricedMeteredEvents: number; subscriptionEvents: number }>().notNull(),
+    contradicts: boolean("contradicts").notNull(),
+    /** A person resumed the mission after this contradiction. */
+    acceptedAt: timestamp("accepted_at", { withTimezone: true }),
+    checkedAt: timestamp("checked_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => ({
+    runUq: uniqueIndex("mission_run_checks_run_uq").on(table.missionId, table.runId),
+    missionIdx: index("mission_run_checks_mission_idx").on(table.companyId, table.missionId, table.checkedAt),
+    missionCompanyFk: foreignKey({
+      columns: [table.companyId, table.missionId],
+      foreignColumns: [missions.companyId, missions.id],
+      name: "mission_run_checks_mission_company_fk",
     }),
   }),
 );

@@ -147,6 +147,7 @@ export const STOP_COPY: Record<MissionStopCode, string> = {
   rework_limit_reached: "A check still found problems after the work was redone. Review that step, then try again.",
   rework_used_downstream: "A check found a problem in work that later steps already used. Review those steps, then try again.",
   replan_limit: "Some steps started while your changes waited, and this request can't be revised again. Try again to update the plan once more.",
+  run_billing_unexpected: "Paused: some work was billed differently from the plan you approved. Check the AI account it used. Resume to accept the new billing and continue.",
 };
 
 /** What the Planner still needs before planning can start. */

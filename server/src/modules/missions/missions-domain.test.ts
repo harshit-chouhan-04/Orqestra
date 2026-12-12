@@ -609,6 +609,19 @@ describe("mission state machine", () => {
       expect(paused("executing", true)).toMatchObject({ to: "executing", effects: [{ kind: "wake_nodes" }] });
     });
 
+    it("pauses when a run's billing contradicts its approved class, and waits for a person (M5)", () => {
+      expect(decideMission(facts({ phase: "executing", execution: executing(), billingContradiction: true }), T0))
+        .toMatchObject({ to: "paused", code: "run_billing_unexpected", resumePhase: "executing" });
+      expect(decideMission(facts({ phase: "planning", hasBrief: true, step: step({ name: "plan", runActive: false, settledAt: T0 }),
+        stepAttempts: 1, billingContradiction: true }), T0))
+        .toMatchObject({ to: "paused", code: "run_billing_unexpected", resumePhase: "planning" });
+      // A credits pause comes first: out of credits, nothing runs anyway.
+      expect(decideMission(facts({ phase: "executing", execution: executing(), credits: { refused: true, available: false }, billingContradiction: true }), T0))
+        .toMatchObject({ code: "credits_exhausted" });
+      expect(decideMission(facts({ phase: "paused", stopCode: "run_billing_unexpected", resumePhase: "executing", execution: executing() }), T0))
+        .toMatchObject({ to: "paused", effects: [] });
+    });
+
     describe("revisions (M3)", () => {
       const launched = (overrides: Partial<MissionFacts> = {}) => facts({ hasBrief: true, execution: executing(), ...overrides });
 

@@ -122,6 +122,8 @@ export const MISSION_STOP_CODES = [
   "replan_limit",
   // M4: an attached mission spent its own execution budget; the shared project's stop still has room.
   "mission_budget_reached",
+  // M5: a run was billed in a way its approved spending class did not predict.
+  "run_billing_unexpected",
 ] as const;
 export type MissionStopCode = (typeof MISSION_STOP_CODES)[number];
 
@@ -738,6 +740,19 @@ export interface MissionView extends MissionSummary {
   revision: MissionRevisionView | null;
   /** M4: planning waits for files until this time (ISO), or null. */
   inputsHeldUntil: string | null;
+  /** M5: the run whose billing paused the mission, while a person has not resumed it. */
+  billingMismatch: MissionBillingMismatch | null;
+}
+
+/** M5: what a run's cost events showed, against the class its estimate approved. */
+export interface MissionBillingMismatch {
+  runId: string;
+  agentId: string;
+  /** The mission role the agent fills, or null for the Strategist. */
+  roleKey: string | null;
+  expectedClass: MissionSpendingClass;
+  observed: { unpricedMeteredEvents: number; pricedMeteredEvents: number; subscriptionEvents: number };
+  checkedAt: string;
 }
 
 export interface MissionContext {

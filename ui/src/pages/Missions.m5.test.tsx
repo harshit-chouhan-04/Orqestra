@@ -1,0 +1,53 @@
+// @vitest-environment jsdom
+
+import type { ReactNode } from "react";
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { MissionView } from "@paperclipai/shared";
+
+vi.mock("../api/missions", () => ({ missionsApi: {} }));
+vi.mock("../api/projects", () => ({ projectsApi: {} }));
+vi.mock("../context/ToastContext", () => ({ useToastActions: () => ({ pushToast: vi.fn() }) }));
+vi.mock("@/lib/router", () => ({
+  Link: ({ to, children }: { to: string; children?: ReactNode }) => <a href={to}>{children}</a>,
+  useParams: () => ({}),
+}));
+
+import { BillingMismatchLine } from "./Missions";
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+let root: Root | null = null;
+let container: HTMLDivElement | null = null;
+afterEach(() => {
+  act(() => root?.unmount());
+  container?.remove();
+  root = null;
+});
+
+function mount(element: ReactNode) {
+  container = document.createElement("div");
+  document.body.appendChild(container);
+  root = createRoot(container);
+  act(() => root!.render(element));
+  return container;
+}
+
+describe("Missions page, billing check (M5)", () => {
+  const mismatch = (roleKey: string | null, observed: Partial<NonNullable<MissionView["billingMismatch"]>["observed"]>) => ({
+    runId: "0f1e2d3c-aaaa-bbbb-cccc-000000000000", agentId: "a1", roleKey, expectedClass: "subscription" as const,
+    observed: { unpricedMeteredEvents: 0, pricedMeteredEvents: 0, subscriptionEvents: 0, ...observed }, checkedAt: "2026-12-12T00:00:00.000Z",
+  });
+
+  it("names the role, the approved class and what the run recorded", () => {
+    const line = mount(<BillingMismatchLine mismatch={mismatch("dev", { pricedMeteredEvents: 2 })} />);
+    expect(line.textContent).toBe("Role dev was approved as subscription, cost not known, but run 0f1e2d3c recorded priced API usage.");
+  });
+
+  it("names the Strategist when no role owns the run", () => {
+    const line = mount(<BillingMismatchLine mismatch={mismatch(null, { unpricedMeteredEvents: 1 })} />);
+    expect(line.textContent).toContain("The Strategist was approved as");
+    expect(line.textContent).toContain("recorded unpriced API usage");
+  });
+});

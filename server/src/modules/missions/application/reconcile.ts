@@ -12,17 +12,45 @@ import {
 } from "@paperclipai/shared";
 import { blockingAmbiguities } from "../domain/brief-rules.js";
 import { decideMission, type MissionDecision, type MissionFacts } from "../domain/state-machine.js";
+import { observedBillingContradicts } from "../domain/spending-class.js";
 import { stepIssueDescription, stepIssueTitle } from "../domain/step-instructions.js";
 import { nodeBlockerKeys, nodeIssueDescription, nodeIssueTitle, renderMissionReport } from "../domain/execution.js";
 import { strategistRequirements } from "../domain/strategist-guards.js";
 import { resolveMissionSettings } from "../domain/settings.js";
-import type { MissionPatch, MissionPorts, MissionRecord, MissionUnitOfWork, StrategistSnapshot } from "./ports.js";
+import type { MissionPatch, MissionPorts, MissionRecord, MissionRunCheckRecord, MissionUnitOfWork, StrategistSnapshot } from "./ports.js";
 import { parseOverride } from "./settings.js";
 import { advanceStaffing, approvedPlan } from "./staffing.js";
 
 /** Slack beyond the per-run timeout before a step with no live run counts as settled. */
 const STEP_DEADLINE_SLACK_MS = 15 * 60_000;
 const STOP_PHASES: MissionPhase[] = ["blocked", "paused", "cancelled", "failed"];
+/** Phases a billing contradiction pauses (M5 decision 2): the ones where mission runs happen. */
+const BILLING_CHECKED_PHASES: MissionPhase[] = ["awaiting_strategist", "understanding", "planning", "executing", "replanning"];
+/** Settled runs one pass reads; the rest wait for the next pass. */
+const RUN_CHECKS_PER_PASS = 100;
+
+type RunCheck = Omit<MissionRunCheckRecord, "acceptedAt" | "checkedAt">;
+
+/**
+ * M5 decision 1: compares each settled run with the class its estimate
+ * approved for the agent's role. The Strategist has no approved class; its
+ * current configuration's class stands in. An agent whose contradiction a
+ * person accepted no longer contradicts.
+ */
+async function runBillingChecks(ports: MissionPorts, mission: MissionRecord): Promise<RunCheck[]> {
+  if (!BILLING_CHECKED_PHASES.includes(mission.phase as MissionPhase)) return [];
+  const runs = await ports.uncheckedRuns(mission, RUN_CHECKS_PER_PASS);
+  if (!runs.length) return [];
+  const [roles, accepted] = await Promise.all([ports.missionRoles(mission.id), ports.acceptedBillingAgents(mission.id)]);
+  const expectedByAgent = new Map(roles.flatMap((role) => role.agentId && role.expectedSpendingClass ? [[role.agentId, role.expectedSpendingClass] as const] : []));
+  const acceptedAgents = new Set(accepted);
+  return runs.map((run) => {
+    const expectedClass = expectedByAgent.get(run.agentId)
+      ?? (run.agentId === mission.strategistAgentId ? run.agentSpendingClass : null);
+    const contradicts = expectedClass !== null && !acceptedAgents.has(run.agentId) && observedBillingContradicts(expectedClass, run.observed);
+    return { runId: run.runId, agentId: run.agentId, expectedClass, observed: run.observed, contradicts };
+  });
+}
 
 export function missionSettingsOf(mission: Pick<MissionRecord, "settingsSnapshot">): MissionSettings {
   return resolveMissionSettings(parseOverride(mission.settingsSnapshot), null).effective;
@@ -130,6 +158,8 @@ async function gatherFacts(ports: MissionPorts, mission: MissionRecord, settings
     .map((node) => node.issueId) : [])].filter((id): id is string => typeof id === "string");
   const credits = await ports.creditsFacts(mission.companyId, creditIssueIds, mission.phaseEnteredAt);
 
+  const runChecks = await runBillingChecks(ports, mission);
+
   const capCheck = (mission.estimate as { capCheck?: { withinCap?: boolean } | null } | null)?.capCheck;
   const facts: MissionFacts = {
     phase: mission.phase as MissionPhase,
@@ -138,6 +168,7 @@ async function gatherFacts(ports: MissionPorts, mission: MissionRecord, settings
     resumePhase: (mission.resumePhase as MissionFacts["resumePhase"]) ?? null,
     inputsHeldUntil: mission.inputsHeldUntil,
     credits,
+    billingContradiction: runChecks.some((check) => check.contradicts),
     hasBrief: brief !== null,
     blockingAmbiguities: brief ? blockingAmbiguities(brief).length : 0,
     clarificationRounds: mission.clarificationRounds,
@@ -161,7 +192,7 @@ async function gatherFacts(ports: MissionPorts, mission: MissionRecord, settings
     interaction,
     execution,
   };
-  return { facts, brief, briefProposalId: briefProposal?.id ?? null, observedSettledAt };
+  return { facts, brief, briefProposalId: briefProposal?.id ?? null, observedSettledAt, runChecks };
 }
 
 function patchFor(mission: MissionRecord, decision: MissionDecision, requirements: MissionRequirementCode[], strategistAgentId: string | null, now: Date): MissionPatch {
@@ -230,7 +261,7 @@ export async function reconcileMission(uow: MissionUnitOfWork, missionId: string
   const { snapshot, requirements } = mission.launchedAt
     ? { snapshot: { agent: null } as Pick<StrategistSnapshot, "agent">, requirements: [] as MissionRequirementCode[] }
     : await strategistState(ports, mission, settings);
-  const { facts, brief, briefProposalId, observedSettledAt } = await gatherFacts(ports, mission, settings, requirements, now);
+  const { facts, brief, briefProposalId, observedSettledAt, runChecks } = await gatherFacts(ports, mission, settings, requirements, now);
   const decision = decideMission(facts, now);
 
   let createdNodes: string[] = [];
@@ -272,6 +303,19 @@ export async function reconcileMission(uow: MissionUnitOfWork, missionId: string
     const start = decision.effects.find((effect) => effect.kind === "start_step");
     if (start?.step === "plan" || start?.step === "replan") {
       patch.capabilitySnapshot = await tx.capabilitySnapshot(locked.companyId, locked.strategistAgentId ?? snapshot.agent?.id ?? null, now) as unknown as Record<string, unknown>;
+    }
+    // M5 decision 4: each settled run is checked once, under the same lock as the pause it may cause.
+    await tx.recordRunChecks(locked.companyId, locked.id, runChecks, now);
+    const mismatch = decision.code === "run_billing_unexpected" ? runChecks.find((check) => check.contradicts) : undefined;
+    if (mismatch) {
+      await tx.logActivity({
+        companyId: locked.companyId,
+        actor: { type: "system", id: "missions" },
+        action: "mission.run_billing_unexpected",
+        entity: { type: "mission", id: locked.id },
+        issueId: locked.rootIssueId,
+        details: { runId: mismatch.runId, agentId: mismatch.agentId, expectedClass: mismatch.expectedClass, observed: mismatch.observed },
+      });
     }
     const changed = (Object.keys(patch) as Array<keyof MissionPatch>)
       .some((key) => !sameValue(patch[key], (locked as unknown as Record<string, unknown>)[key]));

@@ -113,6 +113,7 @@ const STOP_COPY: Record<MissionStopCode, string> = {
   rework_limit_reached: "A verifier still did not accept the work after the allowed rework rounds. Review its task, then retry.",
   rework_used_downstream: "A verifier rejected work that later tasks already used. Review those tasks, then retry.",
   replan_limit: "Tasks started while a revision waited, and the mission used its plan revisions. Retry to revise the plan once more.",
+  run_billing_unexpected: "A run was billed differently from the class the approved estimate predicted. Check the agent's credentials, then resume to accept its billing.",
 };
 
 const ROLE_STATUS_LABEL: Record<MissionRoleStaffingStatus, string> = {
@@ -277,6 +278,21 @@ export function Missions() {
         </>
       )}
     </div>
+  );
+}
+
+/** M5: which agent's run paused the mission, and how its billing differed from the estimate. */
+export function BillingMismatchLine({ mismatch }: { mismatch: NonNullable<MissionView["billingMismatch"]> }) {
+  const billed = [
+    mismatch.observed.pricedMeteredEvents ? "priced API usage" : null,
+    mismatch.observed.unpricedMeteredEvents ? "unpriced API usage" : null,
+    mismatch.observed.subscriptionEvents ? "subscription usage" : null,
+  ].filter(Boolean).join(" and ");
+  return (
+    <p className="text-sm text-muted-foreground">
+      {mismatch.roleKey ? `Role ${mismatch.roleKey}` : "The Strategist"} was approved as {SPENDING_CLASS_LABEL[mismatch.expectedClass]}, but
+      {" "}run <span className="font-mono">{mismatch.runId.slice(0, 8)}</span> recorded {billed || "no usage"}.
+    </p>
   );
 }
 
@@ -689,6 +705,7 @@ export function MissionDetail() {
       {mission.stop ? (
         <Section title="Why it stopped">
           <p className="text-sm">{STOP_COPY[mission.stop.code] ?? mission.stop.code}</p>
+          {mission.billingMismatch ? <BillingMismatchLine mismatch={mission.billingMismatch} /> : null}
         </Section>
       ) : null}
 
