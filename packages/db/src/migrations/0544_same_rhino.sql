@@ -1,0 +1,1 @@
+ALTER TABLE "mission_roles" ADD COLUMN "skills" jsonb DEFAULT '[]'::jsonb NOT NULL;

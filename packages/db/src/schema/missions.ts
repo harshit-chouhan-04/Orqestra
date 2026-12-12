@@ -212,6 +212,8 @@ export const missionRoles = pgTable(
     agentBillingFingerprint: text("agent_billing_fingerprint"),
     /** M6 decision 2: the agent's configuration revision at that time; Undo rolls back to it. */
     agentConfigRevisionId: uuid("agent_config_revision_id"),
+    /** M6 decision 4: catalog skill ids the mission added to its hire; a role change removes only these. */
+    skills: jsonb("skills").$type<string[]>().notNull().default([]),
     failureCode: text("failure_code"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),

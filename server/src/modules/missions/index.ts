@@ -4,6 +4,7 @@ import type { createDeliveryWorkCoordinator } from "../../services/delivery-work
 import { createMissionUnitOfWork } from "./adapters/platform.js";
 import { registerMissionWork } from "./adapters/worker.js";
 import { cancelMission, inputsReady, requestChanges, resumeMission, retryMission, undoAgentChange } from "./application/commands.js";
+import { changeRole, roleChangeOptions, type ChangeRoleInput } from "./application/role-change.js";
 import { createMission } from "./application/create-mission.js";
 import { deleteDraft, listDrafts, saveDraft } from "./application/drafts.js";
 import { launchMission } from "./application/launch.js";
@@ -67,6 +68,12 @@ export function createMissions(db: Db) {
     },
     async resume(input: { companyId: string; missionId: string; expectedPhaseVersion: number; userId: string | null; planningBudgetCents?: number; executionBudgetCents?: number; canManageBudgets: boolean }) {
       return missionView(uow.root, await resumeMission(uow, { ...input, now: now() }));
+    },
+    /** M6 decision 3: what a role can change to, from a fresh capability snapshot. */
+    roleOptions: (companyId: string, missionId: string, roleKey: string) => roleChangeOptions(uow.root, companyId, missionId, roleKey, now()),
+    /** M6 decisions 3-4: moves a hired role to another model candidate, and sets its mission skills. */
+    async changeRole(input: Omit<ChangeRoleInput, "now">) {
+      return missionView(uow.root, await changeRole(uow, { ...input, now: now() }));
     },
     /** M6 decision 2: puts back the agent of a role whose edit paused the mission. */
     async undoAgentChange(input: { companyId: string; missionId: string; expectedPhaseVersion: number; roleKey: string; userId: string | null }) {

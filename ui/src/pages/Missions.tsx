@@ -673,10 +673,12 @@ function RoundsSection({ mission }: { mission: MissionView }) {
 }
 
 function TeamSection({ mission }: { mission: MissionView }) {
+  const [changing, setChanging] = useState<string | null>(null);
   return (
     <ul className="space-y-1 text-sm">
       {mission.team.map((role) => (
-        <li key={role.roleKey} className="flex items-center justify-between gap-3">
+        <li key={role.roleKey} className="space-y-2">
+        <div className="flex items-center justify-between gap-3">
           <span className="truncate">
             {role.title}
             {role.agentId ? (
@@ -688,10 +690,92 @@ function TeamSection({ mission }: { mission: MissionView }) {
             {role.status === "awaiting_approval" && role.hireApprovalId ? (
               <Link to={`/approvals/${role.hireApprovalId}`} className="underline underline-offset-4">Review the hire</Link>
             ) : <span>{ROLE_STATUS_LABEL[role.status]}</span>}
+            {role.canChange && changing !== role.roleKey ? (
+              <Button size="sm" variant="ghost" onClick={() => setChanging(role.roleKey)}>Change</Button>
+            ) : null}
           </span>
+        </div>
+        {changing === role.roleKey ? (
+          <RoleChangeForm mission={mission} roleKey={role.roleKey} onDone={() => setChanging(null)} />
+        ) : null}
         </li>
       ))}
     </ul>
+  );
+}
+
+const candidateKey = (model: { adapterType: string; model: string; connection: { connectionId: string } | null }) =>
+  `${model.adapterType}|${model.model}|${model.connection?.connectionId ?? ""}`;
+
+/** M6 decision 3: move a hired role to another model of its harness, and pick the catalog skills the mission adds. */
+export function RoleChangeForm({ mission, roleKey, onDone }: { mission: Pick<MissionView, "companyId" | "id" | "phaseVersion">; roleKey: string; onDone: () => void }) {
+  const queryClient = useQueryClient();
+  const { pushToast } = useToastActions();
+  const options = useQuery({
+    queryKey: queryKeys.missions.roleOptions(mission.companyId, mission.id, roleKey),
+    queryFn: () => missionsApi.roleOptions(mission.companyId, mission.id, roleKey),
+  });
+  const [picked, setPicked] = useState<string | null>(null);
+  const [skills, setSkills] = useState<string[] | null>(null);
+  const change = useMutation({
+    mutationFn: () => {
+      const data = options.data!;
+      const model = data.models.find((entry) => candidateKey(entry) === picked)
+        ?? data.models.find((entry) => entry.adapterType === data.current.adapterType && entry.model === data.current.model)!;
+      return missionsApi.changeRole(mission.companyId, mission.id, roleKey, {
+        expectedPhaseVersion: mission.phaseVersion, adapterType: model.adapterType, model: model.model,
+        connectionId: model.connection?.connectionId ?? null, skills: skills ?? data.current.skills,
+      });
+    },
+    onSuccess: (next) => {
+      queryClient.setQueryData(queryKeys.missions.detail(mission.companyId, mission.id), next);
+      queryClient.invalidateQueries({ queryKey: queryKeys.missions.list(mission.companyId) });
+      onDone();
+    },
+    onError: (error) => pushToast({ title: "The role was not changed", body: errorMessage(error), tone: "error" }),
+  });
+  if (options.isLoading) return <p className="text-xs text-muted-foreground">Loading the models…</p>;
+  if (options.error || !options.data) return <p className="text-xs text-destructive">{errorMessage(options.error)}</p>;
+  const data = options.data;
+  if (!data.canChange) return <p className="text-xs text-muted-foreground">{data.reason}</p>;
+  const sameHarness = data.models.filter((model) => model.adapterType === data.current.adapterType);
+  const current = sameHarness.find((model) => model.model === data.current.model);
+  const value = picked ?? (current ? candidateKey(current) : "");
+  const chosenSkills = skills ?? data.current.skills;
+  return (
+    <div className="space-y-3 rounded-md border border-border p-3">
+      <label className="block space-y-1 text-xs">
+        <span className="text-muted-foreground">Model</span>
+        <Select value={value} onValueChange={setPicked}>
+          <SelectTrigger aria-label="Model"><SelectValue placeholder="Pick a model" /></SelectTrigger>
+          <SelectContent>
+            {sameHarness.map((model) => (
+              <SelectItem key={candidateKey(model)} value={candidateKey(model)}>
+                {model.model}{model.connection ? ` · ${model.connection.name}` : ""} · {SPENDING_CLASS_LABEL[model.spendingClass]}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </label>
+      {data.catalogSkills.length ? (
+        <fieldset className="space-y-1 text-xs">
+          <legend className="text-muted-foreground">Skills the mission adds</legend>
+          {data.catalogSkills.map((skill) => (
+            <label key={skill.id} className="flex items-center gap-2">
+              <Checkbox
+                checked={chosenSkills.includes(skill.id)}
+                onCheckedChange={(checked) => setSkills(checked ? [...chosenSkills, skill.id] : chosenSkills.filter((id) => id !== skill.id))}
+              />
+              <span>{skill.name}</span>
+            </label>
+          ))}
+        </fieldset>
+      ) : null}
+      <div className="flex justify-end gap-2">
+        <Button size="sm" variant="ghost" onClick={onDone} disabled={change.isPending}>Cancel</Button>
+        <Button size="sm" onClick={() => change.mutate()} disabled={change.isPending || !value}>Change the role</Button>
+      </div>
+    </div>
   );
 }
 

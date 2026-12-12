@@ -3795,6 +3795,13 @@
       "when": 1797079662661,
       "tag": "0543_square_harpoon",
       "breakpoints": true
+    },
+    {
+      "idx": 544,
+      "version": "7",
+      "when": 1797080903857,
+      "tag": "0544_same_rhino",
+      "breakpoints": true
     }
   ]
 }

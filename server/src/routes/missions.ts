@@ -9,6 +9,7 @@ import {
   missionPlanProposalSchema,
   resumeMissionSchema,
   undoMissionAgentChangeSchema,
+  changeMissionRoleSchema,
   missionChangeRequestSchema,
   missionListQuerySchema,
   saveMissionDraftSchema,
@@ -224,6 +225,28 @@ export function missionRoutes(db: Db, storage?: Pick<StorageService, "getObject"
       expectedPhaseVersion: req.body.expectedPhaseVersion,
       planningBudgetCents: req.body.planningBudgetCents,
       executionBudgetCents: req.body.executionBudgetCents,
+      userId: boardUserId(req),
+      canManageBudgets: canManageBudgets(req),
+    }));
+  }));
+
+  // M6 decision 3: what a role can change to, and the change.
+  router.get("/companies/:companyId/missions/:missionId/roles/:roleKey/options", handle(async (req, res) => {
+    const companyId = await boardScope(req);
+    res.json(await missions.roleOptions(companyId, req.params.missionId as string, req.params.roleKey as string));
+  }));
+
+  router.post("/companies/:companyId/missions/:missionId/roles/:roleKey/change", validate(changeMissionRoleSchema), handle(async (req, res) => {
+    const companyId = await boardScope(req, { write: true });
+    res.json(await missions.changeRole({
+      companyId,
+      missionId: req.params.missionId as string,
+      roleKey: req.params.roleKey as string,
+      expectedPhaseVersion: req.body.expectedPhaseVersion,
+      adapterType: req.body.adapterType,
+      model: req.body.model,
+      connectionId: req.body.connectionId,
+      skills: req.body.skills,
       userId: boardUserId(req),
       canManageBudgets: canManageBudgets(req),
     }));

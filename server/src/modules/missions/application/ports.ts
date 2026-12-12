@@ -100,12 +100,14 @@ export interface MissionRoleRecord {
   agentBillingFingerprint: string | null;
   /** M6 decision 2: the agent's configuration revision then. */
   agentConfigRevisionId: string | null;
+  /** M6 decision 4: catalog skill ids the mission added to its hire. */
+  skills: string[];
   failureCode: string | null;
   updatedAt: Date;
 }
 
 export type MissionRolePatch = Partial<Pick<MissionRoleRecord, "status" | "agentId" | "hireApprovalId" | "failureCode"
-  | "expectedSpendingClass" | "agentBillingFingerprint" | "agentConfigRevisionId">>;
+  | "expectedSpendingClass" | "agentBillingFingerprint" | "agentConfigRevisionId" | "skills">>;
 
 /** M6 decision 1: an agent's billing now, and its newest configuration revision. */
 export interface AgentBillingNow {
@@ -175,6 +177,23 @@ export interface MissionHireInput {
 export type MissionHireResult =
   | { ok: true; agentId: string; approvalId: string | null; pending: boolean }
   | { ok: false; code: "role_model_unset" | "role_spending_class_changed" | "role_hire_failed"; detail: string };
+
+/** M6 decisions 3-4: move a hired agent to another model candidate, and set the skills the mission manages. */
+export interface MissionAgentChangeInput {
+  companyId: string;
+  agentId: string;
+  adapterType: string;
+  model: string;
+  connection: ModelConnection | null;
+  sourceAgentId: string | null;
+  expectedSpendingClass: MissionSpendingClass;
+  addSkills: readonly string[];
+  removeSkills: readonly string[];
+}
+
+export type MissionAgentChangeResult =
+  | { ok: true }
+  | { ok: false; code: "mission_role_agent_unavailable" | "mission_role_adapter_change" | "mission_model_unavailable" | "mission_role_change_class"; detail: string };
 
 export type NewMission = Pick<MissionRecord, "id" | "companyId" | "goalId" | "projectId" | "projectMode" | "rootIssueId" | "title"
   | "prompt" | "constraints" | "strategistAgentId" | "strategistApprovalId" | "planningBudgetCents" | "executionBudgetCapCents"
@@ -519,6 +538,10 @@ export interface MissionPorts {
   findMissionAgent(companyId: string, missionId: string, roleKey: string): Promise<{ id: string; status: string; approvalId: string | null } | null>;
   /** Hires one role's agent; when the company requires approval it is left pending, with no approval yet. */
   hireMissionAgent(input: MissionHireInput): Promise<MissionHireResult>;
+  /** M6 decision 3: an agent lifecycle command, so it runs on the root connection. */
+  changeMissionAgent(input: MissionAgentChangeInput): Promise<MissionAgentChangeResult>;
+  /** M6 decision 3: whether the agent has a queued or running run. */
+  agentHasLiveRun(companyId: string, agentId: string): Promise<boolean>;
   /** M4: the open `hire_agents` approval of this mission, with the agents it lists. */
   openTeamHireApproval(companyId: string, missionId: string): Promise<{ id: string; agentIds: string[] } | null>;
   /** M4: one `hire_agents` approval for these pending agents of the mission. */

@@ -1,9 +1,11 @@
+import { randomUUID } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { and, eq, sql } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { activityLog, agents, createDb, missionRoles, type Db } from "@paperclipai/db";
+import { activityLog, agents, createDb, heartbeatRuns, missionRoles, missions, type Db } from "@paperclipai/db";
+import { readPaperclipSkillSyncPreference, writePaperclipSkillSyncPreference } from "@paperclipai/adapter-utils/server-utils";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { MODEL, missionFixtures } from "./helpers/missions-fixtures.js";
 import { instanceSettingsService } from "../services/instance-settings.js";
@@ -135,4 +137,97 @@ const support = await getEmbeddedPostgresTestSupport();
         expectedPhaseVersion: paused.phaseVersion, roleKey: "lead", userId: "local-board" })).rejects.toMatchObject({ code: "mission_agent_change_not_undoable" });
     });
   });
+
+  describe("changing a role from the mission (M6 slice 3)", () => {
+    const OPUS = "claude-opus-5-5";
+    const HAIKU = "claude-haiku-5-5";
+    const TASK_PLANNING = "paperclipai:bundled:paperclip-operations:task-planning";
+    /** A running mission, and two more agents whose models the snapshot offers: one on a subscription, one on Orqestra's key. */
+    async function withCandidates() {
+      const m = await executing();
+      await db.insert(agents).values([
+        { id: randomUUID(), companyId: m.companyId, name: "Opus", role: "general", status: "idle", lifecycleState: "ready", adapterType: "claude_local", adapterConfig: { model: OPUS } },
+        { id: randomUUID(), companyId: m.companyId, name: "Keyed", role: "general", status: "idle", lifecycleState: "ready", adapterType: "claude_local",
+          adapterConfig: { model: HAIKU }, runtimeConfig: { platformInference: true } },
+      ]);
+      return m;
+    }
+    const change = (m: Awaited<ReturnType<typeof executing>>, phaseVersion: number, model: string, extra: Record<string, unknown> = {}) =>
+      m.missionsModule.changeRole({ companyId: m.companyId, missionId: m.mission.id, roleKey: "dev", expectedPhaseVersion: phaseVersion,
+        adapterType: "claude_local", model, connectionId: null, skills: [], userId: "local-board", canManageBudgets: true, ...extra } as never);
+    const desired = async (agentId: string) => {
+      const [agent] = await db.select({ adapterConfig: agents.adapterConfig }).from(agents).where(eq(agents.id, agentId));
+      return readPaperclipSkillSyncPreference((agent!.adapterConfig ?? {}) as Record<string, unknown>).desiredSkills;
+    };
+
+    it("lists the models and catalog skills a hired role can change to, and refuses a reused role", async () => {
+      const m = await withCandidates();
+      const options = await m.missionsModule.roleOptions(m.companyId, m.mission.id, "dev");
+      expect(options).toMatchObject({ roleKey: "dev", canChange: true, current: { model: MODEL, skills: [] } });
+      expect(options.models.map((model) => model.model)).toEqual(expect.arrayContaining([MODEL, OPUS, HAIKU]));
+      expect(options.catalogSkills.map((skill) => skill.id)).toContain(TASK_PLANNING);
+      const lead = await m.missionsModule.roleOptions(m.companyId, m.mission.id, "lead");
+      expect(lead).toMatchObject({ canChange: false, reason: "This agent was not hired by the mission; change it on its own page" });
+      expect((await view(m)).team.map((role) => [role.roleKey, role.canChange])).toEqual(expect.arrayContaining([["lead", false], ["dev", true]]));
+      await expect(m.missionsModule.changeRole({ companyId: m.companyId, missionId: m.mission.id, roleKey: "lead", expectedPhaseVersion: m.mission.phaseVersion,
+        adapterType: "claude_local", model: OPUS, connectionId: null, skills: [], userId: "local-board", canManageBudgets: true }))
+        .rejects.toMatchObject({ code: "mission_role_not_changeable" });
+    });
+
+    it("moves a role to another model in the same class, and the mission keeps working", async () => {
+      const m = await withCandidates();
+      const changed = await change(m, m.mission.phaseVersion, OPUS);
+      expect(changed.phase).toBe("executing");
+      const [agent] = await db.select({ adapterConfig: agents.adapterConfig }).from(agents).where(eq(agents.id, m.agentOf("dev")));
+      expect(agent!.adapterConfig).toMatchObject({ model: OPUS });
+      await m.missionsModule.reconcile(m.mission.id);
+      const after = await view(m);
+      expect(after.phase).toBe("executing");
+      expect(after.plan?.roles.find((role) => role.roleKey === "dev")?.resolvedModel).toMatchObject({ model: OPUS, spendingClass: "subscription" });
+      const logged = await db.select().from(activityLog).where(and(eq(activityLog.entityId, m.mission.id), eq(activityLog.action, "mission.role_changed")));
+      expect(logged[0]!.details).toMatchObject({ roleKey: "dev", model: OPUS, spendingClass: "subscription" });
+    });
+
+    it("needs budget permission to move a role to a model billed per use, and takes the key with it", async () => {
+      const m = await withCandidates();
+      const options = await m.missionsModule.roleOptions(m.companyId, m.mission.id, "dev");
+      const keyed = options.models.find((model) => model.model === HAIKU)!;
+      expect(keyed.spendingClass).not.toBe("subscription");
+      await expect(change(m, m.mission.phaseVersion, HAIKU, { canManageBudgets: false })).rejects.toMatchObject({ code: "mission_budget_permission" });
+      await change(m, m.mission.phaseVersion, HAIKU);
+      const [agent] = await db.select({ runtimeConfig: agents.runtimeConfig }).from(agents).where(eq(agents.id, m.agentOf("dev")));
+      expect(agent!.runtimeConfig).toMatchObject({ platformInference: true });
+      const [dev] = await db.select().from(missionRoles).where(and(eq(missionRoles.missionId, m.mission.id), eq(missionRoles.roleKey, "dev")));
+      expect(dev!.expectedSpendingClass).toBe(keyed.spendingClass);
+      await m.missionsModule.reconcile(m.mission.id);
+      expect((await view(m)).phase).toBe("executing");
+    });
+
+    it("adds catalog skills, and removes only the ones the mission added", async () => {
+      const m = await withCandidates();
+      const own = "company/own-skill";
+      const [agent] = await db.select({ adapterConfig: agents.adapterConfig }).from(agents).where(eq(agents.id, m.agentOf("dev")));
+      await db.update(agents).set({ adapterConfig: writePaperclipSkillSyncPreference((agent!.adapterConfig ?? {}) as Record<string, unknown>, [{ key: own, versionId: null }]) })
+        .where(eq(agents.id, m.agentOf("dev")));
+      const first = await change(m, m.mission.phaseVersion, MODEL, { skills: [TASK_PLANNING] });
+      expect(await desired(m.agentOf("dev"))).toEqual(expect.arrayContaining([own, "paperclipai/bundled/paperclip-operations/task-planning"]));
+      expect((await view(m)).team.find((role) => role.roleKey === "dev")?.skills).toEqual([TASK_PLANNING]);
+      await change(m, first.phaseVersion, MODEL, { skills: [] });
+      expect(await desired(m.agentOf("dev"))).toEqual([own]);
+      await expect(change(m, (await view(m)).phaseVersion, MODEL, { skills: ["made-up"] })).rejects.toMatchObject({ code: "mission_skill_unknown" });
+    });
+
+    it("waits for the agent's run to end", async () => {
+      const m = await withCandidates();
+      await db.insert(heartbeatRuns).values({ companyId: m.companyId, agentId: m.agentOf("dev"), status: "running", invocationSource: "assignment" } as never);
+      await expect(change(m, m.mission.phaseVersion, OPUS)).rejects.toMatchObject({ code: "mission_role_agent_running" });
+    });
+
+    it("refuses a change whose rest of the work would not fit the execution budget", async () => {
+      const m = await withCandidates();
+      await db.update(missions).set({ executionBudgetCents: 1 }).where(eq(missions.id, m.mission.id));
+      await expect(change(m, m.mission.phaseVersion, HAIKU)).rejects.toMatchObject({ code: "mission_budget_raise_needed" });
+    });
+  });
 });
+

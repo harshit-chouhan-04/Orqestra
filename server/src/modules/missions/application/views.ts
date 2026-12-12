@@ -28,6 +28,7 @@ import { appliedRevisionId, approvedPlan, type ApprovedPlan } from "./staffing.j
 import type { RunningEstimate } from "./proposals.js";
 import { diffPlans } from "../domain/revision.js";
 import { agentChangesOf, readRoleAgents } from "./agent-changes.js";
+import { roleChangeBlocker } from "./role-change.js";
 import { canRequestChanges } from "../domain/state-machine.js";
 
 export function missionSummary(mission: MissionRecord, digest: MissionDigest): MissionSummary {
@@ -305,6 +306,8 @@ async function executionView(
       hireApprovalId: role.hireApprovalId,
       spendingClass: role.expectedSpendingClass ?? planRoles.find((entry) => entry.roleKey === role.roleKey)?.resolvedModel?.spendingClass ?? null,
       failureCode: role.failureCode as MissionTeamRoleView["failureCode"],
+      skills: role.skills ?? [],
+      canChange: roleChangeBlocker(mission, role) === null,
     };
   }));
   return {

@@ -260,6 +260,19 @@ agent back to the recorded revision and resumes once no other edit holds
 the mission. A mission does not undo an edit to an agent it reused. The
 board page offers Undo; the Orqestra pages offer only Resume.
 
+**Changing a role (M6).** While a launched mission runs, is blocked or is
+paused, the board can move a role the mission hired to another model of the
+same harness, and pick the catalog skills the mission adds
+(`GET …/roles/:roleKey/options`, `POST …/roles/:roleKey/change`). The model
+list comes from a fresh capability snapshot. The change is refused while the
+agent has a queued or running run, for an agent the mission reused, and when
+the unfinished work, estimated on the new model, needs more than the
+execution budget has left (`mission_budget_raise_needed`). A model billed per
+use needs budget permission. The mission records the new class as accepted,
+so the change does not pause it. Skills the mission added and the change
+drops are removed (`mission_roles.skills`); skills the agent had of its own
+stay.
+
 ## Change requests (M3)
 
 `POST /companies/:id/missions/:id/changes` (`text`, `expectedPhaseVersion`) asks a

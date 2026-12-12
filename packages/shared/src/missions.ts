@@ -522,6 +522,17 @@ export const missionPhaseCommandSchema = z.object({
   expectedPhaseVersion: z.number().int().min(0),
 }).strict();
 
+/** M6 decision 3: moves a hired role's agent to another model candidate, and sets its mission skills. */
+export const changeMissionRoleSchema = z.object({
+  expectedPhaseVersion: z.number().int().min(0),
+  adapterType: z.string().trim().min(1).max(100),
+  model: z.string().trim().min(1).max(200),
+  /** The shared AI connection of the candidate, when it runs on one. */
+  connectionId: z.string().uuid().nullable().default(null),
+  skills: z.array(z.string().trim().min(1).max(200)).max(5).default([]),
+}).strict();
+export type ChangeMissionRole = z.infer<typeof changeMissionRoleSchema>;
+
 /** M6 decision 2: puts back the agent of a role whose edit paused the mission. */
 export const undoMissionAgentChangeSchema = z.object({
   expectedPhaseVersion: z.number().int().min(0),
@@ -717,6 +728,21 @@ export interface MissionTeamRoleView {
   hireApprovalId: string | null;
   spendingClass: MissionSpendingClass | null;
   failureCode: MissionStopCode | null;
+  /** M6 decision 4: catalog skill ids the mission added to this role's hire. */
+  skills: string[];
+  /** M6 decision 3: the board can change this role's model or skills from the mission now. */
+  canChange: boolean;
+}
+
+/** M6 decision 3: what a role can change to, from a fresh capability snapshot. */
+export interface MissionRoleOptions {
+  roleKey: string;
+  canChange: boolean;
+  /** Why it cannot change now, when it cannot. */
+  reason: string | null;
+  current: { adapterType: string | null; model: string | null; spendingClass: MissionSpendingClass | null; skills: string[] };
+  models: Array<{ adapterType: string; model: string; spendingClass: MissionSpendingClass; connection: { connectionId: string; name: string; provider: string } | null }>;
+  catalogSkills: Array<{ id: string; name: string; description: string }>;
 }
 
 export interface MissionNodeView {

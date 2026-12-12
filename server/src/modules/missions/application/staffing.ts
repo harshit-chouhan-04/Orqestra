@@ -215,6 +215,8 @@ async function advanceHiredRole(
   }
   await ports.updateMissionRole(row.id, "hiring", {
     agentId: result.agentId,
+    // M6 decision 4: the skills the mission added, so a role change removes only these.
+    skills: [...(role.skills ?? [])],
     hireApprovalId: result.approvalId,
     status: result.pending ? "awaiting_approval" : "ready",
   }, now);

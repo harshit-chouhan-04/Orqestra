@@ -79,6 +79,8 @@ import type {
   MissionDigestFacts,
   PlanningSpend,
   MissionHireInput,
+  MissionAgentChangeInput,
+  MissionAgentChangeResult,
   MissionHireResult,
   MissionNodeState,
   MissionPorts,
@@ -821,6 +823,12 @@ function bindPorts(db: Db, publications: ActivityPublication[] | undefined): Mis
         .orderBy(missionNodes.position);
       return rows.map((row) => ({ ...row, openBlockers: Number(row.openBlockers ?? 0) })) as MissionNodeState[];
     },
+    changeMissionAgent: (input) => changeMissionAgent(db, input),
+    async agentHasLiveRun(companyId, agentId) {
+      const [run] = await db.select({ id: heartbeatRuns.id }).from(heartbeatRuns)
+        .where(and(eq(heartbeatRuns.companyId, companyId), eq(heartbeatRuns.agentId, agentId), inArray(heartbeatRuns.status, ACTIVE_RUN_STATUSES))).limit(1);
+      return Boolean(run);
+    },
     async agentBillingNow(companyId, agentIds) {
       const result = new Map<string, { fingerprint: string; spendingClass: MissionSpendingClass; latestRevisionId: string | null }>();
       if (!agentIds.length) return result;
@@ -978,33 +986,88 @@ function bindPorts(db: Db, publications: ActivityPublication[] | undefined): Mis
  * Strategist's run limits and a monthly hard stop. The spending class is
  * predicted again from the final configuration and must match the estimate.
  */
+/**
+ * The model and credentials a mission agent gets from a candidate (M2, M5,
+ * M6): a shared AI connection is bound, with no key copied; otherwise the
+ * source agent's company secret references and Orqestra's key flag are copied.
+ */
+async function candidateConfig(
+  db: Db, companyId: string, model: string, connection: ModelConnection | null,
+  source: { adapterConfig: unknown; runtimeConfig: unknown } | null,
+): Promise<{ ok: true; adapterConfig: Record<string, unknown>; runtimeConfig: Record<string, unknown> }
+  | { ok: false; code: "role_model_unset" | "role_spending_class_changed"; detail: string }> {
+  if (connection) {
+    // M5 decision 6: bind the shared connection; no key is copied. It must still be open to every agent.
+    const open = (await openSharedAiConnections(db, companyId))
+      .find((entry) => entry.connectionId === connection.connectionId && entry.grantId === connection.grantId);
+    if (!open) return { ok: false, code: "role_model_unset", detail: "The AI connection is gone or no longer open to every agent" };
+    return { ok: true, adapterConfig: { model },
+      runtimeConfig: { aiConnection: { provider: open.provider, method: open.method, mode: "shared", connectionId: open.connectionId, grantId: open.grantId } } };
+  }
+  if (!source) return { ok: false, code: "role_model_unset", detail: "The agent the model was seen on is gone or changed its adapter" };
+  const credentials = copyCredentialEnv(((source.adapterConfig ?? {}) as Record<string, unknown>).env);
+  if (!credentials.ok) {
+    return { ok: false, code: "role_spending_class_changed",
+      detail: `The source agent's ${credentials.key} is ${credentials.reason === "user_secret" ? "a person's own secret" : "an inline key"} and is never copied` };
+  }
+  // A source agent on Orqestra's key passes the key on: the agent runs through
+  // the same platform proxy, never with a copied credential.
+  const platformKey = isAgentUsingPlatformInference(source.runtimeConfig);
+  return { ok: true, adapterConfig: { model, ...(Object.keys(credentials.env).length ? { env: credentials.env } : {}) },
+    runtimeConfig: platformKey ? { platformInference: true } : {} };
+}
+
+/**
+ * M6 decisions 3-4: moves a hired agent to another model candidate of its
+ * harness, and sets the catalog skills the mission manages. Keys the agent's
+ * other configuration; the new class must be the candidate's.
+ */
+async function changeMissionAgent(db: Db, input: MissionAgentChangeInput): Promise<MissionAgentChangeResult> {
+  const [agent] = await db.select().from(agents).where(and(eq(agents.companyId, input.companyId), eq(agents.id, input.agentId)));
+  if (!agent || agent.status === "terminated") return { ok: false, code: "mission_role_agent_unavailable", detail: "The role's agent is gone" };
+  if (agent.adapterType !== input.adapterType) {
+    return { ok: false, code: "mission_role_adapter_change", detail: `The agent runs on ${agent.adapterType}; a mission does not move it to another harness` };
+  }
+  const [found] = input.sourceAgentId
+    ? await db.select().from(agents).where(and(eq(agents.companyId, input.companyId), eq(agents.id, input.sourceAgentId)))
+    : [];
+  const source = found && found.status !== "terminated" && found.adapterType === input.adapterType ? found : null;
+  const config = await candidateConfig(db, input.companyId, input.model, input.connection, source);
+  if (!config.ok) return { ok: false, code: "mission_model_unavailable", detail: config.detail };
+  const { env: _oldEnv, ...keptAdapter } = (agent.adapterConfig ?? {}) as Record<string, unknown>;
+  const { aiConnection: _oldBinding, platformInference: _oldKey, ...keptRuntime } = (agent.runtimeConfig ?? {}) as Record<string, unknown>;
+  let adapterConfig: Record<string, unknown> = { ...keptAdapter, ...config.adapterConfig };
+  const runtimeConfig = { ...keptRuntime, ...config.runtimeConfig };
+  const predicted = spendingClassOf(input.adapterType, adapterConfig, runtimeConfig);
+  if (predicted !== input.expectedSpendingClass) {
+    return { ok: false, code: "mission_role_change_class", detail: `The agent would be ${predicted}, but the candidate is ${input.expectedSpendingClass}` };
+  }
+  // Skills the mission added and the change drops go; the agent's own skills stay.
+  const removeKeys = new Set(input.removeSkills.flatMap((id: string) => getCatalogSkill(id)?.key ?? []));
+  const sync = readPaperclipSkillSyncPreference(adapterConfig);
+  if (removeKeys.size) {
+    adapterConfig = writePaperclipSkillSyncPreference(adapterConfig, sync.desiredSkillEntries.filter((entry) => !removeKeys.has(entry.key)));
+  }
+  adapterConfig = (await withCatalogSkills(db, input.companyId, adapterConfig, input.addSkills)).adapterConfig;
+  try {
+    await agentService(db).update(agent.id, { adapterConfig, runtimeConfig } as never, {
+      expectedConfigurationRevision: agentConfigurationRevision(agent as never),
+      recordRevision: { source: "missions" },
+    } as never);
+  } catch (error) {
+    return { ok: false, code: "mission_role_agent_unavailable", detail: error instanceof Error ? error.message : "The agent could not be changed" };
+  }
+  return { ok: true };
+}
+
 async function hireMissionAgent(db: Db, input: MissionHireInput): Promise<MissionHireResult> {
   const [found] = input.sourceAgentId
     ? await db.select().from(agents).where(and(eq(agents.companyId, input.companyId), eq(agents.id, input.sourceAgentId)))
     : [];
   const source = found && found.status !== "terminated" && found.adapterType === input.adapterType ? found : null;
-  let base: { adapterType: string; lifecycleState: string; status: string; id: string; adapterConfig: Record<string, unknown>; runtimeConfig: Record<string, unknown> };
-  if (input.connection) {
-    // M5 decision 6: bind the shared connection; no key is copied. It must still be open to every agent.
-    const open = (await openSharedAiConnections(db, input.companyId))
-      .find((entry) => entry.connectionId === input.connection!.connectionId && entry.grantId === input.connection!.grantId);
-    if (!open) return { ok: false, code: "role_model_unset", detail: "The AI connection is gone or no longer open to every agent" };
-    base = { adapterType: input.adapterType, lifecycleState: "ready", status: "idle", id: "", adapterConfig: { model: input.model },
-      runtimeConfig: { aiConnection: { provider: open.provider, method: open.method, mode: "shared", connectionId: open.connectionId, grantId: open.grantId } } };
-  } else {
-    if (!source) return { ok: false, code: "role_model_unset", detail: "The agent the model was seen on is gone or changed its adapter" };
-    const credentials = copyCredentialEnv(((source.adapterConfig ?? {}) as Record<string, unknown>).env);
-    if (!credentials.ok) {
-      return { ok: false, code: "role_spending_class_changed",
-        detail: `The source agent's ${credentials.key} is ${credentials.reason === "user_secret" ? "a person's own secret" : "an inline key"} and is never copied` };
-    }
-    // A source agent on Orqestra's key passes the key on: the hire runs through
-    // the same platform proxy, never with a copied credential.
-    const platformKey = isAgentUsingPlatformInference(source.runtimeConfig);
-    base = { adapterType: input.adapterType, lifecycleState: "ready", status: "idle", id: "", adapterConfig: {
-      model: input.model, ...(Object.keys(credentials.env).length ? { env: credentials.env } : {}),
-    }, runtimeConfig: platformKey ? { platformInference: true } : {} };
-  }
+  const config = await candidateConfig(db, input.companyId, input.model, input.connection, source);
+  if (!config.ok) return config;
+  const base = { adapterType: input.adapterType, lifecycleState: "ready", status: "idle", id: "", adapterConfig: config.adapterConfig, runtimeConfig: config.runtimeConfig };
   const { patch } = guardPatch(base as never, input.settings);
   const predicted = spendingClassOf(input.adapterType, patch.adapterConfig, patch.runtimeConfig);
   if (predicted !== input.expectedSpendingClass) {

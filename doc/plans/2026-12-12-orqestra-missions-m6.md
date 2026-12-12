@@ -253,6 +253,16 @@ seven tests pass on the M5 code.
     again; slice 3 adds a new estimate for every role change.
   - Undo rolls back on the root connection, before the mission's
     transaction: an agent lifecycle command refuses to run inside it.
+- **Slice 3, change a role.** Deviations from decisions 3-4:
+  - A change stays inside the agent's harness. Moving to another adapter
+    would replace the agent, which slice 4's replace-the-role path owns.
+  - The budget check refuses with `mission_budget_raise_needed`. It does
+    not offer to raise the budget in the same step; the board raises it
+    first, then changes the role.
+  - A change while the mission is paused for `role_agent_changed` also
+    clears that pause once nothing else is left to accept.
+  - Migration 0544 adds `mission_roles.skills`. Hires before M6 have an
+    empty list, so a change never removes their skills.
 
 ## Slices
 
