@@ -2,7 +2,8 @@ import { isMissionTerminalPhase, MISSION_INPUTS_HOLD_MS, type MissionPhase } fro
 import { canRequestChanges, resumeTarget, retryTarget } from "../domain/state-machine.js";
 import { MissionError, type MissionPatch, type MissionPorts, type MissionRecord, type MissionUnitOfWork } from "./ports.js";
 import { raiseAttachedProjectBudget } from "./launch.js";
-import { executionSpentCents, missionSettingsOf, withdrawOpenHires } from "./reconcile.js";
+import { executionSpentCents, missionSettingsOf, planningSpentCents, withdrawOpenHires } from "./reconcile.js";
+import { acceptRoleAgent, readRoleAgents } from "./agent-changes.js";
 
 interface CommandInput {
   companyId: string;
@@ -190,6 +191,14 @@ export function resumeMission(uow: MissionUnitOfWork, input: CommandInput & { pl
     }
     // M5 decision 2: the person looked at the billing and goes on; the agent's later runs no longer pause the mission.
     if (mission.stopCode === "run_billing_unexpected") await tx.acceptRunChecks(mission.id, input.now);
+    // M6 decision 2: Accept takes each edited agent as it is now, in its new class.
+    if (mission.stopCode === "role_agent_changed") {
+      const changed = (await readRoleAgents(tx, mission)).filter((reading) => reading.check.kind === "changed");
+      if (changed.some((reading) => reading.billing.spendingClass !== "subscription") && !input.canManageBudgets) {
+        throw new MissionError("forbidden", "mission_budget_permission", "Accepting an agent that is billed per use needs budget permission");
+      }
+      for (const reading of changed) await acceptRoleAgent(tx, reading, input.now, reading.billing.spendingClass);
+    }
     const patch: MissionPatch = { phase: target, stopCode: null, resumePhase: null, ...clearedStep };
     if (input.planningBudgetCents !== undefined && input.planningBudgetCents !== mission.planningBudgetCents) {
       if (!input.canManageBudgets) throw new MissionError("forbidden", "mission_budget_permission", "Changing the planning budget needs budget permission");
@@ -211,3 +220,91 @@ export function resumeMission(uow: MissionUnitOfWork, input: CommandInput & { pl
     return patch;
   });
 }
+
+/**
+ * M6 decision 2: puts a role's agent back to the configuration the mission
+ * accepted, then resumes once no other edit holds the mission. The rollback
+ * is an agent lifecycle command, so it runs on the root connection before the
+ * mission's own transaction.
+ */
+export async function undoAgentChange(uow: MissionUnitOfWork, input: CommandInput & { roleKey: string }) {
+  const mission = await uow.root.getMission(input.companyId, input.missionId);
+  if (!mission) throw new MissionError("not_found", "mission_not_found", "Mission not found");
+  if (mission.phaseVersion !== input.expectedPhaseVersion) {
+    throw new MissionError("conflict", "mission_version_conflict", "The mission changed since it was read", { phaseVersion: mission.phaseVersion, phase: mission.phase });
+  }
+  if (mission.stopCode !== "role_agent_changed") {
+    throw new MissionError("conflict", "mission_not_paused_for_agent", "The mission is not paused for an agent edit");
+  }
+  const reading = (await readRoleAgents(uow.root, mission))
+    .find((entry) => entry.check.kind === "changed" && entry.role.roleKey === input.roleKey);
+  if (!reading) throw new MissionError("not_found", "mission_agent_change_not_found", `Role "${input.roleKey}" has no edit to undo`);
+  // M6 decision 4: a mission changes only agents it hired.
+  if (reading.role.mode !== "hire" || !reading.role.agentConfigRevisionId) {
+    throw new MissionError("conflict", "mission_agent_change_not_undoable", "Only an agent this mission hired can be put back from here");
+  }
+  const result = await uow.root.rollbackAgentConfiguration(mission.companyId, reading.role.agentId!, reading.role.agentConfigRevisionId, input.userId);
+  if (!result.ok) throw new MissionError("conflict", "mission_agent_change_not_undoable", result.detail);
+  return command(uow, input, "mission.agent_change_undone", async (locked, tx) => {
+    const remaining = (await readRoleAgents(tx, locked)).filter((entry) => entry.check.kind === "changed");
+    const target = resumeTarget(locked.phase as MissionPhase, locked.resumePhase as never);
+    // Another edit still holds the mission: it stays paused for that one.
+    if (remaining.length || !target || locked.stopCode !== "role_agent_changed") return {};
+    return { phase: target, stopCode: null, resumePhase: null, ...clearedStep };
+  }, { roleKey: input.roleKey, agentId: reading.role.agentId });
+}
+
+/**
+ * M6 decision 7: moves a stopped mission, or one not launched yet, to
+ * another project of the company. Its tasks move, the mission becomes
+ * `attached` there, and the source project is left as it is. The mission's
+ * spend is then counted on its own task tree, with the baselines shifted so
+ * what it spent so far stays the same. A launched mission's unspent
+ * execution budget is added to the new project's hard stop, as at launch.
+ */
+export function moveMission(uow: MissionUnitOfWork, input: CommandInput & { projectId: string; canManageBudgets: boolean }) {
+  return command(uow, input, "mission.moved", async (mission, tx) => {
+    const launched = mission.launchedAt !== null;
+    const movable = mission.phase === "blocked" || mission.phase === "paused"
+      || (!launched && !isMissionTerminalPhase(mission.phase as MissionPhase) && mission.currentStep === null);
+    if (!movable) {
+      throw new MissionError("conflict", "mission_not_movable", "A mission moves while it is blocked or paused, or before launch while no step runs");
+    }
+    if (input.projectId === mission.projectId) throw new MissionError("invalid", "mission_move_same_project", "The mission is already in that project");
+    const project = await tx.getProject(mission.companyId, input.projectId);
+    if (!project) throw new MissionError("not_found", "mission_project_not_found", "Project not found");
+    if (project.archived) throw new MissionError("invalid", "mission_project_archived", "The project is archived");
+    if (launched && !input.canManageBudgets) {
+      throw new MissionError("forbidden", "mission_budget_permission", "Moving a launched mission sets the new project's budget and needs budget permission");
+    }
+    const before = await tx.missionSpend(mission, null);
+    const planningSpent = Number(planningSpentCents(mission, before.spentCents));
+    const executionSpent = launched ? Number(executionSpentCents(before.spentCents, mission.launchSpendBaselineCents)) : 0;
+    const taskCount = await tx.moveMissionTasks(mission.companyId, mission.rootIssueId, input.projectId);
+    const moved: MissionRecord = { ...mission, projectId: input.projectId, projectMode: "attached" };
+    const after = Number((await tx.missionSpend(moved, null)).spentCents);
+    const decimal = (value: number) => String(Math.round(value * 1_000_000) / 1_000_000);
+    const patch: MissionPatch = {
+      projectId: input.projectId,
+      projectMode: "attached",
+      planningSpendBaselineCents: decimal(after - planningSpent),
+      ...(launched ? { launchSpendBaselineCents: decimal(after - executionSpent) } : {}),
+    };
+    if (launched) {
+      const left = Math.max(0, (mission.executionBudgetCents ?? 0) - Math.ceil(executionSpent));
+      await raiseAttachedProjectBudget(tx, moved, { addCents: left, executionBudgetCents: mission.executionBudgetCents ?? 0, userId: input.userId });
+    }
+    for (const [projectId, direction] of [[mission.projectId, "out"], [input.projectId, "in"]] as const) {
+      await tx.logActivity({
+        companyId: mission.companyId,
+        actor: { type: "user", id: input.userId ?? "board" },
+        action: direction === "out" ? "mission.moved_out" : "mission.moved_in",
+        entity: { type: "project", id: projectId },
+        issueId: mission.rootIssueId,
+        details: { missionId: mission.id, fromProjectId: mission.projectId, toProjectId: input.projectId, taskCount },
+      });
+    }
+    return patch;
+  }, { toProjectId: input.projectId });
+}
+

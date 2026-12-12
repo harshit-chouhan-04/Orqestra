@@ -78,6 +78,8 @@ export interface MissionRecord {
   /** M3: the completed mission this one follows up, and this round's number. */
   parentMissionId: string | null;
   round: number;
+  /** M6 decision 8: `continue` for a round that carries on an imported mission's plan. */
+  roundKind?: string | null;
   /** M3: project spend when a follow-up round was created; its planning spend counts from here. */
   planningSpendBaselineCents: string | null;
   completedAt: Date | null;
@@ -96,11 +98,25 @@ export interface MissionRoleRecord {
   agentId: string | null;
   hireApprovalId: string | null;
   expectedSpendingClass: MissionSpendingClass | null;
+  /** M6 decision 1: the agent's billing as the mission last accepted it. */
+  agentBillingFingerprint: string | null;
+  /** M6 decision 2: the agent's configuration revision then. */
+  agentConfigRevisionId: string | null;
+  /** M6 decision 4: catalog skill ids the mission added to its hire. */
+  skills: string[];
   failureCode: string | null;
   updatedAt: Date;
 }
 
-export type MissionRolePatch = Partial<Pick<MissionRoleRecord, "status" | "agentId" | "hireApprovalId" | "failureCode">>;
+export type MissionRolePatch = Partial<Pick<MissionRoleRecord, "status" | "agentId" | "hireApprovalId" | "failureCode"
+  | "expectedSpendingClass" | "agentBillingFingerprint" | "agentConfigRevisionId" | "skills">>;
+
+/** M6 decision 1: an agent's billing now, and its newest configuration revision. */
+export interface AgentBillingNow {
+  fingerprint: string;
+  spendingClass: MissionSpendingClass;
+  latestRevisionId: string | null;
+}
 
 /** M2: one node of a launched mission and the state of its task. */
 export interface MissionNodeRecord {
@@ -114,6 +130,10 @@ export interface MissionNodeRecord {
   reworkRound: number;
   /** M3: when its latest rework round was requested. */
   reworkRequestedAt: Date | null;
+  /** M6 decision 6: a rework round waiting for this started dependent's task to be done. */
+  reworkPendingRound?: number | null;
+  /** M6: the failed check of that round. */
+  reworkPendingCheckKey?: string | null;
   /** M3: the revision that added (or brought back) this node. */
   addedInRevisionId: string | null;
 }
@@ -136,6 +156,8 @@ export interface AgentStaffingFacts {
   /** Null when work can be assigned to the agent, else the reason it cannot. */
   unassignableReason: string | null;
   spendingClass: MissionSpendingClass;
+  /** M6 decision 5 (S33): `rejected` when the board declined this agent's hire. */
+  lifecycleState?: string;
 }
 
 export interface MissionHireInput {
@@ -164,10 +186,27 @@ export type MissionHireResult =
   | { ok: true; agentId: string; approvalId: string | null; pending: boolean }
   | { ok: false; code: "role_model_unset" | "role_spending_class_changed" | "role_hire_failed"; detail: string };
 
+/** M6 decisions 3-4: move a hired agent to another model candidate, and set the skills the mission manages. */
+export interface MissionAgentChangeInput {
+  companyId: string;
+  agentId: string;
+  adapterType: string;
+  model: string;
+  connection: ModelConnection | null;
+  sourceAgentId: string | null;
+  expectedSpendingClass: MissionSpendingClass;
+  addSkills: readonly string[];
+  removeSkills: readonly string[];
+}
+
+export type MissionAgentChangeResult =
+  | { ok: true }
+  | { ok: false; code: "mission_role_agent_unavailable" | "mission_role_adapter_change" | "mission_model_unavailable" | "mission_role_change_class"; detail: string };
+
 export type NewMission = Pick<MissionRecord, "id" | "companyId" | "goalId" | "projectId" | "projectMode" | "rootIssueId" | "title"
   | "prompt" | "constraints" | "strategistAgentId" | "strategistApprovalId" | "planningBudgetCents" | "executionBudgetCapCents"
   | "settingsSnapshot" | "idempotencyKey" | "requestFingerprint" | "createdByUserId" | "nextCheckAt">
-  & Partial<Pick<MissionRecord, "parentMissionId" | "round" | "planningSpendBaselineCents" | "inputsHeldUntil">>;
+  & Partial<Pick<MissionRecord, "parentMissionId" | "round" | "planningSpendBaselineCents" | "inputsHeldUntil" | "roundKind" | "phase" | "capabilitySnapshot">>;
 
 export type MissionPatch = Partial<Omit<MissionRecord, "id" | "companyId" | "createdAt" | "phaseVersion" | "updatedAt">>;
 
@@ -189,8 +228,9 @@ export interface NewProposal {
   missionId: string;
   step: MissionStep;
   stepSequence: number;
-  runId: string;
-  agentId: string;
+  /** Null for a proposal no run made (an import, or M6's continue round). */
+  runId: string | null;
+  agentId: string | null;
   status: "accepted" | "rejected";
   payloadSha256: string;
   payload: Record<string, unknown> | null;
@@ -352,6 +392,8 @@ export interface MissionRunCheckRecord {
 export interface MissionPorts {
   // Mission rows.
   insertMission(values: NewMission): Promise<MissionRecord>;
+  /** M6 decision 8: the round that continues an imported mission, when there is one. */
+  continuationOf(missionId: string): Promise<MissionRecord | null>;
   findByIdempotencyKey(companyId: string, key: string): Promise<MissionRecord | null>;
   getMission(companyId: string, id: string): Promise<MissionRecord | null>;
   getMissionById(id: string): Promise<MissionRecord | null>;
@@ -397,6 +439,12 @@ export interface MissionPorts {
   createGoal(companyId: string, input: { title: string; description: string }): Promise<{ id: string }>;
   createProject(companyId: string, input: { name: string; description: string; goalId: string }): Promise<{ id: string }>;
   getProject(companyId: string, id: string): Promise<{ id: string; archived: boolean } | null>;
+  /**
+   * M6 decision 7 (S35): moves the root task and its child tasks (steps and
+   * nodes) to another project of the company, dropping each one's old
+   * project workspace. Returns how many tasks moved.
+   */
+  moveMissionTasks(companyId: string, rootIssueId: string, projectId: string): Promise<number>;
   createProjectBudget(companyId: string, projectId: string, amountCents: number, reservationCents: number, actorUserId: string | null): Promise<{ policyId: string | null }>;
   updateProjectBudget(companyId: string, projectId: string, amountCents: number, reservationCents: number, actorUserId: string | null): Promise<void>;
   /** Spend of the whole project. */
@@ -480,6 +528,8 @@ export interface MissionPorts {
   updateMissionRole(id: string, fromStatus: MissionRoleStaffingStatus, patch: MissionRolePatch, now: Date, updatedBefore?: Date): Promise<boolean>;
   insertMissionNodes(rows: Array<Pick<MissionNodeRecord, "nodeKey" | "kind" | "roleKey" | "position"> & { companyId: string; missionId: string }>): Promise<void>;
   setNodeIssue(nodeId: string, issueId: string): Promise<void>;
+  /** M6 decision 8: hands a done task from an imported mission's node to the node of the round that continues it. */
+  moveNodeIssue(fromNodeId: string, toNodeId: string, issueId: string): Promise<void>;
   /** The mission's current nodes; nodes a revision retired are left out. */
   listMissionNodes(companyId: string, missionId: string): Promise<MissionNodeState[]>;
   // M3: revisions.
@@ -495,14 +545,24 @@ export interface MissionPorts {
   verificationFailureNote(companyId: string, issueId: string): Promise<string | null>;
   /** Sets a `done` task back to `todo` with a system comment. False when the task is not `done`. */
   reopenNodeIssue(companyId: string, issueId: string, comment: string): Promise<boolean>;
+  /** M6 decision 6: marks (or, with null, clears) a rework round waiting for a node's task to be done. */
+  setNodeReworkPending(nodeId: string, round: number | null, checkNodeKey: string | null): Promise<void>;
   addSystemComment(companyId: string, issueId: string, body: string): Promise<void>;
   /** Moves a node from round `round - 1` to `round`, requested at `now`. False when another pass already did. */
   startReworkRound(nodeId: string, round: number, now: Date): Promise<boolean>;
   agentStaffing(companyId: string, agentId: string): Promise<AgentStaffingFacts | null>;
+  /** M6 decision 1: billing fingerprints of these agents of the company; a missing agent is left out. */
+  agentBillingNow(companyId: string, agentIds: readonly string[]): Promise<Map<string, AgentBillingNow>>;
+  /** M6 decision 2: rolls the agent back to a configuration revision, as the board's rollback does. */
+  rollbackAgentConfiguration(companyId: string, agentId: string, revisionId: string, userId: string | null): Promise<{ ok: true } | { ok: false; detail: string }>;
   /** An agent this mission already hired for the role (metadata tag), for crash recovery. */
   findMissionAgent(companyId: string, missionId: string, roleKey: string): Promise<{ id: string; status: string; approvalId: string | null } | null>;
   /** Hires one role's agent; when the company requires approval it is left pending, with no approval yet. */
   hireMissionAgent(input: MissionHireInput): Promise<MissionHireResult>;
+  /** M6 decision 3: an agent lifecycle command, so it runs on the root connection. */
+  changeMissionAgent(input: MissionAgentChangeInput): Promise<MissionAgentChangeResult>;
+  /** M6 decision 3: whether the agent has a queued or running run. */
+  agentHasLiveRun(companyId: string, agentId: string): Promise<boolean>;
   /** M4: the open `hire_agents` approval of this mission, with the agents it lists. */
   openTeamHireApproval(companyId: string, missionId: string): Promise<{ id: string; agentIds: string[] } | null>;
   /** M4: one `hire_agents` approval for these pending agents of the mission. */

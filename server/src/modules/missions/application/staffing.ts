@@ -215,6 +215,8 @@ async function advanceHiredRole(
   }
   await ports.updateMissionRole(row.id, "hiring", {
     agentId: result.agentId,
+    // M6 decision 4: the skills the mission added, so a role change removes only these.
+    skills: [...(role.skills ?? [])],
     hireApprovalId: result.approvalId,
     status: result.pending ? "awaiting_approval" : "ready",
   }, now);
@@ -239,6 +241,11 @@ async function settleApproval(ports: MissionPorts, mission: MissionRecord, row: 
   const agent = row.agentId ? await ports.agentStaffing(mission.companyId, row.agentId) : null;
   if (!agent) {
     await ports.updateMissionRole(row.id, "awaiting_approval", { status: "failed", failureCode: "role_agent_unavailable" }, now);
+    return;
+  }
+  // M6 decision 5 (S33): a team approval may decline this agent while approving the rest.
+  if (agent.lifecycleState === "rejected") {
+    await ports.updateMissionRole(row.id, "awaiting_approval", { status: "failed", failureCode: "role_hire_rejected" }, now);
     return;
   }
   if (agent.unassignableReason === null) await ports.updateMissionRole(row.id, "awaiting_approval", { status: "ready" }, now);

@@ -1,4 +1,5 @@
 import { canonicalJson } from "../domain/render.js";
+import { acceptRoleAgent, readRoleAgents, type RoleAgentReading } from "./agent-changes.js";
 import {
   isMissionTerminalPhase,
   MISSION_NODE_ORIGIN_KIND,
@@ -19,7 +20,7 @@ import { stepIssueDescription, stepIssueTitle } from "../domain/step-instruction
 import { nodeBlockerKeys, nodeIssueDescription, nodeIssueTitle, renderMissionReport } from "../domain/execution.js";
 import { strategistRequirements } from "../domain/strategist-guards.js";
 import { resolveMissionSettings } from "../domain/settings.js";
-import type { MissionPatch, MissionPorts, MissionRecord, MissionRunCheckRecord, MissionUnitOfWork, StrategistSnapshot } from "./ports.js";
+import type { MissionNodeState, MissionPatch, MissionPorts, MissionRecord, MissionRunCheckRecord, MissionUnitOfWork, StrategistSnapshot } from "./ports.js";
 import { parseOverride } from "./settings.js";
 import { advanceStaffing, approvedPlan, publishToolFor } from "./staffing.js";
 
@@ -52,6 +53,29 @@ async function runBillingChecks(ports: MissionPorts, mission: MissionRecord): Pr
     const contradicts = expectedClass !== null && !acceptedAgents.has(run.agentId) && observedBillingContradicts(expectedClass, run.observed);
     return { runId: run.runId, agentId: run.agentId, expectedClass, observed: run.observed, contradicts };
   });
+}
+
+/**
+ * M6 decision 1: records a role's agent the first time, and an edit that
+ * keeps its class; logs the edit, and the change that paused the mission.
+ */
+async function recordRoleAgents(tx: MissionPorts, mission: MissionRecord, readings: readonly RoleAgentReading[], paused: boolean, now: Date) {
+  for (const reading of readings) {
+    const { role, billing, check } = reading;
+    if (check.kind === "baseline" || check.kind === "edited") await acceptRoleAgent(tx, reading, now);
+    if (check.kind === "edited" || (check.kind === "changed" && paused)) {
+      await tx.logActivity({
+        companyId: mission.companyId,
+        actor: { type: "system", id: "missions" },
+        action: check.kind === "edited" ? "mission.role_agent_edited" : "mission.role_agent_changed",
+        entity: { type: "mission", id: mission.id },
+        issueId: mission.rootIssueId,
+        details: check.kind === "edited"
+          ? { roleKey: role.roleKey, agentId: role.agentId, spendingClass: billing.spendingClass }
+          : { roleKey: role.roleKey, agentId: role.agentId, fromClass: check.fromClass, toClass: check.toClass },
+      });
+    }
+  }
 }
 
 export function missionSettingsOf(mission: Pick<MissionRecord, "settingsSnapshot">): MissionSettings {
@@ -134,7 +158,7 @@ async function gatherFacts(ports: MissionPorts, mission: MissionRecord, settings
     const changes = nodes.flatMap((node) => node.updatedAt ? [node.updatedAt.getTime()] : []);
     execution = {
       roles: roles.filter((role) => !plan || planRoles.has(role.roleKey))
-        .map((role) => ({ roleKey: role.roleKey, status: role.status, failureCode: role.failureCode })),
+        .map((role) => ({ roleKey: role.roleKey, status: role.status, failureCode: role.failureCode, mode: role.mode })),
       nodes: nodes.map((node) => ({
         nodeKey: node.nodeKey,
         kind: node.kind,
@@ -145,6 +169,8 @@ async function gatherFacts(ports: MissionPorts, mission: MissionRecord, settings
         dependsOn: planNodes.has(node.nodeKey) ? nodeBlockerKeys(planNodes.get(node.nodeKey)!) : [],
         verifiesNodeKeys: planNodes.get(node.nodeKey)?.verifiesNodeKeys ?? [],
         reworkRound: node.reworkRound,
+        publish: Boolean(planNodes.get(node.nodeKey)?.publish),
+        reworkPending: node.reworkPendingRound != null,
       })),
       maxReworkRounds: settings.maxReworkRounds,
       nodesCreated: nodes.length > 0 && nodes.every((node) => node.issueId !== null),
@@ -163,6 +189,7 @@ async function gatherFacts(ports: MissionPorts, mission: MissionRecord, settings
   const credits = await ports.creditsFacts(mission.companyId, creditIssueIds, mission.phaseEnteredAt);
 
   const runChecks = await runBillingChecks(ports, mission);
+  const roleAgents = await readRoleAgents(ports, mission);
 
   const capCheck = (mission.estimate as { capCheck?: { withinCap?: boolean } | null } | null)?.capCheck;
   const facts: MissionFacts = {
@@ -173,6 +200,8 @@ async function gatherFacts(ports: MissionPorts, mission: MissionRecord, settings
     inputsHeldUntil: mission.inputsHeldUntil,
     credits,
     billingContradiction: runChecks.some((check) => check.contradicts),
+    agentChanged: roleAgents.some((reading) => reading.check.kind === "changed"),
+    replansLeft: mission.replanCount < settings.maxReplans,
     hasBrief: brief !== null,
     blockingAmbiguities: brief ? blockingAmbiguities(brief).length : 0,
     clarificationRounds: mission.clarificationRounds,
@@ -196,12 +225,19 @@ async function gatherFacts(ports: MissionPorts, mission: MissionRecord, settings
     interaction,
     execution,
   };
-  return { facts, brief, briefProposalId: briefProposal?.id ?? null, observedSettledAt, runChecks };
+  return { facts, brief, briefProposalId: briefProposal?.id ?? null, observedSettledAt, runChecks, roleAgents };
 }
 
 function patchFor(mission: MissionRecord, decision: MissionDecision, requirements: MissionRequirementCode[], strategistAgentId: string | null, now: Date): MissionPatch {
   const patch: MissionPatch = { ...decision.counters, requirementCodes: requirements, nextCheckAt: decision.nextCheckAt };
   if (strategistAgentId && strategistAgentId !== mission.strategistAgentId) patch.strategistAgentId = strategistAgentId;
+  if (decision.code === "roles_declined" && decision.declinedRoleKeys?.length) {
+    // M6 decision 5: a system change request, counted against the replan limit as a person's is.
+    patch.changeRequest = `The board declined these roles: ${decision.declinedRoleKeys.join(", ")}. `
+      + "Staff their work another way: reuse another agent, give it to another role, or drop it.";
+    patch.replanCount = mission.replanCount + 1;
+    patch.appliedPlanRevisionId = mission.appliedPlanRevisionId ?? mission.planRevisionId;
+  }
   if (decision.to !== mission.phase) {
     patch.phase = decision.to;
     patch.phaseEnteredAt = now;
@@ -265,7 +301,7 @@ export async function reconcileMission(uow: MissionUnitOfWork, missionId: string
   const { snapshot, requirements } = mission.launchedAt
     ? { snapshot: { agent: null } as Pick<StrategistSnapshot, "agent">, requirements: [] as MissionRequirementCode[] }
     : await strategistState(ports, mission, settings);
-  const { facts, brief, briefProposalId, observedSettledAt, runChecks } = await gatherFacts(ports, mission, settings, requirements, now);
+  const { facts, brief, briefProposalId, observedSettledAt, runChecks, roleAgents } = await gatherFacts(ports, mission, settings, requirements, now);
   const decision = decideMission(facts, now);
 
   let createdNodes: string[] = [];
@@ -294,10 +330,14 @@ export async function reconcileMission(uow: MissionUnitOfWork, missionId: string
       await tx.setIssueStatus(locked.companyId, locked.rootIssueId, "cancelled");
     }
     const has = (kind: MissionDecision["effects"][number]["kind"]) => decision.effects.some((effect) => effect.kind === kind);
-    if (has("create_nodes")) createdNodes = await createNodeIssues(tx, locked);
+    if (has("create_nodes")) {
+      createdNodes = await createNodeIssues(tx, locked);
+      if (locked.roundKind === "continue") await closeImportedTasks(tx, locked);
+    }
     if (has("cancel_nodes")) await cancelOpenNodes(tx, locked);
     for (const effect of decision.effects) {
       if (effect.kind === "start_rework") reopened.push(...await startRework(tx, locked, effect, settings.maxReworkRounds, now));
+      if (effect.kind === "reopen_pending") reopened.push(...await reopenPending(tx, locked, effect.nodeKeys, settings.maxReworkRounds));
     }
     if (has("write_report")) {
       await writeReport(tx, locked);
@@ -310,6 +350,7 @@ export async function reconcileMission(uow: MissionUnitOfWork, missionId: string
     }
     // M5 decision 4: each settled run is checked once, under the same lock as the pause it may cause.
     await tx.recordRunChecks(locked.companyId, locked.id, runChecks, now);
+    await recordRoleAgents(tx, locked, roleAgents, decision.code === "role_agent_changed", now);
     const mismatch = decision.code === "run_billing_unexpected" ? runChecks.find((check) => check.contradicts) : undefined;
     if (mismatch) {
       await tx.logActivity({
@@ -496,6 +537,19 @@ async function startRework(
     const comment = `The check ${checkName} did not pass, so this work is open again (rework round ${effect.round} of ${maxRounds}).\n\nThe check said:\n\n${quoted}`;
     if (await ports.reopenNodeIssue(mission.companyId, node.issueId, comment)) reopened.push(node.issueId);
   }
+  // M6 decision 6: work that used the covered work goes back too; a task not done yet goes back once it is.
+  const pendingKeys: string[] = [];
+  for (const node of nodes) {
+    if (!node.issueId || !(effect.dependentKeys ?? []).includes(node.nodeKey)) continue;
+    if (node.status === "done") {
+      if (await ports.reopenNodeIssue(mission.companyId, node.issueId, dependentComment(nodes, checkName, effect.nodeKeys, effect.round, maxRounds))) {
+        reopened.push(node.issueId);
+      }
+    } else {
+      await ports.setNodeReworkPending(node.id, effect.round, effect.checkNodeKey);
+      pendingKeys.push(node.nodeKey);
+    }
+  }
   await ports.addSystemComment(mission.companyId, check.issueId, `Recheck after rework, round ${effect.round} of ${maxRounds}.`);
   await ports.logActivity({
     companyId: mission.companyId,
@@ -503,9 +557,62 @@ async function startRework(
     action: "mission.rework_started",
     entity: { type: "mission", id: mission.id },
     issueId: mission.rootIssueId,
-    details: { checkNodeKey: effect.checkNodeKey, nodeKeys: effect.nodeKeys, round: effect.round, maxRounds },
+    details: { checkNodeKey: effect.checkNodeKey, nodeKeys: effect.nodeKeys, round: effect.round, maxRounds,
+      dependentKeys: effect.dependentKeys ?? [], pendingKeys },
   });
   return reopened;
+}
+
+/** M6 decision 6: the comment on a dependent sent back, naming the failed check and the covered work that changed. */
+function dependentComment(nodes: MissionNodeState[], checkName: string, coveredKeys: readonly string[], round: number, maxRounds: number): string {
+  const covered = nodes.filter((node) => coveredKeys.includes(node.nodeKey)).map((node) => node.identifier ?? node.title ?? node.nodeKey);
+  return `The check ${checkName} did not pass, so ${covered.join(", ")} is being redone (rework round ${round} of ${maxRounds}). `
+    + "This work used it, so it is open again: check it against the new version once that is done.";
+}
+
+/** M6 decision 6 (S34): sends back the dependents whose rework waited for their task to be done. */
+async function reopenPending(ports: MissionPorts, mission: MissionRecord, nodeKeys: readonly string[], maxRounds: number): Promise<string[]> {
+  const nodes = await ports.listMissionNodes(mission.companyId, mission.id);
+  const reopened: string[] = [];
+  for (const node of nodes) {
+    if (!node.issueId || !nodeKeys.includes(node.nodeKey) || node.reworkPendingRound == null) continue;
+    const check = nodes.find((entry) => entry.nodeKey === node.reworkPendingCheckKey);
+    const checkName = check ? check.identifier ?? check.title ?? check.nodeKey : "a check";
+    const comment = dependentComment(nodes, checkName, check ? (await approvedPlanCovered(ports, mission, check.nodeKey)) : [], node.reworkPendingRound, maxRounds);
+    if (await ports.reopenNodeIssue(mission.companyId, node.issueId, comment)) reopened.push(node.issueId);
+    await ports.setNodeReworkPending(node.id, null, null);
+    await ports.logActivity({
+      companyId: mission.companyId,
+      actor: { type: "system", id: "missions" },
+      action: "mission.rework_reached_dependent",
+      entity: { type: "mission", id: mission.id },
+      issueId: mission.rootIssueId,
+      details: { nodeKey: node.nodeKey, checkNodeKey: node.reworkPendingCheckKey, round: node.reworkPendingRound },
+    });
+  }
+  return reopened;
+}
+
+async function approvedPlanCovered(ports: MissionPorts, mission: MissionRecord, checkNodeKey: string): Promise<string[]> {
+  const plan = await approvedPlan(ports, mission);
+  return plan?.graph.nodes.find((node) => node.key === checkNodeKey)?.verifiesNodeKeys ?? [];
+}
+
+/**
+ * M6 decision 8: once a continue round has its tasks, the imported mission's
+ * open node tasks are cancelled, each with a comment that links the new task.
+ */
+async function closeImportedTasks(ports: MissionPorts, mission: MissionRecord): Promise<void> {
+  if (!mission.parentMissionId) return;
+  const current = new Map((await ports.listMissionNodes(mission.companyId, mission.id)).map((node) => [node.nodeKey, node]));
+  for (const node of await ports.listMissionNodes(mission.companyId, mission.parentMissionId)) {
+    if (!node.issueId || node.status === "done" || node.status === "cancelled") continue;
+    const next = current.get(node.nodeKey);
+    if (!next?.issueId || next.issueId === node.issueId) continue;
+    await ports.addSystemComment(mission.companyId, node.issueId,
+      `This work goes on in round ${mission.round} of the mission, as ${next.identifier ?? next.title ?? next.nodeKey}.`);
+    await ports.setIssueStatus(mission.companyId, node.issueId, "cancelled");
+  }
 }
 
 /** Cancels every node task that is still open. Agents stay; they run only when work wakes them. */

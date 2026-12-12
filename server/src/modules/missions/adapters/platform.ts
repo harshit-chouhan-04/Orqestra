@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { and, desc, eq, gte, inArray, isNull, ne, notInArray, or, sql } from "drizzle-orm";
 import {
+  agentConfigRevisions,
   agents,
   approvals,
   assets,
@@ -41,6 +42,7 @@ import {
 } from "@paperclipai/shared";
 import { DEFAULT_CLAUDE_LOCAL_MODEL, resolveClaudeModel } from "@paperclipai/adapter-claude-local";
 import type { ModelConnection } from "../domain/model-resolver.js";
+import { agentBillingFingerprint } from "../domain/agent-change.js";
 import { goalService } from "../../../services/goals.js";
 import { projectService } from "../../../services/projects.js";
 import { issueService } from "../../../services/issues.js";
@@ -77,6 +79,8 @@ import type {
   MissionDigestFacts,
   PlanningSpend,
   MissionHireInput,
+  MissionAgentChangeInput,
+  MissionAgentChangeResult,
   MissionHireResult,
   MissionNodeState,
   MissionPorts,
@@ -115,6 +119,24 @@ function spendingClassOf(adapterType: string, adapterConfig: Record<string, unkn
     adapterType, adapterConfig: { ...adapterConfig, model }, connectionMethod: boundConnectionMethod(runtimeConfig),
     platformKey: isAgentUsingPlatformInference(runtimeConfig),
   }, isModelPriced);
+}
+
+/** M6 decision 1 (amended by S31): what decides how an agent is billed, and its skills. */
+function agentBillingNowOf(agent: { adapterType: string; adapterConfig: unknown; runtimeConfig: unknown }) {
+  const adapterConfig = (agent.adapterConfig ?? {}) as Record<string, unknown>;
+  const runtime = (agent.runtimeConfig ?? {}) as Record<string, unknown>;
+  const binding = runtime.aiConnection && typeof runtime.aiConnection === "object" ? runtime.aiConnection as Record<string, unknown> : null;
+  const text = (value: unknown) => (typeof value === "string" ? value : null);
+  const spendingClass = spendingClassOf(agent.adapterType, adapterConfig, agent.runtimeConfig);
+  const fingerprint = agentBillingFingerprint({
+    adapterType: agent.adapterType,
+    model: effectiveModel(agent.adapterType, adapterConfig),
+    aiConnection: binding ? { provider: text(binding.provider), method: text(binding.method), mode: text(binding.mode), connectionId: text(binding.connectionId) } : null,
+    platformInference: isAgentUsingPlatformInference(agent.runtimeConfig),
+    skills: readPaperclipSkillSyncPreference(adapterConfig).desiredSkills,
+    spendingClass,
+  });
+  return { fingerprint, spendingClass };
 }
 
 /** M5 decision 5: the harness each AI connection provider runs on, and its default model. */
@@ -228,6 +250,7 @@ function bindPorts(db: Db, publications: ActivityPublication[] | undefined): Mis
 
   return {
     insertMission: (values) => store.insert(values),
+    continuationOf: (missionId) => store.continuationOf(missionId),
     findByIdempotencyKey: (companyId, key) => store.findByIdempotencyKey(companyId, key),
     getMission: (companyId, id) => store.get(companyId, id),
     getMissionById: (id) => store.getById(id),
@@ -404,6 +427,12 @@ function bindPorts(db: Db, publications: ActivityPublication[] | undefined): Mis
       // The path the attachment routes serve; the run token reads it (S18).
       return rows.map((row) => ({ id: row.id, name: row.name ?? "file", contentType: row.contentType, byteSize: Number(row.byteSize),
         contentPath: `/api/attachments/${row.id}/content` }));
+    },
+    async moveMissionTasks(companyId, rootIssueId, projectId) {
+      const moved = await db.update(issues).set({ projectId, projectWorkspaceId: null, updatedAt: new Date() })
+        .where(and(eq(issues.companyId, companyId), or(eq(issues.id, rootIssueId), eq(issues.parentId, rootIssueId))))
+        .returning({ id: issues.id });
+      return moved.length;
     },
     async projectBudgetAmount(companyId, projectId) {
       const [policy] = await db.select({ amount: budgetPolicies.amount }).from(budgetPolicies).where(and(
@@ -757,6 +786,8 @@ function bindPorts(db: Db, publications: ActivityPublication[] | undefined): Mis
     },
     setNodeIssue: (nodeId, issueId) => store.setNodeIssue(nodeId, issueId),
     startReworkRound: (nodeId, round, now) => store.startReworkRound(nodeId, round, now),
+    setNodeReworkPending: (nodeId, round, checkNodeKey) => store.setNodeReworkPending(nodeId, round, checkNodeKey),
+    moveNodeIssue: (fromNodeId, toNodeId, issueId) => store.moveNodeIssue(fromNodeId, toNodeId, issueId),
     async verificationFailureNote(companyId, issueId) {
       const [issue] = await db.select({ assigneeAgentId: issues.assigneeAgentId, startedAt: issues.startedAt }).from(issues)
         .where(and(eq(issues.companyId, companyId), eq(issues.id, issueId)));
@@ -793,6 +824,7 @@ function bindPorts(db: Db, publications: ActivityPublication[] | undefined): Mis
         id: missionNodes.id, nodeKey: missionNodes.nodeKey, kind: missionNodes.kind, roleKey: missionNodes.roleKey,
         position: missionNodes.position, issueId: missionNodes.issueId, reworkRound: missionNodes.reworkRound,
         reworkRequestedAt: missionNodes.reworkRequestedAt, addedInRevisionId: missionNodes.addedInRevisionId,
+        reworkPendingRound: missionNodes.reworkPendingRound, reworkPendingCheckKey: missionNodes.reworkPendingCheckKey,
         title: issues.title, identifier: issues.identifier, status: issues.status, assigneeAgentId: issues.assigneeAgentId,
         startedAt: issues.startedAt, updatedAt: issues.updatedAt, openBlockers: blockers,
       }).from(missionNodes)
@@ -800,6 +832,35 @@ function bindPorts(db: Db, publications: ActivityPublication[] | undefined): Mis
         .where(and(eq(missionNodes.companyId, companyId), eq(missionNodes.missionId, missionId), isNull(missionNodes.retiredAt)))
         .orderBy(missionNodes.position);
       return rows.map((row) => ({ ...row, openBlockers: Number(row.openBlockers ?? 0) })) as MissionNodeState[];
+    },
+    changeMissionAgent: (input) => changeMissionAgent(db, input),
+    async agentHasLiveRun(companyId, agentId) {
+      const [run] = await db.select({ id: heartbeatRuns.id }).from(heartbeatRuns)
+        .where(and(eq(heartbeatRuns.companyId, companyId), eq(heartbeatRuns.agentId, agentId), inArray(heartbeatRuns.status, ACTIVE_RUN_STATUSES))).limit(1);
+      return Boolean(run);
+    },
+    async agentBillingNow(companyId, agentIds) {
+      const result = new Map<string, { fingerprint: string; spendingClass: MissionSpendingClass; latestRevisionId: string | null }>();
+      if (!agentIds.length) return result;
+      const rows = await db.select({ id: agents.id, adapterType: agents.adapterType, adapterConfig: agents.adapterConfig, runtimeConfig: agents.runtimeConfig, status: agents.status })
+        .from(agents).where(and(eq(agents.companyId, companyId), inArray(agents.id, [...agentIds])));
+      for (const row of rows) {
+        if (row.status === "terminated") continue;
+        const [latest] = await db.select({ id: agentConfigRevisions.id }).from(agentConfigRevisions)
+          .where(eq(agentConfigRevisions.agentId, row.id)).orderBy(desc(agentConfigRevisions.createdAt)).limit(1);
+        result.set(row.id, { ...agentBillingNowOf(row), latestRevisionId: latest?.id ?? null });
+      }
+      return result;
+    },
+    async rollbackAgentConfiguration(companyId, agentId, revisionId, userId) {
+      const [agent] = await db.select({ id: agents.id }).from(agents).where(and(eq(agents.companyId, companyId), eq(agents.id, agentId)));
+      if (!agent) return { ok: false, detail: "The agent is gone" };
+      try {
+        const rolledBack = await agentService(db).rollbackConfigRevision(agentId, revisionId, { userId });
+        return rolledBack ? { ok: true } : { ok: false, detail: "The earlier configuration is gone" };
+      } catch (error) {
+        return { ok: false, detail: error instanceof Error ? error.message : "The earlier configuration cannot be restored" };
+      }
     },
     async agentStaffing(companyId, agentId) {
       const [agent] = await db.select().from(agents).where(and(eq(agents.companyId, companyId), eq(agents.id, agentId)));
@@ -812,7 +873,8 @@ function bindPorts(db: Db, publications: ActivityPublication[] | undefined): Mis
         unassignableReason = typeof details?.reason === "string" ? details.reason : "unassignable";
       }
       const adapterConfig = (agent.adapterConfig ?? {}) as Record<string, unknown>;
-      return { id: agent.id, name: agent.name, status: agent.status, unassignableReason, spendingClass: spendingClassOf(agent.adapterType, adapterConfig, agent.runtimeConfig) };
+      return { id: agent.id, name: agent.name, status: agent.status, unassignableReason, lifecycleState: agent.lifecycleState,
+        spendingClass: spendingClassOf(agent.adapterType, adapterConfig, agent.runtimeConfig) };
     },
     async findMissionAgent(companyId, missionId, roleKey) {
       const [agent] = await db.select({ id: agents.id, status: agents.status }).from(agents).where(and(
@@ -935,33 +997,88 @@ function bindPorts(db: Db, publications: ActivityPublication[] | undefined): Mis
  * Strategist's run limits and a monthly hard stop. The spending class is
  * predicted again from the final configuration and must match the estimate.
  */
+/**
+ * The model and credentials a mission agent gets from a candidate (M2, M5,
+ * M6): a shared AI connection is bound, with no key copied; otherwise the
+ * source agent's company secret references and Orqestra's key flag are copied.
+ */
+async function candidateConfig(
+  db: Db, companyId: string, model: string, connection: ModelConnection | null,
+  source: { adapterConfig: unknown; runtimeConfig: unknown } | null,
+): Promise<{ ok: true; adapterConfig: Record<string, unknown>; runtimeConfig: Record<string, unknown> }
+  | { ok: false; code: "role_model_unset" | "role_spending_class_changed"; detail: string }> {
+  if (connection) {
+    // M5 decision 6: bind the shared connection; no key is copied. It must still be open to every agent.
+    const open = (await openSharedAiConnections(db, companyId))
+      .find((entry) => entry.connectionId === connection.connectionId && entry.grantId === connection.grantId);
+    if (!open) return { ok: false, code: "role_model_unset", detail: "The AI connection is gone or no longer open to every agent" };
+    return { ok: true, adapterConfig: { model },
+      runtimeConfig: { aiConnection: { provider: open.provider, method: open.method, mode: "shared", connectionId: open.connectionId, grantId: open.grantId } } };
+  }
+  if (!source) return { ok: false, code: "role_model_unset", detail: "The agent the model was seen on is gone or changed its adapter" };
+  const credentials = copyCredentialEnv(((source.adapterConfig ?? {}) as Record<string, unknown>).env);
+  if (!credentials.ok) {
+    return { ok: false, code: "role_spending_class_changed",
+      detail: `The source agent's ${credentials.key} is ${credentials.reason === "user_secret" ? "a person's own secret" : "an inline key"} and is never copied` };
+  }
+  // A source agent on Orqestra's key passes the key on: the agent runs through
+  // the same platform proxy, never with a copied credential.
+  const platformKey = isAgentUsingPlatformInference(source.runtimeConfig);
+  return { ok: true, adapterConfig: { model, ...(Object.keys(credentials.env).length ? { env: credentials.env } : {}) },
+    runtimeConfig: platformKey ? { platformInference: true } : {} };
+}
+
+/**
+ * M6 decisions 3-4: moves a hired agent to another model candidate of its
+ * harness, and sets the catalog skills the mission manages. Keys the agent's
+ * other configuration; the new class must be the candidate's.
+ */
+async function changeMissionAgent(db: Db, input: MissionAgentChangeInput): Promise<MissionAgentChangeResult> {
+  const [agent] = await db.select().from(agents).where(and(eq(agents.companyId, input.companyId), eq(agents.id, input.agentId)));
+  if (!agent || agent.status === "terminated") return { ok: false, code: "mission_role_agent_unavailable", detail: "The role's agent is gone" };
+  if (agent.adapterType !== input.adapterType) {
+    return { ok: false, code: "mission_role_adapter_change", detail: `The agent runs on ${agent.adapterType}; a mission does not move it to another harness` };
+  }
+  const [found] = input.sourceAgentId
+    ? await db.select().from(agents).where(and(eq(agents.companyId, input.companyId), eq(agents.id, input.sourceAgentId)))
+    : [];
+  const source = found && found.status !== "terminated" && found.adapterType === input.adapterType ? found : null;
+  const config = await candidateConfig(db, input.companyId, input.model, input.connection, source);
+  if (!config.ok) return { ok: false, code: "mission_model_unavailable", detail: config.detail };
+  const { env: _oldEnv, ...keptAdapter } = (agent.adapterConfig ?? {}) as Record<string, unknown>;
+  const { aiConnection: _oldBinding, platformInference: _oldKey, ...keptRuntime } = (agent.runtimeConfig ?? {}) as Record<string, unknown>;
+  let adapterConfig: Record<string, unknown> = { ...keptAdapter, ...config.adapterConfig };
+  const runtimeConfig = { ...keptRuntime, ...config.runtimeConfig };
+  const predicted = spendingClassOf(input.adapterType, adapterConfig, runtimeConfig);
+  if (predicted !== input.expectedSpendingClass) {
+    return { ok: false, code: "mission_role_change_class", detail: `The agent would be ${predicted}, but the candidate is ${input.expectedSpendingClass}` };
+  }
+  // Skills the mission added and the change drops go; the agent's own skills stay.
+  const removeKeys = new Set(input.removeSkills.flatMap((id: string) => getCatalogSkill(id)?.key ?? []));
+  const sync = readPaperclipSkillSyncPreference(adapterConfig);
+  if (removeKeys.size) {
+    adapterConfig = writePaperclipSkillSyncPreference(adapterConfig, sync.desiredSkillEntries.filter((entry) => !removeKeys.has(entry.key)));
+  }
+  adapterConfig = (await withCatalogSkills(db, input.companyId, adapterConfig, input.addSkills)).adapterConfig;
+  try {
+    await agentService(db).update(agent.id, { adapterConfig, runtimeConfig } as never, {
+      expectedConfigurationRevision: agentConfigurationRevision(agent as never),
+      recordRevision: { source: "missions" },
+    } as never);
+  } catch (error) {
+    return { ok: false, code: "mission_role_agent_unavailable", detail: error instanceof Error ? error.message : "The agent could not be changed" };
+  }
+  return { ok: true };
+}
+
 async function hireMissionAgent(db: Db, input: MissionHireInput): Promise<MissionHireResult> {
   const [found] = input.sourceAgentId
     ? await db.select().from(agents).where(and(eq(agents.companyId, input.companyId), eq(agents.id, input.sourceAgentId)))
     : [];
   const source = found && found.status !== "terminated" && found.adapterType === input.adapterType ? found : null;
-  let base: { adapterType: string; lifecycleState: string; status: string; id: string; adapterConfig: Record<string, unknown>; runtimeConfig: Record<string, unknown> };
-  if (input.connection) {
-    // M5 decision 6: bind the shared connection; no key is copied. It must still be open to every agent.
-    const open = (await openSharedAiConnections(db, input.companyId))
-      .find((entry) => entry.connectionId === input.connection!.connectionId && entry.grantId === input.connection!.grantId);
-    if (!open) return { ok: false, code: "role_model_unset", detail: "The AI connection is gone or no longer open to every agent" };
-    base = { adapterType: input.adapterType, lifecycleState: "ready", status: "idle", id: "", adapterConfig: { model: input.model },
-      runtimeConfig: { aiConnection: { provider: open.provider, method: open.method, mode: "shared", connectionId: open.connectionId, grantId: open.grantId } } };
-  } else {
-    if (!source) return { ok: false, code: "role_model_unset", detail: "The agent the model was seen on is gone or changed its adapter" };
-    const credentials = copyCredentialEnv(((source.adapterConfig ?? {}) as Record<string, unknown>).env);
-    if (!credentials.ok) {
-      return { ok: false, code: "role_spending_class_changed",
-        detail: `The source agent's ${credentials.key} is ${credentials.reason === "user_secret" ? "a person's own secret" : "an inline key"} and is never copied` };
-    }
-    // A source agent on Orqestra's key passes the key on: the hire runs through
-    // the same platform proxy, never with a copied credential.
-    const platformKey = isAgentUsingPlatformInference(source.runtimeConfig);
-    base = { adapterType: input.adapterType, lifecycleState: "ready", status: "idle", id: "", adapterConfig: {
-      model: input.model, ...(Object.keys(credentials.env).length ? { env: credentials.env } : {}),
-    }, runtimeConfig: platformKey ? { platformInference: true } : {} };
-  }
+  const config = await candidateConfig(db, input.companyId, input.model, input.connection, source);
+  if (!config.ok) return config;
+  const base = { adapterType: input.adapterType, lifecycleState: "ready", status: "idle", id: "", adapterConfig: config.adapterConfig, runtimeConfig: config.runtimeConfig };
   const { patch } = guardPatch(base as never, input.settings);
   const predicted = spendingClassOf(input.adapterType, patch.adapterConfig, patch.runtimeConfig);
   if (predicted !== input.expectedSpendingClass) {

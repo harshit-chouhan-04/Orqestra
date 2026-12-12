@@ -8,6 +8,10 @@ import {
   missionPhaseCommandSchema,
   missionPlanProposalSchema,
   resumeMissionSchema,
+  undoMissionAgentChangeSchema,
+  changeMissionRoleSchema,
+  moveMissionSchema,
+  continueMissionSchema,
   missionChangeRequestSchema,
   missionListQuerySchema,
   saveMissionDraftSchema,
@@ -225,6 +229,61 @@ export function missionRoutes(db: Db, storage?: Pick<StorageService, "getObject"
       executionBudgetCents: req.body.executionBudgetCents,
       userId: boardUserId(req),
       canManageBudgets: canManageBudgets(req),
+    }));
+  }));
+
+  // M6 decision 8: continue a mission imported while it ran; answers with the new round.
+  router.post("/companies/:companyId/missions/:missionId/continue", validate(continueMissionSchema), handle(async (req, res) => {
+    const companyId = await boardScope(req, { write: true });
+    res.json(await missions.continueImported({ companyId, missionId: req.params.missionId as string, userId: boardUserId(req) }));
+  }));
+
+  // M6 decision 7: move a stopped mission to another project the person can open.
+  router.post("/companies/:companyId/missions/:missionId/move", validate(moveMissionSchema), handle(async (req, res) => {
+    const companyId = await boardScope(req, { write: true });
+    const decision = await access.decide({ actor: req.actor, action: "project:read", resource: { type: "project", companyId, projectId: req.body.projectId } });
+    if (!decision.allowed) throw forbidden("You cannot open that project");
+    res.json(await missions.move({
+      companyId,
+      missionId: req.params.missionId as string,
+      expectedPhaseVersion: req.body.expectedPhaseVersion,
+      projectId: req.body.projectId,
+      userId: boardUserId(req),
+      canManageBudgets: canManageBudgets(req),
+    }));
+  }));
+
+  // M6 decision 3: what a role can change to, and the change.
+  router.get("/companies/:companyId/missions/:missionId/roles/:roleKey/options", handle(async (req, res) => {
+    const companyId = await boardScope(req);
+    res.json(await missions.roleOptions(companyId, req.params.missionId as string, req.params.roleKey as string));
+  }));
+
+  router.post("/companies/:companyId/missions/:missionId/roles/:roleKey/change", validate(changeMissionRoleSchema), handle(async (req, res) => {
+    const companyId = await boardScope(req, { write: true });
+    res.json(await missions.changeRole({
+      companyId,
+      missionId: req.params.missionId as string,
+      roleKey: req.params.roleKey as string,
+      expectedPhaseVersion: req.body.expectedPhaseVersion,
+      adapterType: req.body.adapterType,
+      model: req.body.model,
+      connectionId: req.body.connectionId,
+      skills: req.body.skills,
+      userId: boardUserId(req),
+      canManageBudgets: canManageBudgets(req),
+    }));
+  }));
+
+  // M6 decision 2: put back the agent whose edit paused the mission.
+  router.post("/companies/:companyId/missions/:missionId/agent-changes/undo", validate(undoMissionAgentChangeSchema), handle(async (req, res) => {
+    const companyId = await boardScope(req, { write: true });
+    res.json(await missions.undoAgentChange({
+      companyId,
+      missionId: req.params.missionId as string,
+      expectedPhaseVersion: req.body.expectedPhaseVersion,
+      roleKey: req.body.roleKey,
+      userId: boardUserId(req),
     }));
   }));
 

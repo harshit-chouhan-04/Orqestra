@@ -24,7 +24,7 @@ import { slackTestMessageSchema, slackTestMessageResultSchema, slackManagerAutho
 import { experimentalApiMetadata } from "./experimental-api-metadata.js";
 import { LINK_PREVIEW_BATCH_LIMIT, ATTENTION_SOURCE_KINDS } from "@paperclipai/shared";
 import { creditAdjustmentSchema, createDesignerConversationSchema, renameDesignerConversationSchema, sendDesignerMessageSchema } from "@paperclipai/shared";
-import { cancelMissionSchema, createMissionSchema, launchMissionSchema, missionBriefProposalSchema, missionChangeRequestSchema, missionListQuerySchema, missionPhaseCommandSchema, missionPlanProposalSchema, resumeMissionSchema, saveMissionDraftSchema, updateMissionSettingsSchema } from "@paperclipai/shared";
+import { cancelMissionSchema, createMissionSchema, launchMissionSchema, missionBriefProposalSchema, missionChangeRequestSchema, missionListQuerySchema, missionPhaseCommandSchema, missionPlanProposalSchema, resumeMissionSchema, saveMissionDraftSchema, undoMissionAgentChangeSchema, changeMissionRoleSchema, moveMissionSchema, continueMissionSchema, updateMissionSettingsSchema } from "@paperclipai/shared";
 import { agentCaseHandoffSchema, caseWorkflowDocumentTextSchema, doneCaseHandoffSchema, createWorkflowSchema, updateWorkflowSchema, listWorkflowsSchema, readWorkflowQuerySchema } from "@paperclipai/shared";
 import {
   experimentalApiDocs,
@@ -1556,6 +1556,10 @@ const BOARD_ONLY_OPERATIONS = new Set([
   "POST /api/companies/{companyId}/missions/{missionId}/retry",
   "POST /api/companies/{companyId}/missions/{missionId}/launch",
   "POST /api/companies/{companyId}/missions/{missionId}/resume",
+  "POST /api/companies/{companyId}/missions/{missionId}/agent-changes/undo",
+  "POST /api/companies/{companyId}/missions/{missionId}/move",
+  "POST /api/companies/{companyId}/missions/{missionId}/continue",
+  "POST /api/companies/{companyId}/missions/{missionId}/roles/{roleKey}/change",
   "POST /api/companies/{companyId}/missions/{missionId}/changes",
   "POST /api/companies/{companyId}/missions/{missionId}/inputs-ready",
   // Workload identity status and key rotation are board-only (assertBoard in routes/workload-identity.ts).
@@ -8509,6 +8513,28 @@ registry.registerPath({
   responses: { 200: r.ok(), 401: r.unauthorized, 403: r.forbidden, 404: r.notFound },
 });
 
+const missionRoleParams = missionParams.extend({ roleKey: z.string() });
+
+registry.registerPath({
+  method: "get",
+  path: "/api/companies/{companyId}/missions/{missionId}/roles/{roleKey}/options",
+  tags: ["missions"],
+  summary: "What a mission role can change to",
+  description: `The model candidates and catalog skills of a fresh capability snapshot, and whether the role can change now. ${MISSIONS_OFF}`,
+  request: { params: missionRoleParams },
+  responses: { 200: r.ok(), 401: r.unauthorized, 403: r.forbidden, 404: r.notFound },
+});
+
+registry.registerPath({
+  method: "post",
+  path: "/api/companies/{companyId}/missions/{missionId}/roles/{roleKey}/change",
+  tags: ["missions"],
+  summary: "Move a hired mission role to another model, and set its skills",
+  description: `Board members only. Refused for an agent the mission reused, while the agent runs (409), or when the rest of the work would not fit the execution budget (409). A model billed per use needs budget permission. ${MISSIONS_OFF}`,
+  request: { params: missionRoleParams, body: jsonBody(changeMissionRoleSchema) },
+  responses: { 200: r.ok(), 400: r.badRequest, 401: r.unauthorized, 403: r.forbidden, 404: r.notFound, 409: r.conflict, 422: r.unprocessable },
+});
+
 registry.registerPath({
   method: "get",
   path: "/api/companies/{companyId}/missions/{missionId}/deliverables.zip",
@@ -8528,6 +8554,9 @@ for (const [command, summary, schema] of [
   ["launch", "Start work on an approved mission plan", launchMissionSchema],
   ["resume", "Resume a stopped mission", resumeMissionSchema],
   ["changes", "Ask a launched mission for changes; the Strategist revises its plan", missionChangeRequestSchema],
+  ["agent-changes/undo", "Put back the agent whose edit paused the mission", undoMissionAgentChangeSchema],
+  ["move", "Move a stopped mission to another project", moveMissionSchema],
+  ["continue", "Continue a mission imported while it ran, as a new round with its plan", continueMissionSchema],
 ] as const) {
   registry.registerPath({
     method: "post",

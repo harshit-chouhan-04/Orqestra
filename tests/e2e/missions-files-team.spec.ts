@@ -79,6 +79,10 @@ function staffingMission(companyId: string, missionId: string, approvalId: strin
     rework: { max: 2 },
     revision: null,
     inputsHeldUntil: null,
+    // Fields M5 and M6 added to the view.
+    billingMismatch: null,
+    agentChanges: [],
+    pendingConfirmations: [],
   } as unknown as MissionView;
 }
 

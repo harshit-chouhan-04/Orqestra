@@ -94,6 +94,8 @@ export const missions = pgTable(
     parentMissionId: uuid("parent_mission_id"),
     /** M3: 1 for a new mission, parent + 1 for a follow-up round. */
     round: integer("round").notNull().default(1),
+    /** M6 decision 8: `continue` for a round that carries on an imported mission's plan; null otherwise. */
+    roundKind: text("round_kind"),
     /** M3: project spend when a follow-up round was created; its planning spend counts from here. */
     planningSpendBaselineCents: text("planning_spend_baseline_cents"),
     /** M3: the board's open change request while the plan is revised. */
@@ -204,6 +206,16 @@ export const missionRoles = pgTable(
     hireApprovalId: uuid("hire_approval_id"),
     /** The spending class shown in the approved estimate. */
     expectedSpendingClass: text("expected_spending_class"),
+    /**
+     * M6 decision 1: what the agent's billing looked like when the mission last
+     * accepted it (adapter, model, AI connection, Orqestra's key, skills and the
+     * predicted class), as canonical JSON. An edit that changes it is a mission event.
+     */
+    agentBillingFingerprint: text("agent_billing_fingerprint"),
+    /** M6 decision 2: the agent's configuration revision at that time; Undo rolls back to it. */
+    agentConfigRevisionId: uuid("agent_config_revision_id"),
+    /** M6 decision 4: catalog skill ids the mission added to its hire; a role change removes only these. */
+    skills: jsonb("skills").$type<string[]>().notNull().default([]),
     failureCode: text("failure_code"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
@@ -243,6 +255,13 @@ export const missionNodes = pgTable(
     reworkRound: integer("rework_round").notNull().default(0),
     /** M3: when the latest rework round was requested; the check failed again only if it started after this. */
     reworkRequestedAt: timestamp("rework_requested_at", { withTimezone: true }),
+    /**
+     * M6 decision 6 (S34): a started dependent of reworked work whose task was
+     * not done yet; it is sent back for this round once its task is done.
+     */
+    reworkPendingRound: integer("rework_pending_round"),
+    /** M6: the failed check of that round, named in the comment. */
+    reworkPendingCheckKey: text("rework_pending_check_key"),
     /** M3: a revision removed this node; its task was cancelled and the mission no longer follows it. */
     retiredAt: timestamp("retired_at", { withTimezone: true }),
     /** M3: the plan revision that added (or brought back) this node; part of its task's idempotency key. */

@@ -128,6 +128,8 @@ export const MISSION_STOP_CODES = [
   "run_billing_unexpected",
   // M5 decision 17: the mission came from a company bundle while it was still running; it is history.
   "imported",
+  // M6 decision 1: someone edited a staffed role's agent so it is billed in another class.
+  "role_agent_changed",
 ] as const;
 export type MissionStopCode = (typeof MISSION_STOP_CODES)[number];
 
@@ -520,6 +522,34 @@ export const missionPhaseCommandSchema = z.object({
   expectedPhaseVersion: z.number().int().min(0),
 }).strict();
 
+/** M6 decision 8: carries on a mission imported while it ran, as a new round with its plan. No fields. */
+export const continueMissionSchema = z.object({}).strict();
+
+/** M6 decision 7: moves a stopped mission, or one not launched yet, to another project of the company. */
+export const moveMissionSchema = z.object({
+  expectedPhaseVersion: z.number().int().min(0),
+  projectId: z.string().uuid(),
+}).strict();
+export type MoveMission = z.infer<typeof moveMissionSchema>;
+
+/** M6 decision 3: moves a hired role's agent to another model candidate, and sets its mission skills. */
+export const changeMissionRoleSchema = z.object({
+  expectedPhaseVersion: z.number().int().min(0),
+  adapterType: z.string().trim().min(1).max(100),
+  model: z.string().trim().min(1).max(200),
+  /** The shared AI connection of the candidate, when it runs on one. */
+  connectionId: z.string().uuid().nullable().default(null),
+  skills: z.array(z.string().trim().min(1).max(200)).max(5).default([]),
+}).strict();
+export type ChangeMissionRole = z.infer<typeof changeMissionRoleSchema>;
+
+/** M6 decision 2: puts back the agent of a role whose edit paused the mission. */
+export const undoMissionAgentChangeSchema = z.object({
+  expectedPhaseVersion: z.number().int().min(0),
+  roleKey: missionKeySchema,
+}).strict();
+export type UndoMissionAgentChange = z.infer<typeof undoMissionAgentChangeSchema>;
+
 export const resumeMissionSchema = z.object({
   expectedPhaseVersion: z.number().int().min(0),
   planningBudgetCents: cents(1_000_000).optional(),
@@ -708,6 +738,21 @@ export interface MissionTeamRoleView {
   hireApprovalId: string | null;
   spendingClass: MissionSpendingClass | null;
   failureCode: MissionStopCode | null;
+  /** M6 decision 4: catalog skill ids the mission added to this role's hire. */
+  skills: string[];
+  /** M6 decision 3: the board can change this role's model or skills from the mission now. */
+  canChange: boolean;
+}
+
+/** M6 decision 3: what a role can change to, from a fresh capability snapshot. */
+export interface MissionRoleOptions {
+  roleKey: string;
+  canChange: boolean;
+  /** Why it cannot change now, when it cannot. */
+  reason: string | null;
+  current: { adapterType: string | null; model: string | null; spendingClass: MissionSpendingClass | null; skills: string[] };
+  models: Array<{ adapterType: string; model: string; spendingClass: MissionSpendingClass; connection: { connectionId: string; name: string; provider: string } | null }>;
+  catalogSkills: Array<{ id: string; name: string; description: string }>;
 }
 
 export interface MissionNodeView {
@@ -808,6 +853,8 @@ export interface MissionView extends MissionSummary {
   inputsHeldUntil: string | null;
   /** M5: the run whose billing paused the mission, while a person has not resumed it. */
   billingMismatch: MissionBillingMismatch | null;
+  /** M6 decision 1: edits that paused the mission, while it is paused for them. */
+  agentChanges: MissionAgentChange[];
   /** M5: confirmations a person owes on the mission's tasks, oldest first. */
   pendingConfirmations: MissionPendingConfirmation[];
   /** M5: each deliverable of the brief and the outputs its producing tasks linked; null before launch. */
@@ -832,6 +879,17 @@ export interface MissionDeliverableView {
   kind: MissionDeliverableKind;
   required: boolean;
   outputs: MissionDeliverableOutput[];
+}
+
+/** M6 decision 1: an edit to a staffed role's agent that changed how it is billed. */
+export interface MissionAgentChange {
+  roleKey: string;
+  agentId: string;
+  /** The class the mission had accepted, or null when it cannot tell. */
+  fromClass: MissionSpendingClass | null;
+  toClass: MissionSpendingClass;
+  /** M6 decisions 2 and 4: only an agent the mission hired, with a revision to go back to. */
+  canUndo: boolean;
 }
 
 /** M5: what a run's cost events showed, against the class its estimate approved. */

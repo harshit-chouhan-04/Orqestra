@@ -27,6 +27,8 @@ import { launchBlockers } from "./launch.js";
 import { appliedRevisionId, approvedPlan, type ApprovedPlan } from "./staffing.js";
 import type { RunningEstimate } from "./proposals.js";
 import { diffPlans } from "../domain/revision.js";
+import { agentChangesOf, readRoleAgents } from "./agent-changes.js";
+import { roleChangeBlocker } from "./role-change.js";
 import { canRequestChanges } from "../domain/state-machine.js";
 
 export function missionSummary(mission: MissionRecord, digest: MissionDigest): MissionSummary {
@@ -217,6 +219,7 @@ export async function missionView(ports: MissionPorts, mission: MissionRecord): 
     revision: await revisionView(ports, mission, plan, mission.phase === "approved" ? launchPlan : null),
     inputsHeldUntil: mission.inputsHeldUntil?.toISOString() ?? null,
     billingMismatch: await billingMismatchView(ports, mission),
+    agentChanges: mission.stopCode === "role_agent_changed" ? agentChangesOf(await readRoleAgents(ports, mission)) : [],
     pendingConfirmations,
     deliverables: await missionDeliverables(ports, mission),
   };
@@ -303,6 +306,8 @@ async function executionView(
       hireApprovalId: role.hireApprovalId,
       spendingClass: role.expectedSpendingClass ?? planRoles.find((entry) => entry.roleKey === role.roleKey)?.resolvedModel?.spendingClass ?? null,
       failureCode: role.failureCode as MissionTeamRoleView["failureCode"],
+      skills: role.skills ?? [],
+      canChange: roleChangeBlocker(mission, role) === null,
     };
   }));
   return {

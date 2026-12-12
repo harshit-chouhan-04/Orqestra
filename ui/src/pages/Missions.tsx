@@ -27,7 +27,7 @@ import { queryKeys } from "../lib/queryKeys";
 import { formatCents, issueUrl } from "../lib/utils";
 import { createUuid } from "../lib/uuid";
 import { buildDocumentAnnotationHash } from "../lib/document-annotation-hash";
-import { Link, useParams } from "@/lib/router";
+import { Link, useNavigate, useParams } from "@/lib/router";
 import { EmptyState } from "../components/EmptyState";
 import { PageSkeleton } from "../components/PageSkeleton";
 import { QueryErrorState, useQueryView } from "../components/QueryView";
@@ -120,6 +120,7 @@ const STOP_COPY: Record<MissionStopCode, string> = {
   rework_used_downstream: "A verifier rejected work that later tasks already used. Review those tasks, then retry.",
   replan_limit: "Tasks started while a revision waited, and the mission used its plan revisions. Retry to revise the plan once more.",
   run_billing_unexpected: "A run was billed differently from the class the approved estimate predicted. Check the agent's credentials, then resume to accept its billing.",
+  role_agent_changed: "Someone edited an agent of this mission, and it is now billed differently from the approved estimate. Accept the edit to go on, or undo it.",
   imported: "Imported from another company while it was running. It is history now; start a follow-up round to continue the work.",
 };
 
@@ -339,6 +340,35 @@ export function DeliverablesSection({ mission }: { mission: Pick<MissionView, "c
   );
 }
 
+/** M6: each agent edit that paused the mission, with Undo for an agent the mission hired. */
+export function AgentChangesList({ mission }: { mission: Pick<MissionView, "companyId" | "id" | "phaseVersion" | "agentChanges"> }) {
+  const queryClient = useQueryClient();
+  const { pushToast } = useToastActions();
+  const undo = useMutation({
+    mutationFn: (roleKey: string) => missionsApi.undoAgentChange(mission.companyId, mission.id, mission.phaseVersion, roleKey),
+    onSuccess: (next) => {
+      queryClient.setQueryData(queryKeys.missions.detail(mission.companyId, mission.id), next);
+      queryClient.invalidateQueries({ queryKey: queryKeys.missions.list(mission.companyId) });
+    },
+    onError: (error) => pushToast({ title: "The edit was not undone", body: errorMessage(error), tone: "error" }),
+  });
+  if (!mission.agentChanges?.length) return null;
+  return (
+    <ul className="space-y-2 text-sm">
+      {mission.agentChanges.map((change) => (
+        <li key={change.roleKey} className="flex flex-wrap items-center gap-2">
+          <span className="text-muted-foreground">
+            Role {change.roleKey} was {change.fromClass ? SPENDING_CLASS_LABEL[change.fromClass] : "billed another way"} and is now {SPENDING_CLASS_LABEL[change.toClass]}.
+          </span>
+          {change.canUndo ? (
+            <Button size="sm" variant="outline" onClick={() => undo.mutate(change.roleKey)} disabled={undo.isPending}>Undo the edit</Button>
+          ) : <span className="text-muted-foreground">This agent was not hired by the mission; change it on its own page.</span>}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 /** M5: which agent's run paused the mission, and how its billing differed from the estimate. */
 export function BillingMismatchLine({ mismatch }: { mismatch: NonNullable<MissionView["billingMismatch"]> }) {
   const billed = [
@@ -375,7 +405,7 @@ function MissionActions({ mission }: { mission: MissionView }) {
     onError: (error) => pushToast({ title: "The mission did not change", body: errorMessage(error), tone: "error" }),
   });
   const terminal = mission.terminalAt !== null;
-  if (terminal) return null;
+  if (terminal) return mission.stop?.code === "imported" ? <ContinueImported mission={mission} /> : null;
   return (
     <div className="flex items-center gap-2">
       {mission.phase === "blocked" ? (
@@ -384,10 +414,65 @@ function MissionActions({ mission }: { mission: MissionView }) {
       {/* Budget and credits pauses end on their own; the server refuses a manual resume. */}
       {mission.phase === "paused" && mission.stop?.code !== "execution_budget_reached" && mission.stop?.code !== "credits_exhausted"
         && mission.stop?.code !== "mission_budget_reached" ? (
-        <Button size="sm" onClick={() => run.mutate("resume")} disabled={run.isPending}>Resume</Button>
+        <Button size="sm" onClick={() => run.mutate("resume")} disabled={run.isPending}>
+          {mission.stop?.code === "role_agent_changed" ? "Accept and resume" : "Resume"}
+        </Button>
       ) : null}
       {mission.phase === "paused" && mission.stop?.code === "mission_budget_reached" ? <RaiseMissionBudget mission={mission} /> : null}
+      {mission.phase === "blocked" || mission.phase === "paused" ? <MoveMission mission={mission} /> : null}
       <Button size="sm" variant="outline" onClick={() => run.mutate("cancel")} disabled={run.isPending}>Cancel mission</Button>
+    </div>
+  );
+}
+
+/** M6 decision 8: a mission imported while it ran goes on as a new round with its plan, without the Strategist. */
+export function ContinueImported({ mission }: { mission: Pick<MissionView, "companyId" | "id"> }) {
+  const queryClient = useQueryClient();
+  const navigate = useNavigate();
+  const { pushToast } = useToastActions();
+  const go = useMutation({
+    mutationFn: () => missionsApi.continueImported(mission.companyId, mission.id),
+    onSuccess: (round) => {
+      queryClient.invalidateQueries({ queryKey: queryKeys.missions.list(mission.companyId) });
+      navigate(`/missions/${round.id}`);
+    },
+    onError: (error) => pushToast({ title: "The mission did not continue", body: errorMessage(error), tone: "error" }),
+  });
+  return <Button size="sm" onClick={() => go.mutate()} disabled={go.isPending}>Continue in a new round</Button>;
+}
+
+/** M6 decision 7: a stopped mission moves to another project of the company; its tasks go with it. */
+export function MoveMission({ mission }: { mission: Pick<MissionView, "companyId" | "id" | "phaseVersion" | "projectId"> }) {
+  const queryClient = useQueryClient();
+  const { pushToast } = useToastActions();
+  const [open, setOpen] = useState(false);
+  const [target, setTarget] = useState("");
+  const projects = useQuery({
+    queryKey: queryKeys.projects.list(mission.companyId),
+    queryFn: () => projectsApi.list(mission.companyId),
+    enabled: open,
+  });
+  const move = useMutation({
+    mutationFn: () => missionsApi.move(mission.companyId, mission.id, mission.phaseVersion, target),
+    onSuccess: (next) => {
+      queryClient.setQueryData(queryKeys.missions.detail(mission.companyId, mission.id), next);
+      queryClient.invalidateQueries({ queryKey: queryKeys.missions.list(mission.companyId) });
+      setOpen(false);
+    },
+    onError: (error) => pushToast({ title: "The mission did not move", body: errorMessage(error), tone: "error" }),
+  });
+  if (!open) return <Button size="sm" variant="outline" onClick={() => setOpen(true)}>Move to another project</Button>;
+  const choices = (projects.data ?? []).filter((project) => project.id !== mission.projectId && !project.archivedAt);
+  return (
+    <div className="flex items-center gap-2">
+      <Select value={target} onValueChange={setTarget}>
+        <SelectTrigger aria-label="Project" className="w-56"><SelectValue placeholder={projects.isLoading ? "Loading projects…" : "Pick a project"} /></SelectTrigger>
+        <SelectContent>
+          {choices.map((project) => <SelectItem key={project.id} value={project.id}>{project.name}</SelectItem>)}
+        </SelectContent>
+      </Select>
+      <Button size="sm" onClick={() => move.mutate()} disabled={!target || move.isPending}>Move</Button>
+      <Button size="sm" variant="ghost" onClick={() => setOpen(false)} disabled={move.isPending}>Cancel</Button>
     </div>
   );
 }
@@ -641,10 +726,12 @@ function RoundsSection({ mission }: { mission: MissionView }) {
 }
 
 function TeamSection({ mission }: { mission: MissionView }) {
+  const [changing, setChanging] = useState<string | null>(null);
   return (
     <ul className="space-y-1 text-sm">
       {mission.team.map((role) => (
-        <li key={role.roleKey} className="flex items-center justify-between gap-3">
+        <li key={role.roleKey} className="space-y-2">
+        <div className="flex items-center justify-between gap-3">
           <span className="truncate">
             {role.title}
             {role.agentId ? (
@@ -656,10 +743,92 @@ function TeamSection({ mission }: { mission: MissionView }) {
             {role.status === "awaiting_approval" && role.hireApprovalId ? (
               <Link to={`/approvals/${role.hireApprovalId}`} className="underline underline-offset-4">Review the hire</Link>
             ) : <span>{ROLE_STATUS_LABEL[role.status]}</span>}
+            {role.canChange && changing !== role.roleKey ? (
+              <Button size="sm" variant="ghost" onClick={() => setChanging(role.roleKey)}>Change</Button>
+            ) : null}
           </span>
+        </div>
+        {changing === role.roleKey ? (
+          <RoleChangeForm mission={mission} roleKey={role.roleKey} onDone={() => setChanging(null)} />
+        ) : null}
         </li>
       ))}
     </ul>
+  );
+}
+
+const candidateKey = (model: { adapterType: string; model: string; connection: { connectionId: string } | null }) =>
+  `${model.adapterType}|${model.model}|${model.connection?.connectionId ?? ""}`;
+
+/** M6 decision 3: move a hired role to another model of its harness, and pick the catalog skills the mission adds. */
+export function RoleChangeForm({ mission, roleKey, onDone }: { mission: Pick<MissionView, "companyId" | "id" | "phaseVersion">; roleKey: string; onDone: () => void }) {
+  const queryClient = useQueryClient();
+  const { pushToast } = useToastActions();
+  const options = useQuery({
+    queryKey: queryKeys.missions.roleOptions(mission.companyId, mission.id, roleKey),
+    queryFn: () => missionsApi.roleOptions(mission.companyId, mission.id, roleKey),
+  });
+  const [picked, setPicked] = useState<string | null>(null);
+  const [skills, setSkills] = useState<string[] | null>(null);
+  const change = useMutation({
+    mutationFn: () => {
+      const data = options.data!;
+      const model = data.models.find((entry) => candidateKey(entry) === picked)
+        ?? data.models.find((entry) => entry.adapterType === data.current.adapterType && entry.model === data.current.model)!;
+      return missionsApi.changeRole(mission.companyId, mission.id, roleKey, {
+        expectedPhaseVersion: mission.phaseVersion, adapterType: model.adapterType, model: model.model,
+        connectionId: model.connection?.connectionId ?? null, skills: skills ?? data.current.skills,
+      });
+    },
+    onSuccess: (next) => {
+      queryClient.setQueryData(queryKeys.missions.detail(mission.companyId, mission.id), next);
+      queryClient.invalidateQueries({ queryKey: queryKeys.missions.list(mission.companyId) });
+      onDone();
+    },
+    onError: (error) => pushToast({ title: "The role was not changed", body: errorMessage(error), tone: "error" }),
+  });
+  if (options.isLoading) return <p className="text-xs text-muted-foreground">Loading the models…</p>;
+  if (options.error || !options.data) return <p className="text-xs text-destructive">{errorMessage(options.error)}</p>;
+  const data = options.data;
+  if (!data.canChange) return <p className="text-xs text-muted-foreground">{data.reason}</p>;
+  const sameHarness = data.models.filter((model) => model.adapterType === data.current.adapterType);
+  const current = sameHarness.find((model) => model.model === data.current.model);
+  const value = picked ?? (current ? candidateKey(current) : "");
+  const chosenSkills = skills ?? data.current.skills;
+  return (
+    <div className="space-y-3 rounded-md border border-border p-3">
+      <label className="block space-y-1 text-xs">
+        <span className="text-muted-foreground">Model</span>
+        <Select value={value} onValueChange={setPicked}>
+          <SelectTrigger aria-label="Model"><SelectValue placeholder="Pick a model" /></SelectTrigger>
+          <SelectContent>
+            {sameHarness.map((model) => (
+              <SelectItem key={candidateKey(model)} value={candidateKey(model)}>
+                {model.model}{model.connection ? ` · ${model.connection.name}` : ""} · {SPENDING_CLASS_LABEL[model.spendingClass]}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </label>
+      {data.catalogSkills.length ? (
+        <fieldset className="space-y-1 text-xs">
+          <legend className="text-muted-foreground">Skills the mission adds</legend>
+          {data.catalogSkills.map((skill) => (
+            <label key={skill.id} className="flex items-center gap-2">
+              <Checkbox
+                checked={chosenSkills.includes(skill.id)}
+                onCheckedChange={(checked) => setSkills(checked ? [...chosenSkills, skill.id] : chosenSkills.filter((id) => id !== skill.id))}
+              />
+              <span>{skill.name}</span>
+            </label>
+          ))}
+        </fieldset>
+      ) : null}
+      <div className="flex justify-end gap-2">
+        <Button size="sm" variant="ghost" onClick={onDone} disabled={change.isPending}>Cancel</Button>
+        <Button size="sm" onClick={() => change.mutate()} disabled={change.isPending || !value}>Change the role</Button>
+      </div>
+    </div>
   );
 }
 
@@ -768,6 +937,7 @@ export function MissionDetail() {
         <Section title="Why it stopped">
           <p className="text-sm">{STOP_COPY[mission.stop.code] ?? mission.stop.code}</p>
           {mission.billingMismatch ? <BillingMismatchLine mismatch={mission.billingMismatch} /> : null}
+          <AgentChangesList mission={mission} />
         </Section>
       ) : null}
 

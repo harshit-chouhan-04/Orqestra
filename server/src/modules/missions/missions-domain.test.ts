@@ -563,8 +563,26 @@ describe("mission state machine", () => {
         expect(run(noSetting as MissionExecutionFacts)).toMatchObject({ to: "blocked", code: "verification_failed" });
       });
 
-      it("refuses to rework work that later work has already used", () => {
-        expect(run(failedReview({ publishStarted: true }))).toMatchObject({ to: "blocked", code: "rework_used_downstream", resumePhase: "executing" });
+      it("sends back started work that used the reworked work, directly or through other work (M6)", () => {
+        const execution = failedReview({ publishStarted: true });
+        execution.nodes.push(node({ nodeKey: "announce", kind: "production", dependsOn: ["publish"] }));
+        execution.nodes.push(node({ nodeKey: "later", kind: "production", started: false, issueStatus: "blocked", dependsOn: ["announce"] }));
+        expect(run(execution)).toMatchObject({ to: "executing",
+          effects: [{ kind: "start_rework", checkNodeKey: "review", nodeKeys: ["copy"], round: 1, dependentKeys: ["publish", "announce"] }] });
+      });
+
+      it("still stops when a deliverable that used the work was published (M6)", () => {
+        const execution = failedReview({ publishStarted: true });
+        execution.nodes[3] = { ...execution.nodes[3]!, issueStatus: "done", publish: true };
+        expect(run(execution)).toMatchObject({ to: "blocked", code: "rework_used_downstream", resumePhase: "executing" });
+      });
+
+      it("sends back a waiting dependent once its task is done, before the mission can complete (M6)", () => {
+        const execution = executing({ nodes: [
+          node({ nodeKey: "copy", kind: "production" }),
+          node({ nodeKey: "publish", kind: "production", dependsOn: ["copy"], reworkPending: true }),
+        ] });
+        expect(run(execution)).toMatchObject({ to: "executing", effects: [{ kind: "reopen_pending", nodeKeys: ["publish"] }] });
       });
 
       it("stops when a failed check names no work to redo", () => {
@@ -716,6 +734,12 @@ describe("plan revisions (M3)", () => {
     next.workforce.roles[1] = role("dev", "producer", "lead", { mode: "reuse", agentId: REUSED, rationale: "Here already" });
     const result = validateMissionPlan(next.workforce, next.graph, { ...planContext(), revision: { frozenNodes: [], staffedRoles: plan.workforce.roles } });
     expect(result.ok ? [] : result.issues).toEqual([expect.objectContaining({ code: "F2", path: "workforce.roles[1]" })]);
+  });
+
+  it("rejects a revision that keeps a role whose hire the board declined (F3, M6)", () => {
+    const next = validPlan();
+    const result = validateMissionPlan(next.workforce, next.graph, { ...planContext(), revision: { frozenNodes: [], staffedRoles: [], declinedRoleKeys: ["dev"] } });
+    expect(result.ok ? [] : result.issues).toEqual([expect.objectContaining({ code: "F3", path: "workforce.roles[1]" })]);
   });
 
   it("lists kept, changed, removed and added nodes, and new and dropped roles", () => {

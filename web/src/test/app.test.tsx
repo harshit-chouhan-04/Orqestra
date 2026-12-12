@@ -356,7 +356,7 @@ describe("Approving a new team (M4)", () => {
     const server = fakeServer({ "POST /api/approvals/ap1/approve": { body: { id: "ap1", status: "approved" } } });
     view = render(<TeamList mission={mission} />);
     await settle();
-    expect(view.container.querySelectorAll("button").length).toBe(2);
+    expect([...view.container.querySelectorAll("button:not([role=checkbox])")].map((button) => button.textContent)).toEqual(["Approve the team", "Decline"]);
     expect(view.container.textContent).toContain("Approve your new team");
     expect(view.container.textContent).toContain("Writer (new)");
     expect(view.container.textContent).toContain("Designer (new)");
@@ -364,6 +364,18 @@ describe("Approving a new team (M4)", () => {
     await settle();
     expect(server.calls.map((call) => `${call.method} ${call.path}`)).toEqual(["POST /api/approvals/ap1/approve"]);
     expect(view.container.textContent).toContain("Approved. Your team will be ready shortly.");
+  });
+
+  it("hires only the members left ticked (M6)", async () => {
+    const server = fakeServer({ "POST /api/approvals/ap1/approve": { body: { id: "ap1", status: "approved" } } });
+    view = render(<TeamList mission={mission} />);
+    await settle();
+    await click(view.container.querySelectorAll("[role=checkbox]")[1]!);
+    await settle();
+    expect(view.container.textContent).toContain("Your plan is then revised to do their work another way.");
+    await click(byText(view.container, "Approve 1 of 2", "button"));
+    await settle();
+    expect(server.calls.map((call) => [call.path, call.body])).toEqual([["/api/approvals/ap1/approve", { decisions: { "a-designer": "declined" } }]]);
   });
 
   it("declines the whole team with one call", async () => {

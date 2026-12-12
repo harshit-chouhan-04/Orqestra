@@ -1,4 +1,4 @@
-import type { CreateMission, MissionListPage, MissionListQuery, MissionSettingsView, MissionView, UpdateMissionSettings } from "@paperclipai/shared";
+import type { CreateMission, MissionListPage, MissionListQuery, MissionSettingsView, MissionView, UpdateMissionSettings, ChangeMissionRole, MissionRoleOptions } from "@paperclipai/shared";
 import { api } from "./client";
 
 const base = (companyId: string) => `/companies/${companyId}/missions`;
@@ -30,6 +30,21 @@ export const missionsApi = {
   /** M4: a mission stopped at its own budget in a shared project continues with a larger execution budget. */
   resumeWithBudget: (companyId: string, missionId: string, expectedPhaseVersion: number, executionBudgetCents: number) =>
     api.post<MissionView>(`${base(companyId)}/${missionId}/resume`, { expectedPhaseVersion, executionBudgetCents }),
+  /** M6: continue a mission imported while it ran; returns the new round. */
+  continueImported: (companyId: string, missionId: string) =>
+    api.post<MissionView>(`${base(companyId)}/${missionId}/continue`, {}),
+  /** M6: move a stopped mission to another project. */
+  move: (companyId: string, missionId: string, expectedPhaseVersion: number, projectId: string) =>
+    api.post<MissionView>(`${base(companyId)}/${missionId}/move`, { expectedPhaseVersion, projectId }),
+  /** M6: what a role can change to. */
+  roleOptions: (companyId: string, missionId: string, roleKey: string) =>
+    api.get<MissionRoleOptions>(`${base(companyId)}/${missionId}/roles/${encodeURIComponent(roleKey)}/options`),
+  /** M6: move a hired role to another model, and set its mission skills. */
+  changeRole: (companyId: string, missionId: string, roleKey: string, body: ChangeMissionRole) =>
+    api.post<MissionView>(`${base(companyId)}/${missionId}/roles/${encodeURIComponent(roleKey)}/change`, body),
+  /** M6: put back the agent whose edit paused the mission. */
+  undoAgentChange: (companyId: string, missionId: string, expectedPhaseVersion: number, roleKey: string) =>
+    api.post<MissionView>(`${base(companyId)}/${missionId}/agent-changes/undo`, { expectedPhaseVersion, roleKey }),
   /** M3: ask a launched mission for changes; the Strategist revises its plan. */
   requestChanges: (companyId: string, missionId: string, expectedPhaseVersion: number, text: string) =>
     api.post<MissionView>(`${base(companyId)}/${missionId}/changes`, { expectedPhaseVersion, text }),

@@ -149,6 +149,7 @@ export const STOP_COPY: Record<MissionStopCode, string> = {
   rework_used_downstream: "A check found a problem in work that later steps already used. Review those steps, then try again.",
   replan_limit: "Some steps started while your changes waited, and this request can't be revised again. Try again to update the plan once more.",
   run_billing_unexpected: "Paused: some work was billed differently from the plan you approved. Check the AI account it used. Resume to accept the new billing and continue.",
+  role_agent_changed: "Paused: someone changed a team member's AI setup, so its work is now billed differently from the plan you approved. Resume to accept the change and continue.",
   imported: "This request was copied from another workspace while it was running. Start a new round to continue it.",
 };
 

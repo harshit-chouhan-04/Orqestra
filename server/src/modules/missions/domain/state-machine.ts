@@ -23,7 +23,7 @@ export const MISSION_STAFFING_RECHECK_MS = 15 * 60_000;
 
 /** What the reconciler read about a launched mission (M2). */
 export interface MissionExecutionFacts {
-  roles: Array<{ roleKey: string; status: MissionRoleStaffingStatus; failureCode: string | null }>;
+  roles: Array<{ roleKey: string; status: MissionRoleStaffingStatus; failureCode: string | null; mode?: "reuse" | "hire" }>;
   nodes: Array<{
     nodeKey: string;
     kind: MissionNodeKind;
@@ -39,6 +39,10 @@ export interface MissionExecutionFacts {
     verifiesNodeKeys?: string[];
     /** M3: verification nodes only, rework rounds this check has started. */
     reworkRound?: number;
+    /** M6: the node publishes a deliverable outside Orqestra. */
+    publish?: boolean;
+    /** M6 decision 6: a rework round waits for this node's task to be done. */
+    reworkPending?: boolean;
   }>;
   /** M3: rework rounds a failed check may start; absent or 0 stops at the first failure, as in M2. */
   maxReworkRounds?: number;
@@ -104,6 +108,10 @@ export interface MissionFacts {
    * its estimate approved did not predict, and no person has accepted it yet.
    */
   billingContradiction?: boolean;
+  /** M6 decision 1: a staffed role's agent was edited into another spending class. */
+  agentChanged?: boolean;
+  /** M6 decision 5: the mission may revise its plan once more (replanCount is under the limit). */
+  replansLeft?: boolean;
   budget: { spentCents: number; reservationCents: number; planningBudgetCents: number; hardStop: boolean };
   /** The open or most recent mission interaction for the current phase. */
   interaction: null | {
@@ -131,12 +139,16 @@ export type MissionEffect =
   | { kind: "wake_nodes" }
   // M3
   /** Reopen the nodes a failed check covers, for rework round `round`. */
-  | { kind: "start_rework"; checkNodeKey: string; nodeKeys: string[]; round: number };
+  | { kind: "start_rework"; checkNodeKey: string; nodeKeys: string[]; round: number; dependentKeys?: string[] }
+  /** M6 decision 6: dependents whose rework waited for their task to be done. */
+  | { kind: "reopen_pending"; nodeKeys: string[] };
 
 export interface MissionDecision {
   /** Unchanged when `to` equals the current phase. */
   to: MissionPhase;
-  code: MissionStopCode | "step_retry" | "plan_rejected" | "approval_reissued" | null;
+  code: MissionStopCode | "step_retry" | "plan_rejected" | "approval_reissued" | "roles_declined" | null;
+  /** M6 decision 5: with `roles_declined`, the roles the board declined. */
+  declinedRoleKeys?: string[];
   resumePhase: MissionResumePhase | null;
   effects: MissionEffect[];
   counters: Partial<Record<"stepAttempts" | "proposalRejections" | "planRejections" | "clarificationRounds" | "overCapReplans", number>>;
@@ -213,6 +225,8 @@ export function decideMission(facts: MissionFacts, now: Date): MissionDecision {
   }
   // M5: the estimate's billing was wrong; a person looks before more work runs.
   if (pausable && facts.billingContradiction) return stop(facts, "paused", "run_billing_unexpected", facts.phase as MissionResumePhase);
+  // M6: an agent now bills differently than the mission accepted; a person accepts or undoes it.
+  if (pausable && facts.agentChanged) return stop(facts, "paused", "role_agent_changed", facts.phase as MissionResumePhase);
   switch (facts.phase) {
     case "blocked":
       return stay(facts);
@@ -266,7 +280,13 @@ const isStopCode = (code: string | null): code is MissionStopCode => (MISSION_ST
 function decideStaffing(facts: MissionFacts, now: Date): MissionDecision {
   const execution = facts.execution;
   if (!execution) return stay(facts);
-  const failed = execution.roles.find((role) => role.status === "failed");
+  const failedRoles = execution.roles.filter((role) => role.status === "failed");
+  const failed = failedRoles.find((role) => role.failureCode !== "role_hire_rejected") ?? failedRoles[0];
+  // M6 decision 5: when the board declined only some hires, the plan is revised to staff that work another way.
+  if (failed && failedRoles.every((role) => role.failureCode === "role_hire_rejected")
+    && execution.roles.some((role) => role.status !== "failed" && role.mode === "hire") && facts.replansLeft) {
+    return { ...startStep(facts, now, "replanning", false, { code: "roles_declined" }), declinedRoleKeys: failedRoles.map((role) => role.roleKey) };
+  }
   if (failed) return stop(facts, "blocked", isStopCode(failed.failureCode) ? failed.failureCode : "role_hire_failed", "staffing");
   if (execution.roles.every((role) => role.status === "ready")) {
     // Tasks are created only once every role can be assigned work.
@@ -294,12 +314,29 @@ function planRework(
     if (maxRounds === 0 || covered.length === 0) return { stopCode: "verification_failed" };
     const round = check.reworkRound ?? 0;
     if (round >= maxRounds) return { stopCode: "rework_limit_reached" };
-    const usedDownstream = execution.nodes.some((node) => node.kind !== "verification" && node.started
-      && !covered.includes(node.nodeKey) && (node.dependsOn ?? []).some((key) => covered.includes(key)));
-    if (usedDownstream) return { stopCode: "rework_used_downstream" };
-    effects.push({ kind: "start_rework", checkNodeKey: check.nodeKey, nodeKeys: [...covered], round: round + 1 });
+    // M6 decision 6: started work that used the covered work, directly or through other work, goes back too.
+    const dependents = startedDependents(execution.nodes, covered);
+    // A published deliverable already left Orqestra; it cannot be sent back.
+    if (dependents.some((node) => node.publish && node.issueStatus === "done")) return { stopCode: "rework_used_downstream" };
+    effects.push({ kind: "start_rework", checkNodeKey: check.nodeKey, nodeKeys: [...covered], round: round + 1,
+      dependentKeys: dependents.map((node) => node.nodeKey) });
   }
   return { effects };
+}
+
+/** Started, non-verification nodes that depend on `covered`, directly or transitively. */
+function startedDependents(nodes: MissionExecutionFacts["nodes"], covered: readonly string[]): MissionExecutionFacts["nodes"] {
+  const reached = new Set(covered);
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const node of nodes) {
+      if (node.kind === "verification" || reached.has(node.nodeKey)) continue;
+      if ((node.dependsOn ?? []).some((key) => reached.has(key))) { reached.add(node.nodeKey); grew = true; }
+    }
+  }
+  // Done work counts as started even when its task was never checked out.
+  return nodes.filter((node) => reached.has(node.nodeKey) && !covered.includes(node.nodeKey) && (node.started || node.issueStatus === "done"));
 }
 
 function decideExecuting(facts: MissionFacts, now: Date): MissionDecision {
@@ -322,6 +359,12 @@ function decideExecuting(facts: MissionFacts, now: Date): MissionDecision {
     if ("stopCode" in rework) return stop(facts, "blocked", rework.stopCode, "executing");
     return { to: "executing", code: null, resumePhase: null, effects: rework.effects, counters: {},
       nextCheckAt: new Date(now.getTime() + execution.stallTimeoutMs) };
+  }
+  // M6 decision 6 (S34): a dependent whose rework waited is sent back once its task is done.
+  const pending = execution.nodes.filter((node) => node.reworkPending && node.issueStatus === "done");
+  if (pending.length) {
+    return { to: "executing", code: null, resumePhase: null, effects: [{ kind: "reopen_pending", nodeKeys: pending.map((node) => node.nodeKey) }],
+      counters: {}, nextCheckAt: new Date(now.getTime() + execution.stallTimeoutMs) };
   }
   if (execution.nodes.every((node) => node.issueStatus === "done")) {
     return { to: "completed", code: null, resumePhase: null, effects: [{ kind: "write_report" }], counters: {}, nextCheckAt: null };

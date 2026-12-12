@@ -3,7 +3,9 @@ import type { CreateMission, MissionListQuery, MissionSettingsOverride, SaveMiss
 import type { createDeliveryWorkCoordinator } from "../../services/delivery-work-coordinator.js";
 import { createMissionUnitOfWork } from "./adapters/platform.js";
 import { registerMissionWork } from "./adapters/worker.js";
-import { cancelMission, inputsReady, requestChanges, resumeMission, retryMission } from "./application/commands.js";
+import { cancelMission, inputsReady, moveMission, requestChanges, resumeMission, retryMission, undoAgentChange } from "./application/commands.js";
+import { changeRole, roleChangeOptions, type ChangeRoleInput } from "./application/role-change.js";
+import { continueImported } from "./application/continue.js";
 import { createMission } from "./application/create-mission.js";
 import { deleteDraft, listDrafts, saveDraft } from "./application/drafts.js";
 import { launchMission } from "./application/launch.js";
@@ -67,6 +69,24 @@ export function createMissions(db: Db) {
     },
     async resume(input: { companyId: string; missionId: string; expectedPhaseVersion: number; userId: string | null; planningBudgetCents?: number; executionBudgetCents?: number; canManageBudgets: boolean }) {
       return missionView(uow.root, await resumeMission(uow, { ...input, now: now() }));
+    },
+    /** M6 decision 8: carries on a mission imported while it ran, as a new round; returns that round. */
+    async continueImported(input: { companyId: string; missionId: string; userId: string | null }) {
+      return missionView(uow.root, await continueImported(uow, { ...input, now: now() }));
+    },
+    /** M6 decision 7: moves a stopped mission, or one not launched yet, to another project. */
+    async move(input: { companyId: string; missionId: string; expectedPhaseVersion: number; projectId: string; userId: string | null; canManageBudgets: boolean }) {
+      return missionView(uow.root, await moveMission(uow, { ...input, now: now() }));
+    },
+    /** M6 decision 3: what a role can change to, from a fresh capability snapshot. */
+    roleOptions: (companyId: string, missionId: string, roleKey: string) => roleChangeOptions(uow.root, companyId, missionId, roleKey, now()),
+    /** M6 decisions 3-4: moves a hired role to another model candidate, and sets its mission skills. */
+    async changeRole(input: Omit<ChangeRoleInput, "now">) {
+      return missionView(uow.root, await changeRole(uow, { ...input, now: now() }));
+    },
+    /** M6 decision 2: puts back the agent of a role whose edit paused the mission. */
+    async undoAgentChange(input: { companyId: string; missionId: string; expectedPhaseVersion: number; roleKey: string; userId: string | null }) {
+      return missionView(uow.root, await undoAgentChange(uow, { ...input, now: now() }));
     },
     context: (actor: StepActor, missionId: string) => missionContext(uow, actor, missionId),
     submitBrief: (actor: StepActor, missionId: string, body: { stepSequence: number; brief: unknown }) =>

@@ -245,6 +245,88 @@ Retry restarts from the stop's phase. In staffing, it hires or checks the failed
 roles again. **Cancel** cancels the open tasks and withdraws open hire approvals.
 Hired agents stay and are idle; they run only when work wakes them.
 
+## A team that can change (M6)
+
+M6 makes a running mission easier to steer when its team or its work
+changes. The plan is `doc/plans/2026-12-12-orqestra-missions-m6.md`.
+
+**Edits to a staffed agent (M6).** Once a mission launches, each ready
+role records its agent's billing fingerprint: adapter, model, AI connection,
+Orqestra's key, skills and the predicted spending class
+(`mission_roles.agent_billing_fingerprint`), and the agent's configuration
+revision then. A rename or a budget edit does not change the fingerprint. An
+edit that changes it but keeps the class is recorded and logged
+(`mission.role_agent_edited`). An edit into another class pauses the mission
+with `role_agent_changed`, and the mission view lists each change in
+`agentChanges`. Resume accepts the edit: the role takes the new class as
+expected, and a class other than `subscription` needs budget permission.
+`POST …/missions/:id/agent-changes/undo` with a `roleKey` rolls a hired
+agent back to the recorded revision and resumes once no other edit holds
+the mission. A mission does not undo an edit to an agent it reused. The
+board page offers Undo; the Orqestra pages offer only Resume.
+
+**Changing a role (M6).** While a launched mission runs, is blocked or is
+paused, the board can move a role the mission hired to another model of the
+same harness, and pick the catalog skills the mission adds
+(`GET …/roles/:roleKey/options`, `POST …/roles/:roleKey/change`). The model
+list comes from a fresh capability snapshot. The change is refused while the
+agent has a queued or running run, for an agent the mission reused, and when
+the unfinished work, estimated on the new model, needs more than the
+execution budget has left (`mission_budget_raise_needed`). A model billed per
+use needs budget permission. The mission records the new class as accepted,
+so the change does not pause it. Skills the mission added and the change
+drops are removed (`mission_roles.skills`); skills the agent had of its own
+stay.
+
+**Part of a team (M6).** Approving a `hire_agents` approval may carry
+`decisions: { [agentId]: "approved" | "declined" }`. Agents it declines are
+rejected, and get no budget; the rest are activated, all in one
+transaction. A decision per agent on any other approval is refused (422).
+The board's approval page and the Orqestra team card give each agent a
+tick. A role whose agent was declined fails with `role_hire_rejected`, even
+though the approval says approved. When at least one hired role is left,
+the mission revises its plan with a system change request that names the
+declined roles, counted against the replan limit. A declined role is not
+staffed for rule `F2`, and rule `F3` refuses a revision that keeps its key.
+When every hired role was declined, or no replan is left, the mission stops
+with `role_hire_rejected`, as in M4.
+
+**Rework that reaches later work (M6).** A failed check's rework round
+also sends back every non-verification node that used the covered work,
+directly or through other nodes, once that node started. A done one
+reopens at once with a comment that names the check and the covered work.
+One not done yet is marked (`mission_nodes.rework_pending_round`) and
+reopens when its task reaches `done`, before the mission can complete
+(`mission.rework_reached_dependent`). The mission still stops with
+`rework_used_downstream` when such a node is a publish node that is done:
+the deliverable already left Orqestra.
+
+**Moving a mission (M6).** `POST …/missions/:id/move` with a `projectId`
+moves a blocked or paused mission, or one not launched yet while no step
+runs, to another project of the company that is not archived and that the
+person can open. Its root task and the root's child tasks (steps and
+nodes) move, and each drops its old project workspace. The mission becomes
+`attached` in the new project, and the source project is left as it is.
+Spend is then counted on the mission's own task tree, with the baselines
+shifted so what it spent so far is unchanged. A launched mission's unspent
+execution budget is added to the new project's hard stop, as at launch, so
+the move needs budget permission. The activity log records the move on the
+mission (`mission.moved`) and on both projects (`mission.moved_out`,
+`mission.moved_in`). The board page offers Move on a stopped mission.
+
+**Continuing an imported mission (M6).** `POST …/missions/:id/continue`
+carries on a mission that arrived in an import while it ran (cancelled,
+`imported`) as a new round (`missions.round_kind = continue`). The round
+takes the whole imported plan, restaffed from a fresh capability snapshot:
+a role whose agent came with the import reuses it, any other role hires.
+The Strategist is skipped: the plan is validated and estimated, and the
+round waits for the board's approval, then launches with a new execution
+budget. At launch, each node whose imported task is done takes that task
+over and gets no new one. Once the round has its tasks, the imported
+mission's open node tasks are cancelled, each with a comment that names its
+new task. The imported mission stays cancelled. Asking again returns the
+same round. The board page offers Continue on an imported mission.
+
 ## Change requests (M3)
 
 `POST /companies/:id/missions/:id/changes` (`text`, `expectedPhaseVersion`) asks a
@@ -404,17 +486,23 @@ proposal again, it gets the first answer back.
 
 ## Not built yet
 
+M6 does not cover:
+
+- Publishing without a person's confirmation.
+- Moving a mission while its work runs, or to another company.
+- A mission changing an agent it reused; it changes only agents it hired.
+- Moving a role to another harness; a change stays on the agent's adapter.
+- Re-estimating the unfinished work when an agent edit is accepted.
+- Move and Continue in the Orqestra pages; the board page offers both.
+
 M5 does not cover:
 
 - Publishing without a person's confirmation.
 - Exporting approvals, interactions, proposals or budget policies.
-- Resuming an imported mission where it stopped; a follow-up round continues it.
-- Changing a hired agent's model, connection or skills after hire.
 
 M4 does not cover:
 
-- Approving some members of a team and declining others in one decision.
-- Moving a running mission to another project.
+- Moving a running mission to another project (M6 moves a stopped one).
 - Editing or replacing a file after planning started (add one with a change
   request). Neither UI sends files with a change request yet, and the admin
   Missions page has no file control.
@@ -422,11 +510,11 @@ M4 does not cover:
 
 M3 does not cover:
 
-- Rework of work whose downstream tasks already started; the mission stops for
-  a person (`rework_used_downstream`).
+- Rework of a published deliverable; the mission stops for a person
+  (`rework_used_downstream`). M6 sends back other later work.
 - Stopping running work during a re-plan, or dropping a change request to go
   back to the old plan; Retry revises again and Cancel ends the mission.
-- Changing a hired agent's model or adapter.
+- Changing a hired agent's adapter (M6 changes its model and skills).
 
 Still not built:
 

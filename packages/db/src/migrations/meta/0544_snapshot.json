@@ -1,6 +1,6 @@
 {
-  "id": "97d8b606-dcd0-494f-a993-30cbdf511322",
-  "prevId": "05dd5ae6-57ad-4c51-91c4-4d6fc8fbd7c3",
+  "id": "51071104-6be7-4389-8a5c-79172dcb5b10",
+  "prevId": "5e38adca-415d-42f8-89e5-1018423d2c1c",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -49831,13 +49831,13 @@
           "name": "run_id",
           "type": "uuid",
           "primaryKey": false,
-          "notNull": true
+          "notNull": false
         },
         "agent_id": {
           "name": "agent_id",
           "type": "uuid",
           "primaryKey": false,
-          "notNull": true
+          "notNull": false
         },
         "status": {
           "name": "status",
@@ -50045,6 +50045,25 @@
           "type": "text",
           "primaryKey": false,
           "notNull": false
+        },
+        "agent_billing_fingerprint": {
+          "name": "agent_billing_fingerprint",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "agent_config_revision_id": {
+          "name": "agent_config_revision_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "skills": {
+          "name": "skills",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'[]'::jsonb"
         },
         "failure_code": {
           "name": "failure_code",
