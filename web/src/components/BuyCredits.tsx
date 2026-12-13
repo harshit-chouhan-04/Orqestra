@@ -18,6 +18,8 @@ import { useWorkspace } from "@/context/WorkspaceContext";
 import { CheckoutError, formatPrice, openCheckout } from "@/lib/checkout";
 import { queryKeys } from "@/lib/queryKeys";
 import { useCredits } from "./CreditBalance";
+import { orqPillGhost } from "./orqForm";
+import { cn } from "@/lib/utils";
 
 /** How this person gets more credits here: buy them, ask a team owner or admin, or ask the administrator. */
 export type TopUpPath = "buy" | "ask_team" | "ask_admin";
@@ -77,9 +79,11 @@ function CurrentPlan({ plan, canCancel }: { plan: CreditSubscriptionView; canCan
   const price = formatPrice(plan.amountMinor, plan.currency);
   const until = plan.currentPeriodEnd ? formatDate(plan.currentPeriodEnd) : null;
   return (
-    <div className="space-y-2 rounded-xl border border-orq-border bg-orq-raised p-4">
-      <p className="text-sm font-medium text-orq-ink">
-        {plan.planName} plan · <span className="font-mono tabular-nums">{plan.credits.toLocaleString("en-IN")}</span> credits a month for {price}
+    <div className="space-y-2 border border-orq-border-strong bg-orq-raised p-6">
+      <p className="orq-kicker">Your plan</p>
+      <p className="orq-display text-4xl text-orq-ink">{plan.planName}</p>
+      <p className="text-sm text-orq-ink-soft">
+        <span className="font-mono tabular-nums">{plan.credits.toLocaleString("en-IN")}</span> credits a month for {price}
       </p>
       <p className="text-sm text-orq-ink-muted">
         {plan.status === "halted"
@@ -91,7 +95,7 @@ function CurrentPlan({ plan, canCancel }: { plan: CreditSubscriptionView; canCan
       {canCancel && !plan.cancelAtPeriodEnd ? (
         <AlertDialog open={confirm} onOpenChange={(open) => { setConfirm(open); if (!open) cancel.reset(); }}>
           <AlertDialogTrigger asChild>
-            <Button variant="outline" className="min-h-11">Cancel plan</Button>
+            <Button variant="outline" className={cn(orqPillGhost, "mt-2")}>Cancel plan</Button>
           </AlertDialogTrigger>
           <AlertDialogContent>
             <AlertDialogHeader>
@@ -105,7 +109,7 @@ function CurrentPlan({ plan, canCancel }: { plan: CreditSubscriptionView; canCan
             <AlertDialogFooter>
               <AlertDialogCancel>Keep the plan</AlertDialogCancel>
               {/* A plain button, not AlertDialogAction, so the dialog stays open to show an error. */}
-              <Button variant="destructive" className="min-h-11" disabled={cancel.isPending} onClick={() => cancel.mutate()}>
+              <Button variant="destructive" className="min-h-11 rounded-full px-5" disabled={cancel.isPending} onClick={() => cancel.mutate()}>
                 {cancel.isPending ? "Cancelling…" : "Cancel plan"}
               </Button>
             </AlertDialogFooter>
@@ -175,10 +179,10 @@ export function BuyCreditsPanel({ pollMs = POLL_MS }: { pollMs?: number }) {
   const { canBuy, currency, plans, subscription } = packs.data;
   const busy = buy.isPending || stage.kind === "waiting";
   const choose = (choice: { pack: CreditPack } | { plan: CreditPlan }) => { setStage({ kind: "idle" }); buy.mutate(choice); };
-  const choiceClass = "h-auto min-h-11 w-full flex-col items-start gap-0.5 px-4 py-3 text-left";
+  const choiceClass = "orq-focus h-auto min-h-16 w-full flex-col items-start gap-0.5 rounded-none border-orq-border-strong bg-orq-raised px-5 py-4 text-left shadow-none hover:border-orq-ink hover:bg-orq-raised dark:border-orq-border-strong dark:bg-orq-raised dark:hover:bg-orq-raised";
 
   return (
-    <div className="space-y-3">
+    <div className="space-y-6">
       {subscription ? <CurrentPlan plan={subscription} canCancel={canBuy} /> : null}
       {!canBuy ? (
         <p className="text-sm text-orq-ink-muted">
@@ -187,8 +191,8 @@ export function BuyCreditsPanel({ pollMs = POLL_MS }: { pollMs?: number }) {
       ) : (
         <>
           {!subscription && plans.length > 0 ? (
-            <section className="space-y-2" aria-labelledby="monthly-plans-heading">
-              <h3 id="monthly-plans-heading" className="text-base font-semibold text-orq-ink">
+            <section className="space-y-3" aria-labelledby="monthly-plans-heading">
+              <h3 id="monthly-plans-heading" className="orq-kicker border-b border-orq-ink pb-3">
                 {kind === "team" ? "A monthly plan for the team" : "A monthly plan"}
               </h3>
               <ul className="grid gap-2 sm:grid-cols-2">
@@ -201,7 +205,7 @@ export function BuyCreditsPanel({ pollMs = POLL_MS }: { pollMs?: number }) {
                       aria-label={`Start ${plan.name}: ${plan.credits.toLocaleString("en-IN")} credits a month for ${formatPrice(plan.priceMinor, currency)} a month`}
                       onClick={() => choose({ plan })}
                     >
-                      <span className="text-sm font-medium text-orq-ink">{plan.name}</span>
+                      <span className="orq-display text-2xl text-orq-ink">{plan.name}</span>
                       <span className="font-mono text-sm tabular-nums text-orq-ink-muted">
                         {plan.credits.toLocaleString("en-IN")} credits · {formatPrice(plan.priceMinor, currency)} a month
                       </span>
@@ -213,8 +217,8 @@ export function BuyCreditsPanel({ pollMs = POLL_MS }: { pollMs?: number }) {
             </section>
           ) : null}
           {packs.data.packs.length > 0 ? (
-            <section className="space-y-2" aria-labelledby="credit-packs-heading">
-              <h3 id="credit-packs-heading" className="text-base font-semibold text-orq-ink">
+            <section className="space-y-3" aria-labelledby="credit-packs-heading">
+              <h3 id="credit-packs-heading" className="orq-kicker border-b border-orq-ink pb-3">
                 {kind === "team" ? "Buy credits for the team" : "Buy credits"}
               </h3>
               <ul className="grid gap-2 sm:grid-cols-2">
@@ -227,7 +231,7 @@ export function BuyCreditsPanel({ pollMs = POLL_MS }: { pollMs?: number }) {
                       aria-label={`Buy ${pack.name}: ${pack.credits.toLocaleString("en-IN")} credits for ${formatPrice(pack.priceMinor, currency)}`}
                       onClick={() => choose({ pack })}
                     >
-                      <span className="text-sm font-medium text-orq-ink">{pack.name}</span>
+                      <span className="orq-display text-2xl text-orq-ink">{pack.name}</span>
                       <span className="font-mono text-sm tabular-nums text-orq-ink-muted">
                         {pack.credits.toLocaleString("en-IN")} credits · {formatPrice(pack.priceMinor, currency)}
                       </span>

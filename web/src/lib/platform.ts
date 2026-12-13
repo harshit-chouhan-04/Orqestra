@@ -5,8 +5,14 @@ import { SPEND_LIMIT_NOTE } from "./spend";
  * What Home says about Orqestra itself. Every line here describes something the
  * product really does today; keep it that way when the product changes.
  */
-export const PLATFORM_INTRO =
-  "A team of AI specialists you bring in for one piece of work at a time. Tell us what you need; your Planner turns it into a plan with a cost estimate, and nothing starts until you approve it.";
+export const PLATFORM_INTRO_PARTS: Array<{ text: string; emphasis?: boolean }> = [
+  { text: "A team of " },
+  { text: "AI specialists", emphasis: true },
+  { text: " you bring in for one piece of work at a time. Tell us what you need; your Planner turns it into a plan with a cost estimate, and nothing starts until " },
+  { text: "you approve it.", emphasis: true },
+];
+
+export const PLATFORM_INTRO = PLATFORM_INTRO_PARTS.map((part) => part.text).join("");
 
 export const PLATFORM_FACTS: Array<{ mark: string; text: string }> = [
   { mark: "01", text: "One plan, in plain words, with a cost estimate before any work starts." },

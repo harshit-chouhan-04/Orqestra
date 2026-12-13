@@ -64,21 +64,20 @@ describe("history lines", () => {
   });
 });
 
-describe("the balance in the top bar", () => {
+describe("the balance in the sidebar", () => {
   it("shows the balance when credits are on", async () => {
     fakeServer({ ...SIGNED_IN, "GET /api/companies/c1/credits": credits("1240000000") });
     view = render(<RequireWorkspace><OrqestraHome /></RequireWorkspace>);
     await settle();
     const link = view.container.querySelector('a[href="/settings#credits"]');
-    expect(link?.textContent).toBe("1,240credits");
-    expect(link?.getAttribute("aria-label")).toBe("1,240 credits. Open your credits.");
+    expect(link?.textContent).toBe("1,240 credits");
   });
 
   it("says when the balance is running low", async () => {
     fakeServer({ ...SIGNED_IN, "GET /api/companies/c1/credits": credits("5000000") });
     view = render(<RequireWorkspace><OrqestraHome /></RequireWorkspace>);
     await settle();
-    expect(view.container.querySelector('a[href="/settings#credits"]')?.getAttribute("aria-label")).toContain("running low");
+    expect(view.container.querySelector('a[href="/settings#credits"]')?.textContent).toContain("running low");
   });
 
   it("shows nothing when credits are off", async () => {

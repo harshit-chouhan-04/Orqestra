@@ -1,15 +1,13 @@
-import { CreditBalance } from "./CreditBalance";
-import { WorkspaceSwitcher } from "./WorkspaceSwitcher";
-import { useEffect, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Compass, FolderOpen, Home, LogOut, MessageSquare, Settings, Sparkles, Users, Zap } from "lucide-react";
-import { NavLink, useNavigate } from "react-router-dom";
+import { Compass, FolderOpen, Home, Menu, MessageSquare, Settings, Sparkles, Users, Zap } from "lucide-react";
+import { NavLink, useLocation, useNavigate } from "react-router-dom";
 import { Button } from "@paperclipai/ui-kit/button";
 import { authApi } from "../api/auth";
 import { instanceSettingsApi } from "../api/instanceSettings";
-import { useWorkspace } from "../context/WorkspaceContext";
 import { queryKeys } from "../lib/queryKeys";
 import { cn } from "../lib/utils";
+import { AppSidebar } from "./AppSidebar";
 import { EmptyState } from "./EmptyState";
 import { PageSkeleton } from "./PageSkeleton";
 
@@ -48,62 +46,12 @@ export function useSignOut() {
   });
 }
 
-/** The Orqestra wordmark: serif, with the "estra" in italic. */
+/** The Orqestra wordmark: serif, with the "e" in cobalt italic. */
 export function Wordmark({ className }: { className?: string }) {
   return (
     <NavLink to="/" aria-label="Orqestra home" className={cn("orq-focus orq-display rounded-md text-2xl leading-none text-orq-ink", className)}>
-      Orq<em>estra</em>
+      Orq<em className="text-orq-accent">e</em>stra
     </NavLink>
-  );
-}
-
-function OrqestraNav() {
-  return (
-    <nav aria-label="Orqestra">
-      <ul className="-mx-1 flex gap-1 overflow-x-auto px-1 lg:gap-2">
-        {ORQESTRA_NAV.map((item) => (
-          <li key={item.to}>
-            <NavLink
-              to={item.to}
-              end={item.end}
-              className={({ isActive }) => cn(
-                "orq-focus inline-flex min-h-11 items-center gap-2 whitespace-nowrap rounded-full px-3 text-sm transition-colors",
-                isActive
-                  ? "bg-orq-ink text-orq-surface"
-                  : "text-orq-ink-muted hover:bg-orq-stone hover:text-orq-ink",
-              )}
-            >
-              <item.icon className="hidden size-4 sm:block" aria-hidden="true" />
-              {item.label}
-            </NavLink>
-          </li>
-        ))}
-      </ul>
-    </nav>
-  );
-}
-
-function TopBar() {
-  const { user } = useWorkspace();
-  const signOut = useSignOut();
-  return (
-    <header className="flex min-h-16 items-center justify-between gap-2 sm:gap-4">
-      <div className="flex min-w-0 items-center gap-2 sm:gap-4">
-        <Wordmark />
-        <span className="hidden h-6 w-px bg-orq-border sm:block" aria-hidden="true" />
-        <WorkspaceSwitcher />
-      </div>
-      {/* On a phone the controls on the right keep their size; the workspace name gives way. */}
-      <div className="flex shrink-0 items-center gap-1 sm:gap-2">
-        <CreditBalance />
-        <span className="hidden max-w-48 truncate text-sm text-orq-ink-muted md:block">{user.name || user.email}</span>
-        <Button variant="ghost" className="min-h-11 min-w-11 px-2 sm:px-3" onClick={() => signOut.mutate()} disabled={signOut.isPending}>
-          <LogOut aria-hidden="true" />
-          {/* Icon only on a phone; the name stays for screen readers. */}
-          <span className="sr-only sm:not-sr-only">Sign out</span>
-        </Button>
-      </div>
-    </header>
   );
 }
 
@@ -120,41 +68,61 @@ function useFrameBody(title: string, children: ReactNode): ReactNode {
   return children;
 }
 
+const SidebarContext = createContext<() => void>(() => {});
+
+/** Opens the app sidebar on a small screen, for a page that draws its own top bar (`app` layout). */
+export function useOpenSidebar(): () => void {
+  return useContext(SidebarContext);
+}
+
+/** The top bar on a small screen, where the sidebar is a drawer. */
+function MobileBar({ onMenu }: { onMenu: () => void }) {
+  return (
+    <header className="sticky top-0 z-30 flex min-h-14 items-center gap-2 border-b border-orq-border bg-orq-surface/90 px-2 backdrop-blur lg:hidden">
+      <Button variant="ghost" size="icon" className="size-11" onClick={onMenu} aria-label="Open the menu">
+        <Menu aria-hidden="true" />
+      </Button>
+      <Wordmark />
+    </header>
+  );
+}
+
 /**
- * The shell of every Orqestra page.
- * - `page`: the masthead and navigation over one page width (most pages).
- * - `wide`: the same masthead, with full-width sections below it (Home).
- * - `app`: no masthead; the page brings its own sidebar (a request's conversation).
+ * The shell of every signed-in Orqestra page: the sidebar on the left, the page on the right.
+ * - `page`: one page width (most pages).
+ * - `wide`: full-width sections (Home).
+ * - `app`: the page fills the space and draws its own top bar (a request's conversation).
  */
 export function OrqestraFrame({ title, children, layout = "page" }: { title: string; children: ReactNode; layout?: "page" | "wide" | "app" }) {
   const body = useFrameBody(title, children);
   const ready = body === children;
+  const [menuOpen, setMenuOpen] = useState(false);
+  const openMenu = useCallback(() => setMenuOpen(true), []);
+  const closeMenu = useCallback(() => setMenuOpen(false), []);
+  const { pathname } = useLocation();
+  useEffect(() => { setMenuOpen(false); }, [pathname]);
 
-  if (layout === "app" && ready) {
-    return <div className="orq-surface h-dvh overflow-hidden">{body}</div>;
-  }
-
-  const masthead = (
-    <div className="orq-page mx-auto w-full px-4 md:px-6 lg:px-10">
-      <TopBar />
-      <OrqestraNav />
-    </div>
-  );
-
-  if (layout === "wide" && ready) {
-    return (
-      <div className="orq-surface min-h-dvh">
-        <div className="sticky top-0 z-30 border-b border-orq-border bg-orq-surface/90 pb-2 backdrop-blur">{masthead}</div>
-        <main>{body}</main>
-      </div>
+  let content: ReactNode;
+  if (layout === "app" && ready) content = <div className="flex h-full min-w-0">{body}</div>;
+  else if (layout === "wide" && ready) content = <main id="orq-main" className="h-full overflow-y-auto">{body}</main>;
+  else {
+    content = (
+      <main id="orq-main" className="h-full overflow-y-auto">
+        <div className="orq-page mx-auto w-full px-4 pb-20 pt-8 sm:pt-12 md:px-6 lg:px-10">{body}</div>
+      </main>
     );
   }
 
   return (
-    <div className="orq-surface min-h-dvh">
-      <div className="sticky top-0 z-30 border-b border-orq-border bg-orq-surface/90 pb-2 backdrop-blur">{masthead}</div>
-      <main className="orq-page mx-auto w-full px-4 pb-20 pt-10 sm:pt-14 md:px-6 lg:px-10">{body}</main>
-    </div>
+    <SidebarContext.Provider value={openMenu}>
+      <div className="orq-surface flex h-dvh overflow-hidden">
+        <AppSidebar open={menuOpen} onClose={closeMenu} />
+        <div className="flex min-w-0 flex-1 flex-col">
+          {layout === "app" && ready ? null : <MobileBar onMenu={openMenu} />}
+          <div className="min-h-0 flex-1">{content}</div>
+        </div>
+      </div>
+    </SidebarContext.Provider>
   );
 }
 

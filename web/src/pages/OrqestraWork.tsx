@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { FileText, Search, Trash2 } from "lucide-react";
+import { FileText, Plus, Search, Trash2 } from "lucide-react";
 import type { MissionListState, MissionSummary } from "@paperclipai/shared";
 import { missionsApi } from "../api/missions";
 import { useWorkspace } from "../context/WorkspaceContext";
@@ -14,8 +14,10 @@ import { Button } from "@paperclipai/ui-kit/button";
 import { Skeleton } from "@paperclipai/ui-kit/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@paperclipai/ui-kit/tabs";
 import { QueryErrorState, useQueryView } from "../components/QueryView";
-import { OrqestraFrame, OrqestraHeading } from "../components/OrqestraFrame";
+import { OrqestraFrame } from "../components/OrqestraFrame";
 import { RequestCard } from "../components/RequestCard";
+import { FeaturedRequest } from "../components/work/FeaturedRequest";
+import { RecentlyUpdated } from "../components/work/RecentlyUpdated";
 
 /** Wait this long after the last keystroke before searching. */
 const SEARCH_DELAY_MS = 300;
@@ -154,6 +156,24 @@ function ShowMore({ pages }: { pages: ReturnType<typeof useRequestPages> }) {
   );
 }
 
+/** The page title, with the counts sentence once the lists have loaded. */
+function WorkHeader({ summary }: { summary?: ReactNode }) {
+  return (
+    <header className="grid items-end gap-6 lg:grid-cols-12">
+      <h1 className="orq-display text-6xl leading-none text-orq-ink sm:text-7xl lg:col-span-7 lg:text-8xl">
+        My <em className="italic">work</em>
+      </h1>
+      {summary ? <p className="text-lg text-orq-ink-soft lg:col-span-5 lg:text-xl">{summary}</p> : null}
+    </header>
+  );
+}
+
+// The "line" tab list forces transparent backgrounds and an underline; the chips override both.
+const CHIP =
+  "orq-focus min-h-11 flex-none gap-2 rounded-full border-orq-border-strong bg-orq-raised! px-4 text-sm font-normal text-orq-ink after:hidden hover:border-orq-ink hover:text-orq-ink"
+  + " data-[state=active]:border-orq-ink! data-[state=active]:bg-orq-ink! data-[state=active]:text-orq-surface"
+  + " dark:text-orq-ink dark:data-[state=active]:text-orq-surface";
+
 function WorkLists({ companyId }: { companyId: string }) {
   const [search, setSearch] = useState("");
   const q = useSettled(search.trim());
@@ -188,8 +208,22 @@ function WorkLists({ companyId }: { companyId: string }) {
     ?? (["attention", "progress", "completed", "stopped"] as const).find((key) => tabCount[key] > 0)
     ?? "attention";
 
-  if (active.isLoading) return <div className="space-y-3">{[0, 1, 2].map((key) => <Skeleton key={key} className="h-28 rounded-xl" />)}</div>;
-  if (view.kind === "error") return <QueryErrorState size="page" error={view.error} action="load your work" onRetry={view.retry} retrying={view.isFetching} />;
+  if (active.isLoading) {
+    return (
+      <>
+        <WorkHeader />
+        <div className="mt-10 grid gap-6 sm:grid-cols-2">{[0, 1, 2, 3].map((key) => <Skeleton key={key} className="h-48 rounded-xl" />)}</div>
+      </>
+    );
+  }
+  if (view.kind === "error") {
+    return (
+      <>
+        <WorkHeader />
+        <div className="mt-10"><QueryErrorState size="page" error={view.error} action="load your work" onRetry={view.retry} retrying={view.isFetching} /></div>
+      </>
+    );
+  }
 
   const tabs: Array<{ value: Exclude<WorkTab, "drafts">; label: string }> = [
     { value: "attention", label: "Needs your attention" },
@@ -198,47 +232,87 @@ function WorkLists({ companyId }: { companyId: string }) {
     { value: "stopped", label: "Stopped" },
   ];
   const pagesFor = { completed, stopped } as const;
+  // Shown large above the list while not searching; the list then holds the rest.
+  const featured = q ? undefined : groups.attention[0];
+  const everything = [...groups.attention, ...groups.progress, ...groups.completed, ...groups.stopped];
 
   return (
-    <div className="space-y-6">
-      <label className="relative block max-w-md">
-        <span className="sr-only">Search your work</span>
-        <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-orq-ink-muted" aria-hidden="true" />
-        <Input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search your work" className="min-h-11 bg-orq-raised pl-9" />
-      </label>
-      <Tabs value={tab} onValueChange={(value) => setTab(value as WorkTab)}>
-        <TabsList className="h-auto flex-wrap">
-          {tabs.map((entry) => (
-            <TabsTrigger key={entry.value} value={entry.value} className="min-h-11">
-              {entry.label} <span className="ml-1 font-mono text-xs text-orq-ink-muted">{tabCount[entry.value]}</span>
-            </TabsTrigger>
-          ))}
-          <TabsTrigger value="drafts" className="min-h-11">Drafts</TabsTrigger>
-        </TabsList>
-        {tabs.map((entry) => {
-          const pages = entry.value === "completed" || entry.value === "stopped" ? pagesFor[entry.value] : null;
-          return (
-            <TabsContent key={entry.value} value={entry.value} className="space-y-4 pt-4">
-              {pages?.isError ? (
-                <QueryErrorState error={pages.error} action="load these requests" onRetry={() => void pages.refetch()} retrying={pages.isFetching} />
-              ) : groups[entry.value].length ? (
-                <ul className="space-y-3">
-                  {groups[entry.value].map((summary) => <li key={summary.id}><RequestCard summary={summary} /></li>)}
-                </ul>
-              ) : pages?.isLoading ? (
-                <Skeleton className="h-28 rounded-xl" />
-              ) : (
-                <p className="py-8 text-base text-orq-ink-muted">{q ? "No requests match your search." : EMPTY_COPY[entry.value]}</p>
-              )}
-              {pages ? <ShowMore pages={pages} /> : null}
+    <>
+      <WorkHeader
+        summary={
+          <>
+            <span className="tabular-nums">{tabCount.progress}</span> in progress,{" "}
+            <span className="tabular-nums">{tabCount.attention}</span> waiting on you,{" "}
+            <span className="tabular-nums">{tabCount.completed}</span> completed.
+          </>
+        }
+      />
+      <Tabs value={tab} onValueChange={(value) => setTab(value as WorkTab)} className="gap-0">
+        <div className="mt-9 flex flex-wrap items-center justify-between gap-4 border-b border-orq-ink pb-5">
+          <TabsList variant="line" className="h-auto! flex-wrap justify-start gap-2 p-0">
+            {tabs.map((entry) => (
+              <TabsTrigger key={entry.value} value={entry.value} className={CHIP}>
+                {entry.label} <span className="tabular-nums opacity-70">{tabCount[entry.value]}</span>
+              </TabsTrigger>
+            ))}
+            <TabsTrigger value="drafts" className={CHIP}>Drafts</TabsTrigger>
+          </TabsList>
+          <div className="flex w-full flex-wrap items-center gap-3 sm:w-auto">
+            <label className="relative block min-w-0 flex-1 sm:w-60 sm:flex-none">
+              <span className="sr-only">Search your work</span>
+              <Search className="pointer-events-none absolute left-4 top-1/2 size-4 -translate-y-1/2 text-orq-ink-muted" aria-hidden="true" />
+              <Input
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+                placeholder="Search your requests"
+                className="min-h-11 rounded-full border-orq-border-strong bg-orq-raised pl-10"
+              />
+            </label>
+            <Link
+              to="/"
+              className="orq-focus inline-flex min-h-11 flex-none items-center gap-2 rounded-full bg-orq-ink px-4 text-sm font-medium text-orq-surface transition-colors hover:bg-orq-ink-soft"
+            >
+              <Plus className="size-4" aria-hidden="true" /> New request
+            </Link>
+          </div>
+        </div>
+
+        {featured ? <section aria-label="Needs you first" className="pt-10"><FeaturedRequest summary={featured} /></section> : null}
+
+        <div className="grid gap-12 pt-12 xl:grid-cols-12">
+          <div className="xl:col-span-8">
+            {tabs.map((entry) => {
+              const pages = entry.value === "completed" || entry.value === "stopped" ? pagesFor[entry.value] : null;
+              const items = entry.value === "attention" && featured ? groups.attention.slice(1) : groups[entry.value];
+              return (
+                <TabsContent key={entry.value} value={entry.value} className="space-y-6">
+                  {pages?.isError ? (
+                    <QueryErrorState error={pages.error} action="load these requests" onRetry={() => void pages.refetch()} retrying={pages.isFetching} />
+                  ) : items.length ? (
+                    <ul className="grid gap-6 sm:grid-cols-2">
+                      {items.map((summary) => <li key={summary.id}><RequestCard summary={summary} /></li>)}
+                    </ul>
+                  ) : pages?.isLoading ? (
+                    <div className="grid gap-6 sm:grid-cols-2"><Skeleton className="h-48 rounded-xl" /></div>
+                  ) : (
+                    <p className="border-t border-orq-border py-12 text-base text-orq-ink-muted">
+                      {q ? "No requests match your search." : featured && entry.value === "attention" ? "Nothing else needs you right now." : EMPTY_COPY[entry.value]}
+                    </p>
+                  )}
+                  {pages ? <ShowMore pages={pages} /> : null}
+                </TabsContent>
+              );
+            })}
+            <TabsContent value="drafts">
+              <DraftList companyId={companyId} />
             </TabsContent>
-          );
-        })}
-        <TabsContent value="drafts" className="pt-4">
-          <DraftList companyId={companyId} />
-        </TabsContent>
+          </div>
+          <div className="xl:col-span-4">
+            <RecentlyUpdated summaries={everything} />
+          </div>
+        </div>
       </Tabs>
-    </div>
+    </>
   );
 }
 
@@ -246,12 +320,7 @@ export function OrqestraWork() {
   const { companyId: selectedCompanyId } = useWorkspace();
   return (
     <OrqestraFrame title="My Work">
-      <OrqestraHeading
-        title="My Work"
-        lede="Everything you've asked for, with what needs you first."
-        action={<Button asChild variant="orq" className="min-h-11"><Link to="/">New request</Link></Button>}
-      />
-      {selectedCompanyId ? <WorkLists companyId={selectedCompanyId} /> : null}
+      {selectedCompanyId ? <WorkLists companyId={selectedCompanyId} /> : <WorkHeader />}
     </OrqestraFrame>
   );
 }

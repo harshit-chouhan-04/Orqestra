@@ -1,6 +1,5 @@
 import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { CheckCircle2, Circle, CircleDashed, Loader2, XCircle } from "lucide-react";
 import type { MissionTeamRoleView, MissionView } from "@paperclipai/shared";
 import { approvalsApi } from "../api/approvals";
 import { ApiError } from "../api/client";
@@ -9,44 +8,109 @@ import { stepCounts, stepStatusLabel, TEAM_MEMBER_STATUS_LABEL } from "../lib/st
 import { creditsUsedText } from "../lib/credits";
 import { Button } from "@paperclipai/ui-kit/button";
 import { Checkbox } from "@paperclipai/ui-kit/checkbox";
+import { cn } from "../lib/utils";
+import { StatusMark, type MarkState } from "./StatusPill";
 
-function StepIcon({ status }: { status: string | null }) {
-  if (status === "done") return <CheckCircle2 className="size-5 text-orq-success" aria-hidden="true" />;
-  if (status === "in_progress" || status === "in_review") return <Loader2 className="size-5 text-orq-accent motion-safe:animate-spin" aria-hidden="true" />;
-  if (status === "cancelled") return <XCircle className="size-5 text-orq-ink-muted" aria-hidden="true" />;
-  if (status === "todo") return <Circle className="size-5 text-orq-accent" aria-hidden="true" />;
-  return <CircleDashed className="size-5 text-orq-ink-muted" aria-hidden="true" />;
+const MONOGRAM_TINTS = ["bg-orq-accent-soft", "bg-orq-warn-soft", "bg-orq-success-soft", "bg-orq-stone"] as const;
+
+const MONOGRAM_SIZE = {
+  sm: "size-5.5 text-xs",
+  md: "size-7.5 text-sm",
+  lg: "size-9 text-base",
+  xl: "size-11 text-lg",
+} as const;
+
+/** Up to two letters for a name: "Market Researcher" is "MR". */
+export function initials(name: string): string {
+  const words = name.split(/\s+/).filter(Boolean);
+  return ((words[0]?.[0] ?? "?") + (words[1]?.[0] ?? "")).toUpperCase();
 }
 
-/** Every step with its real status. Counts, never percentages. */
+function tintFor(seed: string): string {
+  let hash = 0;
+  for (const char of seed) hash = (hash * 31 + char.charCodeAt(0)) >>> 0;
+  return MONOGRAM_TINTS[hash % MONOGRAM_TINTS.length]!;
+}
+
+/** A specialist's mark: their initials on a soft tint. Decorative; the name is always said in words nearby. */
+export function Monogram({ name, seed, size = "md", className }: { name: string; seed?: string; size?: keyof typeof MONOGRAM_SIZE; className?: string }) {
+  return (
+    <span
+      aria-hidden="true"
+      className={cn("flex shrink-0 items-center justify-center rounded-full font-orq-display leading-none text-orq-ink", MONOGRAM_SIZE[size], tintFor(seed ?? name), className)}
+    >
+      {initials(name)}
+    </span>
+  );
+}
+
+/** The mark a step takes: waiting on you, working, done, or not yet. */
+function stepMark(status: string | null, waitingOnYou: boolean): MarkState {
+  if (waitingOnYou) return "waiting";
+  if (status === "done") return "done";
+  if (status === "in_progress" || status === "in_review") return "working";
+  return "queued";
+}
+
+const CUE: Record<MarkState, string> = {
+  done: "border-orq-border-strong bg-orq-surface",
+  working: "border-orq-accent bg-orq-raised ring-3 ring-orq-accent-soft",
+  waiting: "border-orq-coral bg-orq-warn-soft",
+  queued: "border-dashed border-orq-border-strong bg-transparent",
+  review: "border-orq-ink bg-orq-raised",
+};
+
+/** Every step with its real status, grouped by who does it. Counts, never percentages. */
 export function StepList({ mission }: { mission: MissionView }) {
   const counts = stepCounts(mission);
   const names = new Map(mission.team.map((role) => [role.roleKey, role.agentName ?? role.title]));
   const started = mission.nodes.some((node) => node.issueId);
+  const waitingIssues = new Set(mission.pendingConfirmations.map((confirmation) => confirmation.issueId));
+  // Groups in team order, then any step whose owner is not on the team.
+  const order = [...mission.team.map((role) => role.roleKey), ...mission.nodes.map((node) => node.roleKey)];
+  const groups = [...new Set(order)]
+    .map((roleKey) => ({ roleKey, nodes: mission.nodes.filter((node) => node.roleKey === roleKey) }))
+    .filter((group) => group.nodes.length);
   return (
-    <div className="space-y-4">
-      <p className="text-base text-orq-ink">
-        {started
-          ? <><span className="font-semibold">{counts.done} of {counts.total}</span> steps done{counts.active ? `, ${counts.active} in progress` : ""}.</>
-          : "Steps begin once your whole team is ready."}
-        {mission.creditsUsedMicro !== null ? <span className="text-orq-ink-muted"> {creditsUsedText(mission.creditsUsedMicro, mission.rounds.length)}.</span> : null}
-      </p>
-      <ol className="divide-y divide-orq-border rounded-xl border border-orq-border bg-orq-raised">
-        {mission.nodes.map((node) => (
-          <li key={node.nodeKey} className="flex items-start gap-3 p-4">
-            <StepIcon status={node.status} />
-            <div className="min-w-0 flex-1 space-y-0.5">
-              <p className="text-base text-orq-ink">{node.title}</p>
-              <p className="text-sm text-orq-ink-muted">
-                {stepStatusLabel(node.issueId ? node.status : null)} · {names.get(node.roleKey) ?? "A specialist"}
-              </p>
-              {node.reworkRound > 0 && node.status !== "done" ? (
-                <p className="text-sm text-orq-warn">{reworkText(node.kind, node.reworkRound, mission.rework.max)}</p>
-              ) : null}
-            </div>
-          </li>
-        ))}
-      </ol>
+    <div className="space-y-6">
+      <div className="space-y-2">
+        <h2 className="orq-display text-2xl text-orq-ink" aria-live="polite">
+          {started
+            ? <>{counts.done} of {counts.total} {counts.total === 1 ? "step" : "steps"} done{counts.active ? `, ${counts.active} under way` : ""}{waitingIssues.size ? <>, <em className="text-orq-warn">{waitingIssues.size === 1 ? "one waiting on you" : `${waitingIssues.size} waiting on you`}</em></> : null}.</>
+            : "Steps begin once your whole team is ready."}
+        </h2>
+        {mission.creditsUsedMicro !== null ? <p className="text-sm text-orq-ink-muted">{creditsUsedText(mission.creditsUsedMicro, mission.rounds.length)}.</p> : null}
+      </div>
+      {groups.map((group) => {
+        const name = names.get(group.roleKey) ?? "A specialist";
+        return (
+          <section key={group.roleKey} aria-label={name} className="space-y-2.5 border-t border-orq-border pt-4">
+            <p className="flex items-center gap-2.5 text-sm font-semibold text-orq-ink">
+              <Monogram name={name} seed={group.roleKey} />
+              {name}
+            </p>
+            <ol className="grid gap-2">
+              {group.nodes.map((node) => {
+                const waitingOnYou = !!node.issueId && waitingIssues.has(node.issueId);
+                const mark = stepMark(node.issueId ? node.status : null, waitingOnYou);
+                return (
+                  <li key={node.nodeKey} className={cn("flex flex-col gap-1 border px-3 py-2.5", CUE[mark])}>
+                    <span className="text-sm font-medium text-orq-ink">{node.title}</span>
+                    <StatusMark
+                      state={mark}
+                      label={waitingOnYou ? "Needs your OK" : stepStatusLabel(node.issueId ? node.status : null)}
+                      className="text-xs"
+                    />
+                    {node.reworkRound > 0 && node.status !== "done" ? (
+                      <span className="text-xs text-orq-warn">{reworkText(node.kind, node.reworkRound, mission.rework.max)}</span>
+                    ) : null}
+                  </li>
+                );
+              })}
+            </ol>
+          </section>
+        );
+      })}
     </div>
   );
 }
@@ -84,9 +148,10 @@ function TeamDecision({ mission, approvalId, members }: { mission: MissionView; 
   });
   const names = members.map((role) => role.agentName ?? role.title);
   return (
-    <div className="space-y-3 rounded-xl border border-orq-accent bg-orq-raised p-4">
-      <div className="space-y-1">
-        <p className="text-base font-semibold text-orq-ink">{members.length === 1 ? "Approve your new team member" : "Approve your new team"}</p>
+    <div className="space-y-3 border border-orq-coral bg-orq-warn-soft px-5 py-4.5">
+      <div className="space-y-1.5">
+        <StatusMark state="waiting" label="Needs you" className="text-xs" />
+        <p className="orq-display text-2xl text-orq-ink">{members.length === 1 ? "Approve your new team member" : "Approve your new team"}</p>
         <p className="text-sm text-orq-ink-muted">
           {members.length === 1 ? "This person joins" : `These ${members.length} join`} your team for this request: {names.join(", ")}.
           Declining stops the request; you can then ask for changes.
@@ -129,6 +194,14 @@ function TeamDecision({ mission, approvalId, members }: { mission: MissionView; 
   );
 }
 
+const TEAM_MARK: Record<MissionTeamRoleView["status"], MarkState> = {
+  pending: "queued",
+  hiring: "working",
+  awaiting_approval: "waiting",
+  ready: "done",
+  failed: "queued",
+};
+
 /** The team on this request, with one OK for the new members. */
 export function TeamList({ mission }: { mission: MissionView }) {
   const roles = mission.team.length ? mission.team : [];
@@ -144,15 +217,22 @@ export function TeamList({ mission }: { mission: MissionView }) {
       {[...waiting].map(([approvalId, members]) => (
         <TeamDecision key={approvalId} mission={mission} approvalId={approvalId} members={members} />
       ))}
-      <ul className="grid gap-3 sm:grid-cols-2">
-        {roles.map((role) => (
-          <li key={role.roleKey} className="space-y-0.5 rounded-xl border border-orq-border bg-orq-raised p-4">
-            <p className="text-base font-medium text-orq-ink">{role.agentName ?? role.title}</p>
-            <p className="text-sm text-orq-ink-muted">
-              {role.title} · {role.mode === "hire" ? "new" : "already on your team"} · {TEAM_MEMBER_STATUS_LABEL[role.status]}
-            </p>
-          </li>
-        ))}
+      <ul>
+        {roles.map((role) => {
+          const name = role.agentName ?? role.title;
+          return (
+            <li key={role.roleKey} className="flex items-start gap-3.5 border-t border-orq-border py-4">
+              <Monogram name={name} seed={role.roleKey} size="xl" />
+              <span className="min-w-0 flex-1 space-y-1">
+                <span className="orq-display block text-xl text-orq-ink">{name}</span>
+                <span className="block text-sm text-orq-ink-muted">
+                  {role.title} · {role.mode === "hire" ? "new" : "already on your team"}
+                </span>
+                <StatusMark state={TEAM_MARK[role.status]} label={TEAM_MEMBER_STATUS_LABEL[role.status]} className="text-xs" />
+              </span>
+            </li>
+          );
+        })}
       </ul>
     </div>
   );

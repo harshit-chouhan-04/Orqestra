@@ -62,7 +62,7 @@ describe("A request as a conversation", () => {
     expect(thread.textContent).toContain("Plan a month of posts for my bakery");
     expect(thread.textContent).toContain("Reading your request.");
     // The sidebar lists the workspace's requests.
-    expect(view.container.querySelector('nav[aria-label="Requests"]')?.textContent).toContain("Bakery social plan");
+    expect(view.container.querySelector('nav[aria-label="Your requests"]')?.textContent).toContain("Bakery social plan");
     // Changes can't be asked for before work starts, and the page says why.
     expect(byLabel(view.container, "Ask for changes")).toBeNull();
     expect(view.container.textContent).toContain("You can ask for changes once your plan is approved and work has started.");

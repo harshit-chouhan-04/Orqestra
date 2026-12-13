@@ -16,11 +16,12 @@ import { useToastActions } from "../context/ToastContext";
 import { Button } from "@paperclipai/ui-kit/button";
 import { Skeleton } from "@paperclipai/ui-kit/skeleton";
 import { QueryErrorState, useQueryView } from "./QueryView";
+import { StatusMark } from "./StatusPill";
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <section className="space-y-3">
-      <h2 className="orq-display text-xl text-orq-ink">{title}</h2>
+      <h2 className="orq-kicker">{title}</h2>
       {children}
     </section>
   );
@@ -34,7 +35,7 @@ function FileRow({ artifact }: { artifact: CompanyArtifact }) {
   const { pushToast } = useToastActions();
   const fileHref = artifact.openPath ?? artifact.downloadPath;
   return (
-    <li className="flex flex-wrap items-center gap-3 p-4">
+    <li className="flex flex-wrap items-center gap-3 py-3">
       <FileText className="size-5 shrink-0 text-orq-accent" aria-hidden="true" />
       <div className="min-w-0 flex-1">
         <p className="truncate text-base text-orq-ink">{artifact.title}</p>
@@ -86,7 +87,7 @@ function DeliverableFiles({ mission }: { mission: MissionView }) {
   if (!files.length) {
     return <p className="text-base text-orq-ink-muted">Your team didn't attach any files. The results are in the report and in each step's details.</p>;
   }
-  return <ul className="divide-y divide-orq-border rounded-xl border border-orq-border bg-orq-raised">{files.map((file) => <FileRow key={file.id} artifact={file} />)}</ul>;
+  return <ul className="divide-y divide-orq-border border-y border-orq-border">{files.map((file) => <FileRow key={file.id} artifact={file} />)}</ul>;
 }
 
 /** M5: the outputs a step linked to one deliverable. */
@@ -127,12 +128,13 @@ export function ResultsView({ mission, brief, plan, report }: { mission: Mission
   const nextRound = mission.rounds.find((round) => round.round === mission.round + 1) ?? null;
 
   return (
-    <div className="space-y-10">
-      <section className={completed ? "space-y-4 rounded-2xl bg-orq-success-soft p-6" : "space-y-4 rounded-2xl border border-orq-border bg-orq-raised p-6"}>
-        <p className={completed ? "flex items-center gap-2 text-sm font-medium text-orq-success" : "flex items-center gap-2 text-sm font-medium text-orq-ink-muted"}>
-          {completed ? <CheckCircle2 className="size-4" aria-hidden="true" /> : <AlertTriangle className="size-4" aria-hidden="true" />}
-          {completed ? "Every step of the plan is done" : "This request stopped before every step was done"}
-        </p>
+    <div className="mt-3.5 space-y-8">
+      <section className="space-y-4 rounded-sm border border-orq-border-strong bg-orq-raised px-5.5 py-5 shadow-orq-lift">
+        <StatusMark
+          state={completed ? "done" : "queued"}
+          label={completed ? "Every step of the plan is done" : "This request stopped before every step was done"}
+          className="whitespace-normal"
+        />
         {brief ? <p className="orq-display text-2xl text-orq-ink">{brief.outcomeSummary}</p> : null}
         <div className="flex flex-wrap gap-3">
           {report ? (
@@ -157,7 +159,7 @@ export function ResultsView({ mission, brief, plan, report }: { mission: Mission
           )}
         </div>
         {report && reportOpen ? (
-          <div className="orq-reading max-h-[32rem] overflow-y-auto whitespace-pre-wrap rounded-xl border border-orq-border bg-orq-raised p-4 text-base text-orq-ink">{report}</div>
+          <div className="orq-reading max-h-128 overflow-y-auto whitespace-pre-wrap rounded-xl border border-orq-border bg-orq-raised p-4 text-base text-orq-ink">{report}</div>
         ) : null}
         {!nextRound ? (
           <p className="text-sm text-orq-ink-muted">
@@ -179,9 +181,9 @@ export function ResultsView({ mission, brief, plan, report }: { mission: Mission
 
       {results.deliverables.length ? (
         <Section title="What was delivered">
-          <ul className="space-y-2">
+          <ul>
             {done.map((entry) => (
-              <li key={entry.key} className="flex gap-3 rounded-lg border border-orq-border bg-orq-raised p-4">
+              <li key={entry.key} className="flex gap-3 border-t border-orq-border py-3">
                 <CheckCircle2 className="mt-0.5 size-5 shrink-0 text-orq-success" aria-hidden="true" />
                 <div className="space-y-1">
                   <p className="text-base font-medium text-orq-ink">{entry.title}</p>

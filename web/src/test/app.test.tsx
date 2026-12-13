@@ -2,6 +2,7 @@
 
 import { act } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { HomeOrLanding } from "../App";
 import { RequireWorkspace, useWorkspace } from "../context/WorkspaceContext";
 import { AuthPage } from "../pages/AuthPages";
 import { OrqestraHome } from "../pages/OrqestraHome";
@@ -151,9 +152,48 @@ describe("Home in the consumer app", () => {
     // No request needs you, so no reminder line.
     expect(view.container.textContent).not.toContain("needs you");
     expect(byText(view.container, "Sign out", "button")).not.toBeNull();
-    // One page of the newest requests, read for the ones that need you: no request per card (M4).
-    expect(server.calls.filter((call) => call.path.startsWith("/api/companies/c1/missions")).map((call) => call.path))
-      .toEqual(["/api/companies/c1/missions?limit=50"]);
+    // One page of the newest requests, shared by the sidebar and the reminder line: no request per card (M4).
+    expect(new Set(server.calls.filter((call) => call.path.startsWith("/api/companies/c1/missions")).map((call) => call.path)))
+      .toEqual(new Set(["/api/companies/c1/missions?limit=50"]));
+  });
+});
+
+/** Settles until `text` shows (the page loads lazily), or gives up after a few seconds. */
+async function settleUntil(container: HTMLElement, text: string) {
+  for (let round = 0; round < 200 && !container.textContent?.includes(text); round += 1) {
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
+  }
+  await settle();
+}
+
+describe("The landing page at /", () => {
+  it("shows a signed-out visitor what Orqestra is, with the way in", async () => {
+    fakeServer({ "GET /api/auth/get-session": { status: 401, body: { error: "Unauthorized" } } });
+    view = render(<HomeOrLanding />);
+    await settleUntil(view.container, "Nothing moves");
+    expect(locationOf(view.container)).toBe("/");
+    expect(view.container.textContent).toContain("Big ideas deserve a team.");
+    expect(view.container.textContent).toContain("How it works");
+    expect(view.container.textContent).toContain("Nothing moves without you.");
+    const links = [...view.container.querySelectorAll("a")].map((link) => link.getAttribute("href"));
+    expect(links).toContain("/sign-up");
+    expect(links).toContain("/sign-in");
+    // Nothing a signed-out visitor can't use: no request box, no sign-out.
+    expect(view.container.textContent).not.toContain("What do you need done?");
+    expect(byText(view.container, "Sign out", "button")).toBeNull();
+  });
+
+  it("shows a signed-in person their Home", async () => {
+    fakeServer({
+      "GET /api/auth/get-session": { body: SESSION },
+      "POST /api/me/workspace/ensure": { body: WORKSPACE },
+      "GET /api/instance/settings/experimental": { body: { enableMissions: true, enableOrqestraHome: true } },
+      "GET /api/companies/c1/missions": { body: { items: [], nextCursor: null, counts: { active: 0, completed: 0, stopped: 0 } } },
+    });
+    view = render(<HomeOrLanding />);
+    await settleUntil(view.container, "What do you need done?");
+    expect(view.container.textContent).toContain("What do you need done?");
+    expect(byText(view.container, "Sign out", "button")).not.toBeNull();
   });
 });
 
@@ -221,8 +261,9 @@ describe("My Work", () => {
     expect(byText(view.container, "In progress 1", "button")).not.toBeNull();
     expect(view.container.textContent).toContain("Approve one new team member so work can start.");
     expect(view.container.textContent).toContain("$0.37");
-    // Three list reads, one per state, and nothing per card.
+    // The sidebar's list, then three list reads, one per state, and nothing per card.
     expect(server.calls.filter((call) => call.path.startsWith("/api/companies/c1/missions")).map((call) => call.path).sort()).toEqual([
+      "/api/companies/c1/missions?limit=50",
       "/api/companies/c1/missions?state=active",
       "/api/companies/c1/missions?state=completed",
       "/api/companies/c1/missions?state=stopped",
