@@ -92,6 +92,22 @@ describe("the admin shell", () => {
     expect([...container.querySelectorAll('nav[aria-label="Admin"] a')].map((link) => link.textContent)).not.toContain("Users");
   });
 
+  it("lists the Work pages between People and Money for someone who may read runs", async () => {
+    mocks.me.mockResolvedValue({ ...financeAdmin, permissions: [...financeAdmin.permissions, "admin.runs.read"] });
+    await renderAt("/admin/billing");
+    const nav = container.querySelector('nav[aria-label="Admin"]')!;
+    const links = [...nav.querySelectorAll("a")].map((link) => [link.textContent, link.getAttribute("href")]);
+    expect(links).toEqual([
+      ["Workspaces", "/admin/workspaces"],
+      ["Requests", "/admin/requests"],
+      ["AI workforce", "/admin/agents"],
+      ["Runs", "/admin/runs"],
+      ["Orders & billing", "/admin/billing"],
+      ["Audit log", "/admin/audit"],
+    ]);
+    expect(nav.textContent).toContain("Work");
+  });
+
   it("sends /admin to the first page the viewer may open, and keeps old tab links", async () => {
     mocks.me.mockResolvedValue({ ...financeAdmin, permissions: ["admin.console.view", "admin.billing.read"] });
     await renderAt("/admin");

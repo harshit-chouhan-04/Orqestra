@@ -1,5 +1,17 @@
 import type {
+  AdminAgentListQuery,
+  AdminAgentPage,
+  AdminAgentSummary,
   AdminPeopleSummary,
+  AdminRequestDetail,
+  AdminRequestListQuery,
+  AdminRequestPage,
+  AdminRequestSummary,
+  AdminRunControlInput,
+  AdminRunDetail,
+  AdminRunListQuery,
+  AdminRunPage,
+  AdminRunSummary,
   AdminSuspendInput,
   AdminUserDetail,
   AdminUserListQuery,
@@ -43,8 +55,36 @@ export function userListQueryString(filters: AdminUserFilters, cursor?: string |
   return query ? `?${query}` : "";
 }
 
+/** Request list filters as the admin app sends them. */
+export type AdminRequestFilters = Partial<Pick<AdminRequestListQuery, "query" | "phase" | "companyId" | "from" | "to">>;
+/** Agent list filters as the admin app sends them. */
+export type AdminAgentFilters = Partial<Pick<AdminAgentListQuery, "query" | "status" | "companyId">>;
+/** Run list filters as the admin app sends them. */
+export type AdminRunFilters = Partial<Pick<AdminRunListQuery, "status" | "companyId" | "agentId" | "from" | "to">>;
+
+/** A list query string from string filters, keeping only those that are set. */
+export function filterQueryString(filters: Record<string, string | undefined>, cursor?: string | null, limit?: number): string {
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(filters)) {
+    const trimmed = value?.trim();
+    if (trimmed) params.set(key, trimmed);
+  }
+  if (cursor) params.set("cursor", cursor);
+  if (limit) params.set("limit", String(limit));
+  const query = params.toString();
+  return query ? `?${query}` : "";
+}
+
+/** The run retry response (202): the new run's id, or null with the reason the wakeup was skipped. */
+export interface AdminRunRetryResult {
+  runId: string | null;
+  skipped?: string | null;
+}
+
 const userPath = (userId: string) => `/instance/admin/users/${encodeURIComponent(userId)}`;
 const workspacePath = (companyId: string) => `/instance/admin/workspaces/${encodeURIComponent(companyId)}`;
+const requestPath = (requestId: string) => `/instance/admin/requests/${encodeURIComponent(requestId)}`;
+const runPath = (runId: string) => `/instance/admin/runs/${encodeURIComponent(runId)}`;
 
 export const instanceAdminApi = {
   /** The viewer's admin roles and permissions. 403 when they hold no admin role. */
@@ -65,4 +105,17 @@ export const instanceAdminApi = {
     api.post<AdminWorkspaceDetail>(`${workspacePath(companyId)}/suspend`, body),
   unsuspendWorkspace: (companyId: string, body: AdminSuspendInput) =>
     api.post<AdminWorkspaceDetail>(`${workspacePath(companyId)}/unsuspend`, body),
+  requestSummary: () => api.get<AdminRequestSummary>("/instance/admin/requests/summary"),
+  requests: (filters: AdminRequestFilters, cursor?: string | null, limit?: number) =>
+    api.get<AdminRequestPage>(`/instance/admin/requests${filterQueryString(filters, cursor, limit)}`),
+  request: (requestId: string) => api.get<AdminRequestDetail>(requestPath(requestId)),
+  agentSummary: () => api.get<AdminAgentSummary>("/instance/admin/agents/summary"),
+  agents: (filters: AdminAgentFilters, cursor?: string | null, limit?: number) =>
+    api.get<AdminAgentPage>(`/instance/admin/agents${filterQueryString(filters, cursor, limit)}`),
+  runSummary: () => api.get<AdminRunSummary>("/instance/admin/runs/summary"),
+  runs: (filters: AdminRunFilters, cursor?: string | null, limit?: number) =>
+    api.get<AdminRunPage>(`/instance/admin/runs${filterQueryString(filters, cursor, limit)}`),
+  run: (runId: string) => api.get<AdminRunDetail>(runPath(runId)),
+  cancelRun: (runId: string, body: AdminRunControlInput) => api.post<unknown>(`${runPath(runId)}/cancel`, body),
+  retryRun: (runId: string, body: AdminRunControlInput) => api.post<AdminRunRetryResult>(`${runPath(runId)}/retry`, body),
 };

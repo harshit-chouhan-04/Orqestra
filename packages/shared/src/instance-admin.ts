@@ -283,3 +283,200 @@ export const adminSuspendSchema = z.object({
   reason: z.string().trim().min(3).max(500),
 }).strict();
 export type AdminSuspendInput = z.infer<typeof adminSuspendSchema>;
+
+/* ---------------- Phase 3: work and runs ---------------- */
+// Every Work screen is read under admin.runs.read; cancel and retry need
+// admin.runs.control. These shapes carry metadata only: never a request's
+// prompt, a run's log, stdout/stderr, model output or document content.
+
+const ADMIN_WORK_DATE = z.string().datetime({ offset: true });
+
+export const adminRequestListQuerySchema = z.object({
+  query: z.string().trim().max(200).optional(),
+  /** A mission phase from MISSION_PHASES. */
+  phase: z.string().trim().max(40).optional(),
+  companyId: z.string().uuid().optional(),
+  from: ADMIN_WORK_DATE.optional(),
+  to: ADMIN_WORK_DATE.optional(),
+  cursor: z.string().max(400).optional(),
+  limit: z.coerce.number().int().min(1).max(200).default(50),
+}).strict();
+export type AdminRequestListQuery = z.infer<typeof adminRequestListQuerySchema>;
+
+export interface AdminRequestRow {
+  id: string;
+  /** The request's short title. The prompt is never returned. */
+  title: string;
+  phase: string;
+  companyId: string;
+  companyName: string;
+  issuePrefix: string;
+  createdBy: { userId: string; name: string | null } | null;
+  createdAt: string;
+  phaseEnteredAt: string;
+  planningBudgetCents: number;
+  executionBudgetCapCents: number | null;
+  /** AI cost recorded against the request's project. */
+  costCents: number;
+  stopCode: string | null;
+}
+
+export interface AdminRequestPage {
+  items: AdminRequestRow[];
+  nextCursor: string | null;
+}
+
+export interface AdminRequestSummary {
+  /** Request counts by phase, all time. */
+  byPhase: Record<string, number>;
+  created30d: number;
+  completed30d: number;
+  failed30d: number;
+}
+
+export interface AdminRequestTimelineEntry {
+  /** e.g. "phase", "proposal", "node", "approval". */
+  kind: string;
+  /** A short machine label, e.g. the phase name or the approval status. */
+  label: string;
+  at: string;
+}
+
+export interface AdminRequestDetail extends AdminRequestRow {
+  projectId: string;
+  rootIssueId: string;
+  currentStep: string | null;
+  stepAttempts: number;
+  approvedAt: string | null;
+  launchedAt: string | null;
+  completedAt: string | null;
+  cancelledAt: string | null;
+  /** Plan nodes by status. */
+  nodesByStatus: Record<string, number>;
+  /** Run counts by status for agents working on this request. */
+  runsByStatus: Record<string, number>;
+  timeline: AdminRequestTimelineEntry[];
+}
+
+export const adminAgentListQuerySchema = z.object({
+  query: z.string().trim().max(200).optional(),
+  status: z.string().trim().max(40).optional(),
+  companyId: z.string().uuid().optional(),
+  cursor: z.string().max(400).optional(),
+  limit: z.coerce.number().int().min(1).max(200).default(50),
+}).strict();
+export type AdminAgentListQuery = z.infer<typeof adminAgentListQuerySchema>;
+
+export interface AdminAgentRow {
+  id: string;
+  name: string;
+  role: string;
+  title: string | null;
+  status: string;
+  lifecycleState: string;
+  adapterType: string;
+  /** The model id from the adapter config, if one is set. */
+  model: string | null;
+  companyId: string;
+  companyName: string;
+  issuePrefix: string;
+  budgetMonthlyCents: number;
+  lastHeartbeatAt: string | null;
+  createdAt: string;
+  /** Last 30 days. */
+  runs30d: number;
+  failedRuns30d: number;
+  costCents30d: number;
+}
+
+export interface AdminAgentPage {
+  items: AdminAgentRow[];
+  nextCursor: string | null;
+}
+
+export interface AdminAgentSummary {
+  byStatus: Record<string, number>;
+  /** Agent counts by model id; agents with no model are under "unset". */
+  byModel: Record<string, number>;
+}
+
+export const adminRunListQuerySchema = z.object({
+  /** A run status from HEARTBEAT_RUN_STATUSES. */
+  status: z.string().trim().max(40).optional(),
+  companyId: z.string().uuid().optional(),
+  agentId: z.string().uuid().optional(),
+  from: ADMIN_WORK_DATE.optional(),
+  to: ADMIN_WORK_DATE.optional(),
+  cursor: z.string().max(400).optional(),
+  limit: z.coerce.number().int().min(1).max(200).default(50),
+}).strict();
+export type AdminRunListQuery = z.infer<typeof adminRunListQuerySchema>;
+
+export interface AdminRunRow {
+  id: string;
+  status: string;
+  agentId: string;
+  agentName: string;
+  companyId: string;
+  companyName: string;
+  issuePrefix: string;
+  issueId: string | null;
+  invocationSource: string;
+  triggerDetail: string | null;
+  errorCode: string | null;
+  createdAt: string;
+  startedAt: string | null;
+  finishedAt: string | null;
+  durationMs: number | null;
+  costCents: number;
+  inputTokens: number;
+  outputTokens: number;
+}
+
+export interface AdminRunPage {
+  items: AdminRunRow[];
+  nextCursor: string | null;
+}
+
+export interface AdminRunSummary {
+  /** Counts right now. */
+  queued: number;
+  running: number;
+  /** Last 24 hours. */
+  succeeded24h: number;
+  failed24h: number;
+  cancelled24h: number;
+  /** Median duration of runs that finished in the last 24 hours, or null. */
+  medianDurationMs24h: number | null;
+}
+
+export interface AdminRunEvent {
+  seq: number;
+  /** The event type only, e.g. "tool_call", "status". Never its payload. */
+  eventType: string;
+  /** A tool name when the event is a tool call, otherwise null. */
+  toolName: string | null;
+  level: string | null;
+  createdAt: string;
+}
+
+export interface AdminRunDetail extends AdminRunRow {
+  runtimeMode: string;
+  /** The error message after secret redaction, cut to 500 characters. Null when none. */
+  error: string | null;
+  exitCode: number | null;
+  retryOfRunId: string | null;
+  cancelledBy: { type: string; userId: string | null } | null;
+  /** Cost lines for this run, by provider and model. */
+  costs: Array<{ provider: string; model: string; inputTokens: number; outputTokens: number; costCents: number }>;
+  events: AdminRunEvent[];
+  canCancel: boolean;
+  canRetry: boolean;
+  /** Why Retry is not available, when canRetry is false and the run has stopped. */
+  retryBlockedReason: string | null;
+}
+
+export const adminRunControlSchema = z.object({
+  reason: z.string().trim().min(3).max(500),
+}).strict();
+export type AdminRunControlInput = z.infer<typeof adminRunControlSchema>;
