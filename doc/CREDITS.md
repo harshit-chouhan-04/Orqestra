@@ -228,13 +228,17 @@ personal workspace buys for it; a team's owners and admins buy for the team.
 
 ## API
 
+Admin routes name the Admin Console permission they need (see
+`packages/shared/src/instance-admin.ts`); a Super Admin (`instance_admin`) holds
+every one. Adjustments and refunds also write an instance audit event.
+
 | Route | Who | What |
 | --- | --- | --- |
 | `GET /companies/:id/credits` | members | Balance, value of a credit, starting grant, `canStart`. |
 | `GET /companies/:id/credits/ledger?cursor=` | members | Entries, newest first, with the request each belongs to. |
-| `POST /companies/:id/credits/adjustments` | instance admins | `{ amountCredits, note }`. |
+| `POST /companies/:id/credits/adjustments` | `admin.credits.adjust` | `{ amountCredits, note }`. |
 | `GET /companies/:id/model-key` | members | The workspace's own key, its state and the run fee. |
-| `GET /instance/workspaces` | instance admins | Every workspace: kind, owner, balance, request count. |
+| `GET /instance/workspaces` | `admin.workspaces.read` | Every workspace: kind, owner, balance, request count. |
 | `GET /companies/:id/chat/status` | members | Whether chat can be used, and which key replies use. |
 | `GET/POST /companies/:id/chat/conversations` | members | Your conversations, newest first; start one. |
 | `GET/PATCH/DELETE /companies/:id/chat/conversations/:cid` | the person who started it | Messages with their credits; rename; delete. |
@@ -252,11 +256,11 @@ personal workspace buys for it; a team's owners and admins buy for the team.
 | `POST /companies/:id/credits/subscriptions` | personal owner; team owners and admins | `{ planId }`: starts a monthly plan's checkout; adds no credits. |
 | `GET /companies/:id/credits/subscriptions/:subscriptionId` | members | One plan's status. |
 | `POST /companies/:id/credits/subscriptions/:subscriptionId/cancel` | personal owner; team owners and admins | Stops renewal at the end of the month. |
-| `GET /instance/billing` | instance admins | Which payment provider is configured, if any. |
-| `GET /instance/credit-subscriptions` | instance admins | Recent monthly plans across workspaces. |
-| `POST /instance/credit-orders/:orderId/refund` | instance admins | `{ amountMinor?, note }`: asks the provider to refund; credits change on the webhook. |
-| `GET /instance/payment-events/flagged` | instance admins | Payment events that need a person. |
-| `GET /instance/credit-orders` | instance admins | Recent orders across workspaces. |
+| `GET /instance/billing` | `admin.billing.read` | Which payment provider is configured, if any. |
+| `GET /instance/credit-subscriptions` | `admin.billing.read` | Recent monthly plans across workspaces. |
+| `POST /instance/credit-orders/:orderId/refund` | `admin.billing.refund` | `{ amountMinor?, note }`: asks the provider to refund; credits change on the webhook. |
+| `GET /instance/payment-events/flagged` | `admin.billing.read` | Payment events that need a person. |
+| `GET /instance/credit-orders` | `admin.billing.read` | Recent orders across workspaces. |
 
 Adding and removing the own key use the AI connection routes:
 `POST /companies/:id/ai-connections` and `DELETE /tool-connections/:connectionId`.

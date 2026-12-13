@@ -22,7 +22,7 @@ import { catalogTeamInstallSchema, catalogTeamPreviewSchema, updateWorkspacePref
 import { MUSE_ASSET_VERSION, museStopBoundarySchema, museDetectorCleanupAttestationSchema, createGrokInvitationSchema, configureGrokRoutineSchema, verifyGrokRoutineSchema, recoverGrokRoutineSchema, pairGrokBindingSchema, stopGrokWorkSchema, retryGrokDeliverySchema, updateFastResponseSchema } from "@paperclipai/shared";
 import { slackTestMessageSchema, slackTestMessageResultSchema, slackManagerAuthorizationSchema, slackSetupOptionsSchema, slackManagedProvisionSchema, slackManagedResultSchema, slackRegistrationSchema, slackSetupActionSchema, slackInstallAuthorizationSchema, slackRegistrationStateSchema, slackAppConfigurationSchema, slackAvatarStateSchema, slackAccountStateSchema } from "@paperclipai/shared";
 import { experimentalApiMetadata } from "./experimental-api-metadata.js";
-import { LINK_PREVIEW_BATCH_LIMIT, ATTENTION_SOURCE_KINDS } from "@paperclipai/shared";
+import { LINK_PREVIEW_BATCH_LIMIT, ATTENTION_SOURCE_KINDS, INSTANCE_ADMIN_ROLES, INSTANCE_PERMISSIONS } from "@paperclipai/shared";
 import { creditAdjustmentSchema, createDesignerConversationSchema, renameDesignerConversationSchema, sendDesignerMessageSchema } from "@paperclipai/shared";
 import { cancelMissionSchema, createMissionSchema, launchMissionSchema, missionBriefProposalSchema, missionChangeRequestSchema, missionListQuerySchema, missionPhaseCommandSchema, missionPlanProposalSchema, resumeMissionSchema, saveMissionDraftSchema, undoMissionAgentChangeSchema, changeMissionRoleSchema, moveMissionSchema, continueMissionSchema, updateMissionSettingsSchema } from "@paperclipai/shared";
 import { agentCaseHandoffSchema, caseWorkflowDocumentTextSchema, doneCaseHandoffSchema, createWorkflowSchema, updateWorkflowSchema, listWorkflowsSchema, readWorkflowQuerySchema } from "@paperclipai/shared";
@@ -1754,8 +1754,13 @@ const INSTANCE_ADMIN_OPERATIONS = new Set([
   "GET /api/instance/payment-events/flagged",
   // Adding or removing a workspace's credits (assertInstanceAdmin in routes/credits.ts).
   "POST /api/companies/{companyId}/credits/adjustments",
-  // Every workspace, for the admin app's home (assertInstanceAdmin in routes/instance-workspaces.ts).
+  // Every workspace, for the admin app's home (admin.workspaces.read in routes/instance-workspaces.ts).
   "GET /api/instance/workspaces",
+  // The Admin Console's roles and audit log (assertInstancePermission in routes/instance-admin.ts).
+  "GET /api/instance/admin/me",
+  "GET /api/instance/admin/roles",
+  "PUT /api/instance/admin/users/{userId}/roles",
+  "GET /api/instance/admin/audit",
   // Instance-wide model price catalog (assertInstanceAdmin in routes/instance-model-prices.ts).
   "GET /api/instance/model-prices/openrouter",
   "POST /api/instance/model-prices/openrouter/refresh",
@@ -8352,6 +8357,76 @@ registry.registerPath({
     }).strict())),
     401: r.unauthorized,
     403: r.forbidden,
+  },
+});
+
+const instanceAdminRoleEnum = z.enum(INSTANCE_ADMIN_ROLES);
+const instanceAdminRoleHolderView = z.object({
+  userId: z.string(),
+  name: z.string().nullable(),
+  email: z.string().nullable(),
+  roles: z.array(instanceAdminRoleEnum),
+  grantedAt: z.string(),
+}).strict();
+
+registry.registerPath({
+  method: "get",
+  path: "/api/instance/admin/me",
+  tags: ["instance"],
+  summary: "The admin roles and permissions of the signed-in person",
+  description: "For anyone holding an Admin Console role. Local trusted boards and instance admins are Super Admin (instance_admin). 403 instance_admin_role_required for a person with no admin role.",
+  responses: {
+    200: r.ok(z.object({ userId: z.string(), roles: z.array(instanceAdminRoleEnum), permissions: z.array(z.enum(INSTANCE_PERMISSIONS)) }).strict()),
+    401: r.unauthorized, 403: r.forbidden,
+  },
+});
+
+registry.registerPath({
+  method: "get",
+  path: "/api/instance/admin/roles",
+  tags: ["instance"],
+  summary: "Everyone who holds an admin role",
+  description: "Needs admin.roles.read. One entry per person with at least one role; grantedAt is their earliest role.",
+  responses: { 200: r.ok(z.array(instanceAdminRoleHolderView)), 401: r.unauthorized, 403: r.forbidden },
+});
+
+registry.registerPath({
+  method: "put",
+  path: "/api/instance/admin/users/{userId}/roles",
+  tags: ["instance"],
+  summary: "Replace a person's admin roles",
+  description: "Needs admin.roles.manage. Replaces the whole role set in one transaction. 404 for an unknown user; 409 last_super_admin when it would remove the last Super Admin; 409 self_demotion when a person removes their own Super Admin role. Every attempt, refused ones included, writes an admin.roles.changed instance audit event with the before and after roles and the reason.",
+  request: {
+    params: z.object({ userId: z.string() }),
+    body: jsonBody(z.object({ roles: z.array(instanceAdminRoleEnum), reason: z.string() }).strict()),
+  },
+  responses: { 200: r.ok(instanceAdminRoleHolderView), 400: r.badRequest, 401: r.unauthorized, 403: r.forbidden, 404: r.notFound, 409: r.conflict },
+});
+
+registry.registerPath({
+  method: "get",
+  path: "/api/instance/admin/audit",
+  tags: ["instance"],
+  summary: "The instance audit log",
+  description: "Needs admin.audit.read. Newest first, keyset paginated: pass nextCursor back as cursor. Filters: actorId, action, targetType, targetId, outcome, from, to (ISO times). Metadata never holds secrets or content.",
+  request: {
+    query: z.object({
+      actorId: z.string().optional(), action: z.string().optional(), targetType: z.string().optional(), targetId: z.string().optional(),
+      outcome: z.enum(["succeeded", "refused", "failed"]).optional(), from: z.string().optional(), to: z.string().optional(),
+      cursor: z.string().optional(), limit: z.number().int().min(1).max(200).optional(),
+    }),
+  },
+  responses: {
+    200: r.ok(z.object({
+      items: z.array(z.object({
+        id: z.string(), actorType: z.enum(["user", "agent", "system"]), actorId: z.string(), actorName: z.string().nullable(),
+        action: z.string(), targetType: z.string(), targetId: z.string().nullable(), companyId: z.string().nullable(),
+        outcome: z.enum(["succeeded", "refused", "failed"]), metadata: z.record(z.string(), z.unknown()),
+        requestId: z.string().nullable(), createdAt: z.string(),
+      }).strict()),
+      nextCursor: z.string().nullable(),
+    }).strict()),
+    400: r.badRequest, 401: r.unauthorized, 403: r.forbidden,
   },
 });
 

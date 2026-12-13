@@ -1,0 +1,54 @@
+// @vitest-environment jsdom
+
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { BarChart, LineChart, Sparkline, sparklineSummary } from "./Charts";
+
+let container: HTMLDivElement;
+let root: Root;
+beforeEach(() => {
+  container = document.createElement("div");
+  document.body.appendChild(container);
+  root = createRoot(container);
+});
+afterEach(() => {
+  act(() => root.unmount());
+  container.remove();
+});
+
+describe("chart primitives", () => {
+  it("names a line chart and carries its numbers in a hidden table", () => {
+    act(() => root.render(
+      <LineChart
+        title="Runs per day"
+        description="Runs started each day"
+        series={[
+          { name: "Started", points: [{ label: "Mon", value: 3 }, { label: "Tue", value: 5 }] },
+          { name: "Failed", points: [{ label: "Mon", value: 1 }, { label: "Tue", value: 0 }] },
+        ]}
+      />,
+    ));
+    const svg = container.querySelector("svg[role=img]")!;
+    expect(document.getElementById(svg.getAttribute("aria-labelledby")!)?.textContent).toBe("Runs per day");
+    expect(document.getElementById(svg.getAttribute("aria-describedby")!)?.textContent).toBe("Runs started each day");
+    expect(svg.querySelectorAll("path")).toHaveLength(2);
+    expect(svg.querySelector("path")?.getAttribute("class")).toContain("stroke-chart-1");
+    const cells = [...container.querySelectorAll("table.sr-only tbody tr")].map((row) => row.textContent);
+    expect(cells).toEqual(["Mon31", "Tue50"]);
+  });
+
+  it("draws one bar per value on a chart token", () => {
+    act(() => root.render(<BarChart title="Orders" data={[{ label: "Dec", value: 4 }, { label: "Jan", value: 0 }]} tone={2} />));
+    const bars = container.querySelectorAll("rect");
+    expect(bars).toHaveLength(2);
+    expect(bars[0]!.getAttribute("class")).toBe("fill-chart-2");
+    expect(bars[1]!.getAttribute("height")).toBe("0");
+  });
+
+  it("reads a sparkline as a one-line summary", () => {
+    act(() => root.render(<Sparkline label="Credits used" values={[4, 9, 2, 6]} />));
+    expect(container.querySelector("svg")?.getAttribute("aria-label")).toBe("Credits used: latest 6, low 2, high 9");
+    expect(sparklineSummary("Credits used", [])).toBe("Credits used: no data");
+  });
+});

@@ -37,6 +37,7 @@ const mockCompanyService = vi.hoisted(() => ({
 const mockLogActivity = vi.hoisted(() => vi.fn());
 const mockPublishActivity = vi.hoisted(() => vi.fn());
 const mockReadIdleSleepSafety = vi.hoisted(() => vi.fn());
+const mockRecordInstanceAudit = vi.hoisted(() => vi.fn(async () => ({ id: "audit" })));
 
 function registerModuleMocks() {
   vi.doMock("../services/idle-sleep-safety.js", () => ({ readIdleSleepSafety: mockReadIdleSleepSafety }));
@@ -46,6 +47,10 @@ function registerModuleMocks() {
     instanceSettingsService: () => mockInstanceSettingsService,
     logActivity: mockLogActivity,
     publishActivity: mockPublishActivity,
+  }));
+  vi.doMock("../services/instance-audit.js", async (importOriginal) => ({
+    ...await importOriginal<typeof import("../services/instance-audit.js")>(),
+    recordInstanceAuditForRequest: mockRecordInstanceAudit,
   }));
   vi.doMock("../services/environments.js", () => ({
     environmentService: () => mockEnvironmentService,

@@ -34,7 +34,8 @@ import {
 import { environmentService } from "../services/environments.js";
 import { applyOpenRouterPricingSettings } from "../services/openrouter-prices.js";
 import { assertEnvironmentSelectionForCompany } from "./environment-selection.js";
-import { assertBoard, assertBoardOrgAccess, getActorInfo } from "./authz.js";
+import { recordInstanceAuditForRequest } from "../services/instance-audit.js";
+import { assertBoard, assertBoardOrgAccess, assertInstancePermission, getActorInfo } from "./authz.js";
 
 function sameJsonValue(a: unknown, b: unknown): boolean {
   if (a === b) return true;
@@ -107,7 +108,7 @@ function assertCanManageExperimentalSettings(req: Request) {
   ) {
     return;
   }
-  assertCanManageInstanceSettings(req);
+  assertInstancePermission(req, "admin.flags.manage");
 }
 
 // A task-drain start or stop reads the live drain state, writes an audit
@@ -156,7 +157,7 @@ export function instanceSettingsRoutes(
     "/instance/settings",
     validate(patchInstanceSettingsSchema),
     async (req, res) => {
-      assertCanManageInstanceSettings(req);
+      assertInstancePermission(req, "admin.settings.manage");
       if (Object.prototype.hasOwnProperty.call(req.body, "defaultEnvironmentId")) {
         await assertEnvironmentSelectionForCompany(
           environments,
@@ -193,6 +194,11 @@ export function instanceSettingsRoutes(
           }),
         ),
       );
+      // One instance audit row in addition to the per-company activity above: keys only, never values.
+      await recordInstanceAuditForRequest(db, req, {
+        action: "instance.settings.updated", targetType: "instance_settings", targetId: updated.id,
+        metadata: { changedKeys: Object.keys(req.body).sort() },
+      });
       res.json(updated);
     },
   );
@@ -208,7 +214,7 @@ export function instanceSettingsRoutes(
     "/instance/settings/general",
     validate(patchInstanceGeneralSettingsSchema),
     async (req, res) => {
-      assertCanManageInstanceSettings(req);
+      assertInstancePermission(req, "admin.settings.manage");
       // Floor: on cloud-managed instances the execution mode is pinned by the
       // platform (the execution-policy bootstrap writes it at boot). No
       // instance admin — including a computed owner-admin — may change it: a
@@ -257,6 +263,11 @@ export function instanceSettingsRoutes(
           }),
         ),
       );
+      // One instance audit row in addition to the per-company activity above: keys only, never values.
+      await recordInstanceAuditForRequest(db, req, {
+        action: "instance.settings.general_updated", targetType: "instance_settings", targetId: updated.id,
+        metadata: { changedKeys: Object.keys(req.body).sort() },
+      });
       res.json(updated.general);
     },
   );
@@ -302,6 +313,11 @@ export function instanceSettingsRoutes(
           }),
         ),
       );
+      // One instance audit row in addition to the per-company activity above: keys only, never values.
+      await recordInstanceAuditForRequest(db, req, {
+        action: "instance.settings.experimental_updated", targetType: "instance_settings", targetId: updated.id,
+        metadata: { changedKeys: Object.keys(req.body).sort() },
+      });
       res.json(updated.experimental);
     },
   );
@@ -390,8 +406,8 @@ export function instanceSettingsRoutes(
         // drain untouched and there is no partial state to roll back.
         const postCommitActivityPublications: ActivityPublication[] = [];
         await db.transaction((tx) =>
-          Promise.all(
-            companyIds.map((companyId) =>
+          Promise.all([
+            ...companyIds.map((companyId) =>
               logActivity(tx as unknown as Db, {
                 companyId,
                 actorType: actor.actorType,
@@ -409,7 +425,12 @@ export function instanceSettingsRoutes(
                 },
               }, postCommitActivityPublications),
             ),
-          ),
+            // One instance audit row in the same transaction as the per-company rows.
+            recordInstanceAuditForRequest(tx, req, {
+              action: "instance.task_drain.started", targetType: "instance_settings", targetId: "default",
+              metadata: { startedAt: computed.startedAt, expiresAt: computed.expiresAt, purpose: computed.ownerId ? "idle" : "operator" },
+            }),
+          ]),
         );
         heartbeat.applyTaskDrain(computed);
         // The audit record already committed, so a failure to publish it
@@ -448,8 +469,8 @@ export function instanceSettingsRoutes(
       // the drain mutation runs only after it commits.
       const postCommitActivityPublications: ActivityPublication[] = [];
       await db.transaction((tx) =>
-        Promise.all(
-          companyIds.map((companyId) =>
+        Promise.all([
+          ...companyIds.map((companyId) =>
             logActivity(tx as unknown as Db, {
               companyId,
               actorType: actor.actorType,
@@ -465,7 +486,11 @@ export function instanceSettingsRoutes(
               },
             }, postCommitActivityPublications),
           ),
-        ),
+          recordInstanceAuditForRequest(tx, req, {
+            action: "instance.task_drain.stopped", targetType: "instance_settings", targetId: "default",
+            metadata: { wasActive },
+          }),
+        ]),
       );
       heartbeat.stopTaskDrain();
       pluginWorkers?.releaseIdleSleep?.();

@@ -25,6 +25,8 @@ declare global {
           status?: string;
         }>;
         isInstanceAdmin?: boolean;
+        /** Every `instance_user_roles` row of a session user (Admin Console roles). Only `instance_admin` sets `isInstanceAdmin`. */
+        instanceRoles?: string[];
         ignoreInstanceAdmin?: boolean;
         canManageExperimentalSettings?: boolean;
         keyId?: string;

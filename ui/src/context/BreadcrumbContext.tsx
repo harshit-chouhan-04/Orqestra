@@ -109,7 +109,9 @@ export function BreadcrumbProvider({ children, companyName }: BreadcrumbProvider
   }, []);
 
   useEffect(() => {
-    document.title = buildDocumentTitle(breadcrumbs, companyName);
+    // The admin console is instance-wide, so its titles never name a workspace.
+    const adminRoute = typeof window !== "undefined" && window.location.pathname.startsWith("/admin");
+    document.title = buildDocumentTitle(breadcrumbs, adminRoute ? null : companyName);
   }, [breadcrumbs, companyName]);
 
   return (
@@ -136,4 +138,9 @@ export function useBreadcrumbs() {
     throw new Error("useBreadcrumbs must be used within BreadcrumbProvider");
   }
   return ctx;
+}
+
+/** Like useBreadcrumbs, but returns null outside a provider (isolated renders and tests). */
+export function useOptionalBreadcrumbs() {
+  return useContext(BreadcrumbContext);
 }

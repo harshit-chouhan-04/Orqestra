@@ -91,6 +91,7 @@ import {
 } from "../services/invite-rate-limit.js";
 import { logger } from "../middleware/logger.js";
 import { validate } from "../middleware/validate.js";
+import { recordInstanceAuditForRequest } from "../services/instance-audit.js";
 import { collectReachableInterfaceHosts } from "../runtime-api.js";
 import {
   accessService,
@@ -4781,6 +4782,10 @@ export function accessRoutes(
       assertAccessAdminVisible();
       const userId = req.params.userId as string;
       const result = await access.promoteInstanceAdmin(userId);
+      await recordInstanceAuditForRequest(db, req, {
+        action: "admin.instance_admin.promoted", targetType: "user", targetId: userId,
+        metadata: { role: "instance_admin" },
+      });
       res.status(201).json(result);
     }
   );
@@ -4854,6 +4859,10 @@ export function accessRoutes(
       const userId = req.params.userId as string;
       const removed = await access.demoteInstanceAdmin(userId);
       if (!removed) throw notFound("Instance admin role not found");
+      await recordInstanceAuditForRequest(db, req, {
+        action: "admin.instance_admin.demoted", targetType: "user", targetId: userId,
+        metadata: { role: "instance_admin" },
+      });
       res.json(removed);
     }
   );
@@ -4872,11 +4881,16 @@ export function accessRoutes(
       await assertInstanceAdmin(req);
       assertAccessAdminVisible();
       const userId = req.params.userId as string;
+      const companyIds: string[] = req.body.companyIds ?? [];
       await access.setUserCompanyAccess(
         userId,
-        req.body.companyIds ?? [],
+        companyIds,
         { actorUserId: req.actor.userId ?? null },
       );
+      await recordInstanceAuditForRequest(db, req, {
+        action: "admin.company_access.updated", targetType: "user", targetId: userId,
+        metadata: { companyIds: [...companyIds].sort() },
+      });
       res.json(await loadUserCompanyAccessResponse(db, access, userId));
     }
   );

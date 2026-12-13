@@ -7,7 +7,8 @@ import { badRequest, forbidden, notFound } from "../errors.js";
 import { logActivity } from "../services/index.js";
 import { creditsService, decodeLedgerCursor, loadCreditsSettings } from "../services/credits.js";
 import { findWorkspaceModelKey } from "../services/workspace-model-key.js";
-import { assertCompanyAccess, assertInstanceAdmin, getActorInfo } from "./authz.js";
+import { recordInstanceAuditForRequest } from "../services/instance-audit.js";
+import { assertCompanyAccess, assertInstancePermission, getActorInfo } from "./authz.js";
 
 /**
  * A workspace's credits (doc/plans/2026-12-09-orqestra-saas-step2-credits.md):
@@ -58,7 +59,7 @@ export function creditRoutes(db: Db) {
   });
 
   router.post("/companies/:companyId/credits/adjustments", validate(creditAdjustmentSchema), async (req, res) => {
-    assertInstanceAdmin(req);
+    assertInstancePermission(req, "admin.credits.adjust");
     const companyId = req.params.companyId as string;
     await assertCompanyExists(companyId);
     const actor = getActorInfo(req);
@@ -75,6 +76,10 @@ export function creditRoutes(db: Db) {
       entityType: "company",
       entityId: companyId,
       details: { amountCredits: req.body.amountCredits, note: req.body.note, balanceCredits: formatMicroCredits(result.balanceMicro) },
+    });
+    await recordInstanceAuditForRequest(db, req, {
+      action: "company.credits.adjusted", targetType: "company", targetId: companyId, companyId,
+      metadata: { amountCredits: req.body.amountCredits, note: req.body.note, balanceCredits: formatMicroCredits(result.balanceMicro) },
     });
     res.status(201).json(result);
   });

@@ -351,7 +351,7 @@ describe("actorMiddleware authenticated session profile", () => {
     };
     const db = {
       select: vi.fn(() => createSelectChain(table =>
-        table === instanceUserRoles && state.staleInstanceAdminRow ? [{ id: "stale-role-row" }] : [])),
+        table === instanceUserRoles && state.staleInstanceAdminRow ? [{ id: "stale-role-row", role: "instance_admin" }] : [])),
       insert: vi.fn(() => insertChain),
       delete: vi.fn((table: unknown) => ({
         where: () => {

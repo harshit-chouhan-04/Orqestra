@@ -1,3 +1,4 @@
+import { recordInstanceAuditEvent, type InstanceAuditContext } from "./instance-audit.js";
 import { randomUUID } from "node:crypto";
 import { and, desc, eq, inArray } from "drizzle-orm";
 import {
@@ -445,6 +446,7 @@ export function billingService(db: Db, provider: PaymentProvider | null) {
     orderId: string,
     actor: Pick<Parameters<typeof logActivity>[1], "actorType" | "actorId" | "agentId" | "runId">,
     input: CreditRefundRequest,
+    auditContext?: InstanceAuditContext,
   ): Promise<CreditOrderView> {
     if (!provider) throw providerUnavailable();
     const { row, amountMinor } = await db.transaction(async (tx) => {
@@ -470,6 +472,12 @@ export function billingService(db: Db, provider: PaymentProvider | null) {
       ...actor, companyId: row.companyId, action: "company.credits.refund_requested",
       entityType: "payment_order", entityId: row.id, details: { amountMinor, currency: row.currency, note: input.note },
     });
+    if (auditContext) {
+      await recordInstanceAuditEvent(db, {
+        ...auditContext, action: "billing.order.refund_requested", targetType: "payment_order", targetId: row.id,
+        companyId: row.companyId, metadata: { amountMinor, currency: row.currency, note: input.note },
+      });
+    }
     return view(row);
   }
 

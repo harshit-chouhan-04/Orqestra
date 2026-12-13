@@ -739,6 +739,12 @@ export const queryKeys = {
   instanceCreditOrders: ["instance", "credit-orders"] as const,
   instanceCreditSubscriptions: ["instance", "credit-subscriptions"] as const,
   instanceFlaggedPaymentEvents: ["instance", "payment-events", "flagged"] as const,
+  instanceAdmin: {
+    me: ["instance", "admin", "me"] as const,
+    roles: ["instance", "admin", "roles"] as const,
+    audit: (filters: Record<string, string | undefined>) => ["instance", "admin", "audit", filters] as const,
+    userSearch: (query: string) => ["instance", "admin", "user-search", query] as const,
+  },
   stagingCommit: ["staging-commit"] as const,
   cloud: {
     stacks: ["cloud", "stacks"] as const,

@@ -4,16 +4,21 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { AdminHome, canAdjustCredits, CreditOrders, CreditPlans, FlaggedPaymentEvents, formatRupees, refundAmountMinor } from "./AdminHome";
+import { AdminWorkspacesPage, canAdjustCredits } from "./AdminWorkspaces";
+import { CreditOrders, CreditPlans, FlaggedPaymentEvents, formatRupees, refundAmountMinor } from "./AdminBilling";
 
-const mocks = vi.hoisted(() => ({ workspaces: vi.fn(), adjust: vi.fn(), signOut: vi.fn(), orders: vi.fn(), subscriptions: vi.fn(), refund: vi.fn(), flagged: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+  workspaces: vi.fn(), adjust: vi.fn(), signOut: vi.fn(), orders: vi.fn(), subscriptions: vi.fn(), refund: vi.fn(), flagged: vi.fn(),
+  permissions: [] as string[],
+}));
 vi.mock("@/api/billing", () => ({ billingApi: { orders: mocks.orders, subscriptions: mocks.subscriptions, refund: mocks.refund, flaggedEvents: mocks.flagged, status: vi.fn() } }));
 vi.mock("@/api/credits", () => ({ creditsApi: { workspaces: mocks.workspaces, adjust: mocks.adjust } }));
 vi.mock("@/context/CompanyContext", () => ({ useCompany: () => ({ companies: [{ id: "c2", issuePrefix: "BAK" }] }) }));
 vi.mock("@/lib/router", () => ({ Link: ({ to, children }: { to: string; children: React.ReactNode }) => <a href={to}>{children}</a> }));
 vi.mock("@/hooks/useSignOut", () => ({ useSignOut: () => ({ mutate: mocks.signOut, isPending: false }) }));
-vi.mock("./InstanceGeneralSettings", () => ({ InstanceGeneralSettings: () => <div>General settings</div> }));
-vi.mock("./InstanceExperimentalSettings", () => ({ InstanceExperimentalSettings: () => <div>Experimental settings</div> }));
+vi.mock("@/hooks/useAdminMe", () => ({
+  useAdminPermissions: () => ({ can: (permission: string) => mocks.permissions.includes(permission), me: null, query: {} }),
+}));
 
 const ada = {
   companyId: "c1", name: "Ada's workspace", issuePrefix: "ADA", kind: "personal", status: "active",
@@ -30,6 +35,7 @@ beforeEach(() => {
   root = createRoot(container);
   mocks.workspaces.mockResolvedValue([ada, team]);
   mocks.adjust.mockResolvedValue({ balanceMicro: "122500000" });
+  mocks.permissions = ["admin.workspaces.read", "admin.credits.adjust"];
 });
 
 afterEach(() => {
@@ -55,7 +61,7 @@ async function typeInto(label: string, value: string) {
   });
 }
 
-describe("the admin home", () => {
+describe("the admin workspaces and billing pages", () => {
   it("needs a non-zero amount and a note to adjust credits", () => {
     expect(canAdjustCredits("25", "Welcome bonus")).toBe(true);
     expect(canAdjustCredits("0", "x")).toBe(false);
@@ -66,7 +72,7 @@ describe("the admin home", () => {
   it("lists every workspace and adjusts one's credits, with no onboarding", async () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     await act(async () => {
-      root.render(<QueryClientProvider client={client}><AdminHome /></QueryClientProvider>);
+      root.render(<QueryClientProvider client={client}><AdminWorkspacesPage /></QueryClientProvider>);
     });
     await settle();
     const text = container.textContent ?? "";
@@ -96,6 +102,15 @@ describe("the admin home", () => {
     expect(container.textContent).not.toContain("Ada's workspace");
   });
 
+  it("offers no credit adjustment to an admin without that permission", async () => {
+    mocks.permissions = ["admin.workspaces.read"];
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    await act(async () => root.render(<QueryClientProvider client={client}><AdminWorkspacesPage /></QueryClientProvider>));
+    await settle();
+    expect(container.textContent).toContain("Ada's workspace");
+    expect(button("Adjust credits")).toBeUndefined();
+  });
+
   it("lists credit orders across workspaces with their status", async () => {
     mocks.orders.mockResolvedValue({ orders: [{
       orderId: "o1", status: "partly_refunded", packId: "starter", packName: "Starter", credits: 500, amountMinor: 49_900,
@@ -103,13 +118,23 @@ describe("the admin home", () => {
       companyId: "c1", companyName: "Ada's workspace", buyerEmail: "ada@example.com", refundedMinor: 9_980,
     }] });
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    await act(async () => root.render(<QueryClientProvider client={client}><CreditOrders /></QueryClientProvider>));
+    await act(async () => root.render(<QueryClientProvider client={client}><CreditOrders canRefund /></QueryClientProvider>));
     await settle();
     expect(container.textContent).toContain("Ada's workspace");
     expect(container.textContent).toContain("₹499");
     expect(container.textContent).toContain("−₹99.80 refunded");
     expect(container.textContent).toContain("Partly refunded");
     expect(formatRupees(49_950)).toBe("₹499.50");
+    expect(button("Refund")).toBeDefined();
+
+    // Without the refund permission the order shows but offers no refund.
+    act(() => root.unmount());
+    root = createRoot(container);
+    const readOnly = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    await act(async () => root.render(<QueryClientProvider client={readOnly}><CreditOrders canRefund={false} /></QueryClientProvider>));
+    await settle();
+    expect(container.textContent).toContain("Partly refunded");
+    expect(button("Refund")).toBeUndefined();
   });
 
   it("lists monthly plans with their status, and nothing before the first one", async () => {
@@ -145,7 +170,7 @@ describe("the admin home", () => {
     }] });
     mocks.refund.mockResolvedValue({ orderId: "o1", status: "refund_pending" });
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    await act(async () => root.render(<QueryClientProvider client={client}><CreditOrders /></QueryClientProvider>));
+    await act(async () => root.render(<QueryClientProvider client={client}><CreditOrders canRefund /></QueryClientProvider>));
     await settle();
     await act(async () => { document.querySelector<HTMLButtonElement>('button[aria-label="Refund Starter for Ada\'s workspace"]')!.click(); });
     await settle();

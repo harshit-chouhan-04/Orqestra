@@ -286,6 +286,7 @@ export function actorMiddleware(db: Db, opts: ActorMiddlewareOptions): RequestHa
             userName: "Local Board",
             userEmail: null,
             isInstanceAdmin: true,
+            instanceRoles: ["instance_admin"],
             source: "local_implicit",
           }
         : { type: "none", source: "none" };
@@ -338,14 +339,15 @@ export function actorMiddleware(db: Db, opts: ActorMiddlewareOptions): RequestHa
         }
         if (session?.user?.id && session.session?.id) {
           const userId = session.user.id;
-          const [roleRow, memberships] = await Promise.all([
+          const [roleRows, memberships] = await Promise.all([
+            // Every role row; only `instance_admin` grants `isInstanceAdmin`.
             db
-              .select({ id: instanceUserRoles.id })
+              .select({ role: instanceUserRoles.role })
               .from(instanceUserRoles)
-              .where(and(eq(instanceUserRoles.userId, userId), eq(instanceUserRoles.role, "instance_admin")))
-              .then((rows) => rows[0] ?? null),
+              .where(eq(instanceUserRoles.userId, userId)),
             loadActiveUserCompanyMemberships(db, userId),
           ]);
+          const instanceRoles = roleRows.map((row) => row.role).sort();
           req.actor = {
             type: "board",
             userId,
@@ -354,7 +356,8 @@ export function actorMiddleware(db: Db, opts: ActorMiddlewareOptions): RequestHa
             userEmail: session.user.email ?? null,
             companyIds: memberships.map((row) => row.companyId),
             memberships,
-            isInstanceAdmin: Boolean(roleRow),
+            isInstanceAdmin: instanceRoles.includes("instance_admin"),
+            instanceRoles,
             runId: runIdHeader ?? undefined,
             source: "session",
           };
@@ -869,6 +872,7 @@ async function resolveCloudTenantActorOnce(
       ...additionalMemberships,
     ],
     isInstanceAdmin,
+    instanceRoles: isInstanceAdmin ? ["instance_admin"] : [],
     canManageExperimentalSettings: stackRole === "admin",
     source: "cloud_tenant",
   };
