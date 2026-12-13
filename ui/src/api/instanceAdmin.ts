@@ -2,6 +2,11 @@ import type {
   AdminAgentListQuery,
   AdminAgentPage,
   AdminAgentSummary,
+  AdminModelsOverview,
+  AdminOrderDetail,
+  AdminOrderListQuery,
+  AdminOrderPage,
+  AdminOrderSummary,
   AdminPeopleSummary,
   AdminRequestDetail,
   AdminRequestListQuery,
@@ -12,11 +17,15 @@ import type {
   AdminRunListQuery,
   AdminRunPage,
   AdminRunSummary,
+  AdminSubscriptionDetail,
   AdminSuspendInput,
   AdminUserDetail,
   AdminUserListQuery,
   AdminUserPage,
+  AdminUsageQuery,
+  AdminUsageReport,
   AdminWorkspaceDetail,
+  AdminPriceRefreshInput,
   InstanceAdminMe,
   InstanceAdminRoleHolder,
   InstanceAuditPage,
@@ -75,6 +84,25 @@ export function filterQueryString(filters: Record<string, string | undefined>, c
   return query ? `?${query}` : "";
 }
 
+/** Order list filters as the admin app sends them. */
+export type AdminOrderFilters = Partial<Pick<AdminOrderListQuery, "query" | "status" | "companyId" | "from" | "to">>;
+/** Usage report filters as the admin app sends them. */
+export type AdminUsageFilters = Partial<Pick<AdminUsageQuery, "groupBy" | "from" | "to" | "companyId" | "paidBy">> & { limit?: number };
+/** A date range as the admin app sends it. */
+export interface AdminDateRange {
+  from?: string;
+  to?: string;
+}
+
+/** The price list refresh response. */
+export interface AdminPriceRefreshResult {
+  state: string;
+  version: string | null;
+  modelCount: number;
+  retrievedAt: string | null;
+  lastError: string | null;
+}
+
 /** The run retry response (202): the new run's id, or null with the reason the wakeup was skipped. */
 export interface AdminRunRetryResult {
   runId: string | null;
@@ -84,6 +112,8 @@ export interface AdminRunRetryResult {
 const userPath = (userId: string) => `/instance/admin/users/${encodeURIComponent(userId)}`;
 const workspacePath = (companyId: string) => `/instance/admin/workspaces/${encodeURIComponent(companyId)}`;
 const requestPath = (requestId: string) => `/instance/admin/requests/${encodeURIComponent(requestId)}`;
+const orderPath = (orderId: string) => `/instance/admin/orders/${encodeURIComponent(orderId)}`;
+const subscriptionPath = (subscriptionId: string) => `/instance/admin/subscriptions/${encodeURIComponent(subscriptionId)}`;
 const runPath = (runId: string) => `/instance/admin/runs/${encodeURIComponent(runId)}`;
 
 export const instanceAdminApi = {
@@ -118,4 +148,16 @@ export const instanceAdminApi = {
   run: (runId: string) => api.get<AdminRunDetail>(runPath(runId)),
   cancelRun: (runId: string, body: AdminRunControlInput) => api.post<unknown>(`${runPath(runId)}/cancel`, body),
   retryRun: (runId: string, body: AdminRunControlInput) => api.post<AdminRunRetryResult>(`${runPath(runId)}/retry`, body),
+  orderSummary: (range: AdminDateRange) =>
+    api.get<AdminOrderSummary>(`/instance/admin/orders/summary${filterQueryString({ from: range.from, to: range.to })}`),
+  orders: (filters: AdminOrderFilters, cursor?: string | null, limit?: number) =>
+    api.get<AdminOrderPage>(`/instance/admin/orders${filterQueryString(filters, cursor, limit)}`),
+  order: (orderId: string) => api.get<AdminOrderDetail>(orderPath(orderId)),
+  subscription: (subscriptionId: string) => api.get<AdminSubscriptionDetail>(subscriptionPath(subscriptionId)),
+  usage: ({ limit, ...filters }: AdminUsageFilters) =>
+    api.get<AdminUsageReport>(`/instance/admin/usage${filterQueryString(filters, null, limit)}`),
+  models: (range: AdminDateRange) =>
+    api.get<AdminModelsOverview>(`/instance/admin/models${filterQueryString({ from: range.from, to: range.to })}`),
+  refreshModelPrices: (body: AdminPriceRefreshInput) =>
+    api.post<AdminPriceRefreshResult>("/instance/admin/models/prices/refresh", body),
 };

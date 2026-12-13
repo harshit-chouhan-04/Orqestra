@@ -34,6 +34,10 @@ import { AdminIndexRedirect, AdminShell, RequireAdminPermission } from "./compon
 import { AdminAuditPage } from "./pages/admin/AdminAudit";
 import { AdminBillingPage } from "./pages/admin/AdminBilling";
 import { AdminFlagsPage, AdminSettingsPage } from "./pages/admin/AdminPlatform";
+import { AdminModelsPage } from "./pages/admin/AdminModels";
+import { AdminOrderDetailPage } from "./pages/admin/AdminOrderDetail";
+import { AdminPlanDetailPage } from "./pages/admin/AdminPlanDetail";
+import { AdminUsagePage } from "./pages/admin/AdminUsage";
 import { AdminAgentsPage } from "./pages/admin/AdminAgents";
 import { AdminRequestDetailPage } from "./pages/admin/AdminRequestDetail";
 import { AdminRequestsPage } from "./pages/admin/AdminRequests";
@@ -850,6 +854,10 @@ export function App() {
             <Route path="runs" element={<RequireAdminPermission permission="admin.runs.read"><AdminRunsPage /></RequireAdminPermission>} />
             <Route path="runs/:runId" element={<RequireAdminPermission permission="admin.runs.read"><AdminRunDetailPage /></RequireAdminPermission>} />
             <Route path="billing" element={<RequireAdminPermission permission="admin.billing.read"><AdminBillingPage /></RequireAdminPermission>} />
+            <Route path="billing/orders/:orderId" element={<RequireAdminPermission permission="admin.billing.read"><AdminOrderDetailPage /></RequireAdminPermission>} />
+            <Route path="billing/plans/:subscriptionId" element={<RequireAdminPermission permission="admin.billing.read"><AdminPlanDetailPage /></RequireAdminPermission>} />
+            <Route path="usage" element={<RequireAdminPermission permission="admin.analytics.read"><AdminUsagePage /></RequireAdminPermission>} />
+            <Route path="models" element={<RequireAdminPermission permission="admin.models.manage"><AdminModelsPage /></RequireAdminPermission>} />
             <Route path="settings" element={<RequireAdminPermission permission="admin.settings.manage"><AdminSettingsPage /></RequireAdminPermission>} />
             <Route path="flags" element={<RequireAdminPermission permission="admin.flags.manage"><AdminFlagsPage /></RequireAdminPermission>} />
             <Route path="audit" element={<RequireAdminPermission permission="admin.audit.read"><AdminAuditPage /></RequireAdminPermission>} />

@@ -762,6 +762,18 @@ export const queryKeys = {
     runsAll: ["instance", "admin", "runs"] as const,
     runs: (filters: Record<string, string | undefined>) => ["instance", "admin", "runs", filters] as const,
     run: (runId: string) => ["instance", "admin", "run", runId] as const,
+    /** Every order summary, for invalidation after a refund. */
+    orderSummaryAll: ["instance", "admin", "order-summary"] as const,
+    orderSummary: (range: Record<string, string | undefined>) => ["instance", "admin", "order-summary", range] as const,
+    /** Every order list page, for invalidation after a refund. */
+    ordersAll: ["instance", "admin", "orders"] as const,
+    orders: (filters: Record<string, string | undefined>) => ["instance", "admin", "orders", filters] as const,
+    order: (orderId: string) => ["instance", "admin", "order", orderId] as const,
+    subscription: (subscriptionId: string) => ["instance", "admin", "subscription", subscriptionId] as const,
+    usage: (filters: Record<string, string | undefined>) => ["instance", "admin", "usage", filters] as const,
+    /** Every models overview, for invalidation after a price refresh. */
+    modelsAll: ["instance", "admin", "models"] as const,
+    models: (range: Record<string, string | undefined>) => ["instance", "admin", "models", range] as const,
   },
   stagingCommit: ["staging-commit"] as const,
   cloud: {

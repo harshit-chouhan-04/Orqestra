@@ -480,3 +480,243 @@ export const adminRunControlSchema = z.object({
   reason: z.string().trim().min(3).max(500),
 }).strict();
 export type AdminRunControlInput = z.infer<typeof adminRunControlSchema>;
+
+/* ---------------- Phase 4: money and models ---------------- */
+// Orders and plans are read under admin.billing.read, usage and cost under
+// admin.analytics.read, and the models page under admin.models.manage.
+// Never returned: provider webhook payloads, provider keys or credentials (only
+// whether one is set), card or bank details, prompts or model output.
+// Money stays in minor units with its currency; AI cost stays in US cents.
+
+const ADMIN_MONEY_DATE = z.string().datetime({ offset: true });
+
+export const ADMIN_ORDER_STATUSES = ["created", "paid", "failed", "refund_pending", "refunded", "partly_refunded"] as const;
+export type AdminOrderStatus = (typeof ADMIN_ORDER_STATUSES)[number];
+
+export const adminOrderListQuerySchema = z.object({
+  /** Matches the workspace name, the pack name or the order id. */
+  query: z.string().trim().max(200).optional(),
+  status: z.enum(ADMIN_ORDER_STATUSES).optional(),
+  companyId: z.string().uuid().optional(),
+  from: ADMIN_MONEY_DATE.optional(),
+  to: ADMIN_MONEY_DATE.optional(),
+  cursor: z.string().max(400).optional(),
+  limit: z.coerce.number().int().min(1).max(200).default(50),
+}).strict();
+export type AdminOrderListQuery = z.infer<typeof adminOrderListQuerySchema>;
+
+export interface AdminOrderRow {
+  id: string;
+  companyId: string;
+  companyName: string;
+  buyer: { userId: string; name: string | null; email: string | null };
+  packId: string;
+  packName: string;
+  credits: number;
+  amountMinor: number;
+  refundedMinor: number;
+  currency: string;
+  status: AdminOrderStatus;
+  provider: string;
+  createdAt: string;
+  paidAt: string | null;
+}
+
+export interface AdminOrderPage {
+  items: AdminOrderRow[];
+  nextCursor: string | null;
+}
+
+/** Money in one currency over the range. Every figure is a sum of recorded orders and plan charges. */
+export interface AdminMoneyTotals {
+  currency: string;
+  /** Paid one-time orders plus monthly plan charges. */
+  grossMinor: number;
+  refundedMinor: number;
+  netMinor: number;
+  paidOrders: number;
+  planCharges: number;
+}
+
+export interface AdminOrderSummary {
+  from: string;
+  to: string;
+  /** Orders created in the range, by status. */
+  byStatus: Record<AdminOrderStatus, number>;
+  /** One entry per currency seen in the range; empty when nothing was paid. */
+  totals: AdminMoneyTotals[];
+  /** Same totals for the period of equal length just before `from`. */
+  previousTotals: AdminMoneyTotals[];
+  activePlans: number;
+  flaggedEvents: number;
+}
+
+/** A provider event as metadata: the payload is never returned. */
+export interface AdminPaymentEventRow {
+  id: string;
+  provider: string;
+  providerEventId: string;
+  type: string;
+  /** `credited`, `refunded`, `failed`, `ignored`, `no_order` or `amount_mismatch`. */
+  outcome: string;
+  receivedAt: string;
+}
+
+/** A credit ledger entry that the order or plan caused. */
+export interface AdminLedgerEntryRow {
+  id: string;
+  kind: string;
+  /** Signed credits, as a decimal string to keep micro-credit precision. */
+  credits: string;
+  note: string | null;
+  createdAt: string;
+}
+
+export interface AdminOrderDetail extends AdminOrderRow {
+  events: AdminPaymentEventRow[];
+  ledger: AdminLedgerEntryRow[];
+  /** Whether the viewer could refund it now: paid or partly refunded, with money left. */
+  canRefund: boolean;
+}
+
+export interface AdminPlanChargeRow {
+  id: string;
+  amountMinor: number;
+  refundedMinor: number;
+  credits: number;
+  chargedAt: string;
+}
+
+export interface AdminSubscriptionDetail {
+  id: string;
+  companyId: string;
+  companyName: string;
+  buyer: { userId: string; name: string | null; email: string | null };
+  planId: string;
+  planName: string;
+  credits: number;
+  amountMinor: number;
+  currency: string;
+  provider: string;
+  status: string;
+  currentPeriodEnd: string | null;
+  cancelAtPeriodEnd: boolean;
+  createdAt: string;
+  charges: AdminPlanChargeRow[];
+  events: AdminPaymentEventRow[];
+}
+
+export const ADMIN_USAGE_GROUPS = ["day", "workspace", "user", "project", "agent", "model", "provider"] as const;
+export type AdminUsageGroup = (typeof ADMIN_USAGE_GROUPS)[number];
+
+export const ADMIN_USAGE_PAID_BY = ["platform", "workspace", "subscription", "unknown"] as const;
+export type AdminUsagePaidBy = (typeof ADMIN_USAGE_PAID_BY)[number];
+
+export const adminUsageQuerySchema = z.object({
+  groupBy: z.enum(ADMIN_USAGE_GROUPS).default("day"),
+  /** Defaults to 30 days before `to`; the range may span at most 366 days. */
+  from: ADMIN_MONEY_DATE.optional(),
+  to: ADMIN_MONEY_DATE.optional(),
+  companyId: z.string().uuid().optional(),
+  paidBy: z.enum(ADMIN_USAGE_PAID_BY).optional(),
+  limit: z.coerce.number().int().min(1).max(200).default(100),
+}).strict();
+export type AdminUsageQuery = z.infer<typeof adminUsageQuerySchema>;
+
+export interface AdminUsageFigures {
+  costCents: number;
+  inputTokens: number;
+  cachedInputTokens: number;
+  outputTokens: number;
+  /** Recorded cost rows. */
+  events: number;
+  /** Distinct runs with cost. */
+  runs: number;
+}
+
+export interface AdminUsageRow extends AdminUsageFigures {
+  /** The group's id: a date (YYYY-MM-DD, UTC), a company, user, project or agent id, a model or a provider. Null for rows with no value. */
+  key: string | null;
+  /** A readable name; null when the group has none (a deleted agent, a run with no person). */
+  label: string | null;
+  /** For workspace, project, agent and user groups: the workspace it belongs to, when there is exactly one. */
+  companyId: string | null;
+  companyName: string | null;
+}
+
+export interface AdminUsageReport {
+  from: string;
+  to: string;
+  groupBy: AdminUsageGroup;
+  totals: AdminUsageFigures;
+  previousTotals: AdminUsageFigures;
+  /** Cost split by who paid, over the whole range. */
+  byPaidBy: Record<AdminUsagePaidBy, number>;
+  /** Credits charged in the range (usage and fee ledger entries), as a positive decimal string. */
+  creditsCharged: string;
+  /** The same as creditsCharged, for the period of equal length just before `from`. */
+  previousCreditsCharged: string;
+  /** Rows sorted by cost, highest first (by date for `day`), at most `limit`. */
+  rows: AdminUsageRow[];
+  /** True when more groups exist than `limit`. */
+  truncated: boolean;
+}
+
+export interface AdminModelPrice {
+  /** US dollars per million tokens, as the price list gives them. */
+  inputPerMillionUsd: number | null;
+  outputPerMillionUsd: number | null;
+}
+
+export interface AdminPlatformModelRow {
+  /** As configured, e.g. `openrouter/<vendor>/<model>`. */
+  model: string;
+  /** The price list's entry, or null when the list has no price for it. */
+  price: AdminModelPrice | null;
+  /** Usage in the range on any key. */
+  usage: AdminUsageFigures;
+}
+
+export interface AdminProviderRow {
+  provider: string;
+  usage: AdminUsageFigures;
+  models: number;
+  lastUsedAt: string | null;
+}
+
+export interface AdminModelsOverview {
+  from: string;
+  to: string;
+  credits: {
+    enabled: boolean;
+    markup: number;
+    creditValueUsdCents: number;
+    runCeilingCredits: number;
+  };
+  /** Whether the deployment set the platform OpenRouter key. The key itself is never returned. */
+  platformKeyConfigured: boolean;
+  /** The payment provider the deployment configured, or null. */
+  paymentProvider: string | null;
+  priceList: {
+    state: string;
+    version: string | null;
+    modelCount: number;
+    retrievedAt: string | null;
+    lastError: string | null;
+  };
+  platformModels: AdminPlatformModelRow[];
+  /** Models with usage in the range, by cost, including ones not on the platform list. */
+  topModels: Array<{ model: string; provider: string; usage: AdminUsageFigures; onPlatformList: boolean }>;
+  providers: AdminProviderRow[];
+}
+
+export const adminModelsQuerySchema = z.object({
+  from: ADMIN_MONEY_DATE.optional(),
+  to: ADMIN_MONEY_DATE.optional(),
+}).strict();
+export type AdminModelsQuery = z.infer<typeof adminModelsQuerySchema>;
+
+export const adminPriceRefreshSchema = z.object({
+  reason: z.string().trim().min(3).max(500),
+}).strict();
+export type AdminPriceRefreshInput = z.infer<typeof adminPriceRefreshSchema>;

@@ -191,6 +191,7 @@ import { instanceWorkspaceRoutes } from "./routes/instance-workspaces.js";
 import { instanceAdminRoutes } from "./routes/instance-admin.js";
 import { instanceAdminPeopleRoutes } from "./routes/instance-admin-people.js";
 import { instanceAdminWorkRoutes } from "./routes/instance-admin-work.js";
+import { instanceAdminMoneyRoutes } from "./routes/instance-admin-money.js";
 import { activityRoutes } from "./routes/activity.js";
 import { dashboardRoutes } from "./routes/dashboard.js";
 import { attentionRoutes } from "./routes/attention.js";
@@ -803,6 +804,8 @@ export async function createApp(
 
   // Mount API routes
   const api = Router();
+  // One price list service for the price routes and the Admin Console models page.
+  const openRouterPrices = opts.openRouterPrices ?? openRouterPriceService(db);
   const agentAvatars = agentAvatarRoutes();
   api.use(agentAvatars.router);
   api.use(boardMutationGuard());
@@ -838,6 +841,7 @@ export async function createApp(
   api.use(instanceAdminRoutes(db));
   api.use(instanceAdminPeopleRoutes(db));
   api.use(instanceAdminWorkRoutes(db, { heartbeat: headlessHeartbeat }));
+  api.use(instanceAdminMoneyRoutes(db, { prices: openRouterPrices }));
   api.use(builtInAgentRoutes(db));
   api.use(missionRoutes(db, opts.storageService));
   api.use(summarySlotRoutes(db));
@@ -1018,7 +1022,7 @@ export async function createApp(
     api.use(instanceDatabaseBackupRoutes(opts.databaseBackupService));
   }
   if (serverMetrics) api.use(instanceServerMetricsRoutes(serverMetrics));
-  api.use(instanceModelPriceRoutes(db, opts.openRouterPrices ?? openRouterPriceService(db)));
+  api.use(instanceModelPriceRoutes(db, openRouterPrices));
   const pluginRegistry = pluginRegistryService(db);
   const eventBus = createPluginEventBus();
   setPluginEventBus(eventBus);

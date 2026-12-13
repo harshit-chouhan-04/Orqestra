@@ -79,6 +79,17 @@ describe("the admin shell", () => {
     expect(container.textContent).toContain("Orqestra admin");
   });
 
+  it("scrolls its own content, because the page body never scrolls", async () => {
+    // index.css sets `body { overflow: hidden }` for the board, so a shell that
+    // grows past the window would be cut off with no way to reach the rest.
+    mocks.me.mockResolvedValue(financeAdmin);
+    await renderAt("/admin/billing");
+    const main = container.querySelector("main")!;
+    expect(main.classList.contains("overflow-y-auto")).toBe(true);
+    expect(main.parentElement!.classList.contains("h-dvh")).toBe(true);
+    expect(main.parentElement!.classList.contains("overflow-hidden")).toBe(true);
+  });
+
   it("lists Users first under People only for someone who may read users", async () => {
     mocks.me.mockResolvedValue({ ...financeAdmin, permissions: [...financeAdmin.permissions, "admin.users.read"] });
     await renderAt("/admin/billing");
@@ -106,6 +117,27 @@ describe("the admin shell", () => {
       ["Audit log", "/admin/audit"],
     ]);
     expect(nav.textContent).toContain("Work");
+  });
+
+  it("lists Usage & cost under Money and Models under Platform only with their permissions", async () => {
+    mocks.me.mockResolvedValue({ ...financeAdmin, permissions: [...financeAdmin.permissions, "admin.analytics.read", "admin.models.manage"] });
+    await renderAt("/admin/billing");
+    const links = [...container.querySelectorAll('nav[aria-label="Admin"] a')].map((link) => [link.textContent, link.getAttribute("href")]);
+    expect(links).toEqual([
+      ["Workspaces", "/admin/workspaces"],
+      ["Orders & billing", "/admin/billing"],
+      ["Usage & cost", "/admin/usage"],
+      ["Models", "/admin/models"],
+      ["Audit log", "/admin/audit"],
+    ]);
+
+    act(() => root.unmount());
+    root = createRoot(container);
+    mocks.me.mockResolvedValue(financeAdmin);
+    await renderAt("/admin/billing");
+    const names = [...container.querySelectorAll('nav[aria-label="Admin"] a')].map((link) => link.textContent);
+    expect(names).not.toContain("Usage & cost");
+    expect(names).not.toContain("Models");
   });
 
   it("sends /admin to the first page the viewer may open, and keeps old tab links", async () => {
