@@ -2,18 +2,18 @@ import { Router } from "express";
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import { authUsers, companies, companyMemberships, creditLedgerEntries, missions, type Db } from "@paperclipai/db";
 import type { InstanceWorkspaceRow } from "@paperclipai/shared";
-import { assertInstanceAdmin } from "./authz.js";
+import { assertInstancePermission } from "./authz.js";
 
 /**
  * The admin app's home: every workspace on the instance, with its owner, credit
- * balance and request count. Read-only, for instance admins; it reads company
+ * balance and request count. Read-only, for admins with admin.workspaces.read; it reads company
  * rows and grants nothing. See rules/company-scope-exceptions.mdc.
  */
 export function instanceWorkspaceRoutes(db: Db) {
   const router = Router();
 
   router.get("/instance/workspaces", async (req, res) => {
-    assertInstanceAdmin(req);
+    assertInstancePermission(req, "admin.workspaces.read");
     const rows = await db.select({
       id: companies.id, name: companies.name, issuePrefix: companies.issuePrefix, status: companies.status,
       personalOwnerUserId: companies.personalOwnerUserId, teamCreatorUserId: companies.teamCreatorUserId, createdAt: companies.createdAt,

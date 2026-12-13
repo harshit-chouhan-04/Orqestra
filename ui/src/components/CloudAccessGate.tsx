@@ -21,6 +21,7 @@ import { useSuppressConnectionBanner } from "@/components/ConnectionStatusBanner
 import { clearCloudSignInAttempt } from "@/lib/cloud-sign-in";
 import { BRAND_NAME } from "@/lib/brand";
 import { useSignOut } from "@/hooks/useSignOut";
+import { adminMeQueryOptions } from "@/hooks/useAdminMe";
 
 /** Poll while the server reports `starting`; outages are polled by `lib/connectivity`. */
 const SERVER_STARTING_POLL_MS = 5_000;
@@ -163,6 +164,20 @@ export function CloudAccessGate({ allowMembershipRequest = false }: { allowMembe
     retry: retryWhileTransient,
     retryDelay: reconnectDelayFor,
   }, bootstrap ? { identity: bootstrap, data: bootstrap.boardAccess, updatedAt: sessionQuery.dataUpdatedAt } : undefined);
+  // A delegated admin role (finance, support, ...) also opens the admin app,
+  // and a role holder with no organization also gets past the gate. Only asked
+  // when board access alone would turn the person away.
+  const adminsOnlyHost = healthQuery.data?.adminApp?.adminsOnly === true;
+  const needsAdminRoleCheck = !!boardAccessQuery.data && !boardAccessQuery.data.isInstanceAdmin
+    && (adminsOnlyHost || boardAccessQuery.data.companyIds.length === 0);
+  const checksAdminRole = isAuthenticatedMode && !isBootstrapPending && !!sessionQuery.data
+    && needsAdminRoleCheck && !allowMembershipRequest;
+  const adminMeQuery = useQuery({
+    ...adminMeQueryOptions(),
+    enabled: checksAdminRole,
+    retry: retryWhileTransient,
+    retryDelay: reconnectDelayFor,
+  });
   const claimMutation = useMutation({
     mutationFn: () => accessApi.claimBootstrapAdmin(),
     onSuccess: async () => {
@@ -178,6 +193,7 @@ export function CloudAccessGate({ allowMembershipRequest = false }: { allowMembe
     healthQuery,
     ...(isAuthenticatedMode ? [sessionQuery] : []),
     ...(isAuthenticatedMode && !isBootstrapPending && sessionQuery.data ? [boardAccessQuery] : []),
+    ...(checksAdminRole ? [adminMeQuery] : []),
   ];
   const isServerStarting = healthQuery.data?.status === "starting";
   // A background outage must not unmount editors and discard drafts. Cached
@@ -190,13 +206,16 @@ export function CloudAccessGate({ allowMembershipRequest = false }: { allowMembe
   const isLoading =
     healthQuery.isLoading ||
     (isAuthenticatedMode && sessionQuery.isLoading) ||
-    (isAuthenticatedMode && !isBootstrapPending && !!sessionQuery.data && boardAccessQuery.isLoading);
+    (isAuthenticatedMode && !isBootstrapPending && !!sessionQuery.data && boardAccessQuery.isLoading) ||
+    (checksAdminRole && adminMeQuery.isLoading);
   // With a consumer app configured this is the admin app: only instance admins
-  // get in. The server still enforces access on every route.
-  const adminsOnly = healthQuery.data?.adminApp?.adminsOnly === true;
+  // and holders of an admin role get in. The server still enforces access on
+  // every route.
+  const hasAdminRole = checksAdminRole && (adminMeQuery.data?.roles.length ?? 0) > 0;
   const hasBoardAccess = allowMembershipRequest || !isAuthenticatedMode
     || !!boardAccessQuery.data?.isInstanceAdmin
-    || (!adminsOnly && (boardAccessQuery.data?.companyIds.length ?? 0) > 0);
+    || hasAdminRole
+    || (!adminsOnlyHost && (boardAccessQuery.data?.companyIds.length ?? 0) > 0);
   const canAccessBoard = !isLoading && !blockingError && !isBootstrapPending
     && (!isAuthenticatedMode || !!sessionQuery.data) && hasBoardAccess;
   useEffect(() => {

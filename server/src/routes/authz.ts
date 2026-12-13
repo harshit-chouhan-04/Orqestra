@@ -1,5 +1,12 @@
 import type { Request, Response } from "express";
-import type { SecretBindingTargetType } from "@paperclipai/shared";
+import {
+  instancePermissionsFor,
+  isInstanceAdminRole,
+  type InstanceAdminMe,
+  type InstanceAdminRole,
+  type InstancePermission,
+  type SecretBindingTargetType,
+} from "@paperclipai/shared";
 import { forbidden, HttpError, unauthorized } from "../errors.js";
 import { logger } from "../middleware/logger.js";
 import { responsibleUserAuthzShadowMode } from "../services/authorization.js";
@@ -207,6 +214,43 @@ export function assertInstanceAdmin(req: Request) {
     return;
   }
   throw forbidden("Instance admin access required");
+}
+
+/**
+ * The Admin Console roles a request's actor holds. Only board actors hold any.
+ * An actor that passes `assertInstanceAdmin` (local trusted, an `instance_admin`
+ * row, a Cloud owner or Cloud control) always holds `instance_admin`; other role
+ * rows come from the session actor's `instanceRoles`. Agent keys hold none.
+ */
+export function instanceAdminRoles(req: Request): InstanceAdminRole[] {
+  if (req.actor.type !== "board") return [];
+  const roles = new Set<InstanceAdminRole>();
+  if (req.actor.source === "local_implicit" || req.actor.isInstanceAdmin) roles.add("instance_admin");
+  if (!req.actor.ignoreInstanceAdmin) {
+    for (const role of req.actor.instanceRoles ?? []) if (isInstanceAdminRole(role)) roles.add(role);
+  }
+  return [...roles].sort();
+}
+
+export function hasInstancePermission(req: Request, permission: InstancePermission): boolean {
+  return instancePermissionsFor(instanceAdminRoles(req)).includes(permission);
+}
+
+/** 403 unless the actor's Admin Console roles grant `permission`. Super Admin holds every key. */
+export function assertInstancePermission(req: Request, permission: InstancePermission) {
+  assertBoard(req);
+  if (hasInstancePermission(req, permission)) return;
+  throw forbidden("Admin permission required", { code: "instance_permission_required", permission });
+}
+
+/** The roles and permissions of the person using the admin app; 403 when they hold no admin role. */
+export function instanceAdminMe(req: Request): InstanceAdminMe {
+  assertBoard(req);
+  const roles = instanceAdminRoles(req);
+  if (roles.length === 0) {
+    throw forbidden("Admin role required", { code: "instance_admin_role_required" });
+  }
+  return { userId: req.actor.userId ?? "board", roles, permissions: instancePermissionsFor(roles) };
 }
 
 export function assertCompanyAccess(req: Request, companyId: string) {

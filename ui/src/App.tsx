@@ -30,7 +30,12 @@ import { PaperclipLoading } from "./components/AnimatedPaperclipIcon";
 import { useQuery } from "@tanstack/react-query";
 import { healthApi } from "./api/health";
 import { queryKeys } from "./lib/queryKeys";
-import { AdminHome } from "./pages/AdminHome";
+import { AdminIndexRedirect, AdminShell, RequireAdminPermission } from "./components/AdminShell";
+import { AdminAuditPage } from "./pages/admin/AdminAudit";
+import { AdminBillingPage } from "./pages/admin/AdminBilling";
+import { AdminFlagsPage, AdminSettingsPage } from "./pages/admin/AdminPlatform";
+import { AdminRolesPage } from "./pages/admin/AdminRoles";
+import { AdminWorkspacesPage } from "./pages/admin/AdminWorkspaces";
 import { QueryErrorState } from "./components/QueryView";
 import { AGENT_FILTER_TABS } from "./lib/agent-filter-tabs";
 import { useCombinedInboxTasksEnabled } from "./hooks/useCombinedInboxTasksEnabled";
@@ -723,14 +728,14 @@ function UnprefixedBoardRedirect() {
 
 /**
  * Where someone with no company lands. On the admin host (a consumer app is
- * configured) an instance admin runs the instance without an organization of
- * their own, so they get the admin home, never the onboarding wizard.
+ * configured) an admin runs the instance without an organization of
+ * their own, so they go to the admin console, never the onboarding wizard.
  */
 function CompanylessLanding() {
   const location = useLocation();
   const health = useQuery({ queryKey: queryKeys.health, queryFn: () => healthApi.get() });
   if (health.isLoading) return <PaperclipLoading />;
-  if (health.data?.adminApp) return <AdminHome />;
+  if (health.data?.adminApp) return <Navigate to="/admin" replace />;
   if (shouldRedirectCompanylessRouteToOnboarding({ pathname: location.pathname, hasCompanies: false })) {
     return <Navigate to="/onboarding" replace />;
   }
@@ -824,7 +829,16 @@ export function App() {
           <Route element={<ShellConfigurationGate loaded={streamlinedUiLoaded} allowPendingTaskDetail={classicStreamlinedUiLoaded && !coordinatorWorkspaceLoaded} />}>
           <Route index element={<CompanyRootRedirect />} />
           <Route path="onboarding" element={<OnboardingRoutePage />} />
-          <Route path="admin" element={<AdminHome />} />
+          <Route path="admin" element={<AdminShell />}>
+            <Route index element={<AdminIndexRedirect />} />
+            <Route path="workspaces" element={<RequireAdminPermission permission="admin.workspaces.read"><AdminWorkspacesPage /></RequireAdminPermission>} />
+            <Route path="roles" element={<RequireAdminPermission permission="admin.roles.read"><AdminRolesPage /></RequireAdminPermission>} />
+            <Route path="billing" element={<RequireAdminPermission permission="admin.billing.read"><AdminBillingPage /></RequireAdminPermission>} />
+            <Route path="settings" element={<RequireAdminPermission permission="admin.settings.manage"><AdminSettingsPage /></RequireAdminPermission>} />
+            <Route path="flags" element={<RequireAdminPermission permission="admin.flags.manage"><AdminFlagsPage /></RequireAdminPermission>} />
+            <Route path="audit" element={<RequireAdminPermission permission="admin.audit.read"><AdminAuditPage /></RequireAdminPermission>} />
+            <Route path="*" element={<Navigate to="/admin" replace />} />
+          </Route>
           <Route path="instance" element={<LegacySettingsRedirect />} />
           <Route path="instance/settings" element={<LegacySettingsRedirect />} />
           <Route path="instance/settings/*" element={<LegacySettingsRedirect />} />

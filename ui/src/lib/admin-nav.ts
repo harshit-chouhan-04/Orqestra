@@ -1,0 +1,68 @@
+import type { InstancePermission } from "@paperclipai/shared";
+import { Building2, CreditCard, Flag, ScrollText, Settings, ShieldCheck, type LucideIcon } from "lucide-react";
+
+export interface AdminNavItem {
+  to: string;
+  label: string;
+  icon: LucideIcon;
+  /** The permission that shows the item and opens its page. */
+  permission: InstancePermission;
+}
+
+export interface AdminNavGroup {
+  label: string;
+  items: AdminNavItem[];
+}
+
+/**
+ * The admin console's navigation. Only modules that exist are listed; later
+ * phases add their own items here (doc/plans/2026-12-13-orqestra-admin-console.md §5).
+ */
+export const ADMIN_NAV: readonly AdminNavGroup[] = [
+  {
+    label: "People",
+    items: [
+      { to: "/admin/workspaces", label: "Workspaces", icon: Building2, permission: "admin.workspaces.read" },
+      { to: "/admin/roles", label: "Roles", icon: ShieldCheck, permission: "admin.roles.read" },
+    ],
+  },
+  {
+    label: "Money",
+    items: [{ to: "/admin/billing", label: "Orders & billing", icon: CreditCard, permission: "admin.billing.read" }],
+  },
+  {
+    label: "Platform",
+    items: [
+      { to: "/admin/settings", label: "Settings", icon: Settings, permission: "admin.settings.manage" },
+      { to: "/admin/flags", label: "Feature flags", icon: Flag, permission: "admin.flags.manage" },
+    ],
+  },
+  {
+    label: "Governance",
+    items: [{ to: "/admin/audit", label: "Audit log", icon: ScrollText, permission: "admin.audit.read" }],
+  },
+];
+
+/** The groups and items the viewer may see; groups left empty are dropped. */
+export function visibleAdminNav(can: (permission: InstancePermission) => boolean): AdminNavGroup[] {
+  return ADMIN_NAV
+    .map((group) => ({ ...group, items: group.items.filter((item) => can(item.permission)) }))
+    .filter((group) => group.items.length > 0);
+}
+
+/** Where `/admin` sends the viewer: the first page they may open, or null. */
+export function firstAdminPath(can: (permission: InstancePermission) => boolean): string | null {
+  return visibleAdminNav(can)[0]?.items[0]?.to ?? null;
+}
+
+/** The old single-page admin home kept its sections in tabs; map them to pages. */
+const LEGACY_TAB_PATHS: Record<string, string> = {
+  workspaces: "/admin/workspaces",
+  orders: "/admin/billing",
+  settings: "/admin/settings",
+  experimental: "/admin/flags",
+};
+
+export function legacyAdminTabPath(tab: string | null): string | null {
+  return tab ? LEGACY_TAB_PATHS[tab] ?? null : null;
+}

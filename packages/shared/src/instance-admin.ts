@@ -1,0 +1,160 @@
+import { z } from "zod";
+
+/**
+ * Admin Console roles and permissions (doc/plans/2026-12-13-orqestra-admin-console.md §4.4).
+ *
+ * `instance_admin` is the Super Admin and keeps every existing instance-admin
+ * check. The other roles grant only the permission keys mapped below; they never
+ * set `actor.isInstanceAdmin`, so they cannot reach routes guarded by
+ * `assertInstanceAdmin`.
+ */
+export const INSTANCE_ADMIN_ROLES = [
+  "instance_admin",
+  "platform_admin",
+  "operations_admin",
+  "finance_admin",
+  "support_admin",
+  "analyst",
+] as const;
+export type InstanceAdminRole = (typeof INSTANCE_ADMIN_ROLES)[number];
+
+export const INSTANCE_ADMIN_ROLE_LABELS: Record<InstanceAdminRole, string> = {
+  instance_admin: "Super Admin",
+  platform_admin: "Platform Admin",
+  operations_admin: "Operations Admin",
+  finance_admin: "Finance Admin",
+  support_admin: "Support Admin",
+  analyst: "Read-only Analyst",
+};
+
+export const INSTANCE_ADMIN_ROLE_DESCRIPTIONS: Record<InstanceAdminRole, string> = {
+  instance_admin: "Everything, including roles and instance settings.",
+  platform_admin: "Runs the platform: workspaces, settings, feature flags and models. Cannot manage roles.",
+  operations_admin: "Watches and controls work: workspaces, runs and health.",
+  finance_admin: "Billing, orders, refunds, credits and cost reports. No settings or models.",
+  support_admin: "Reads account and workspace details to help people. No content, no billing changes.",
+  analyst: "Reads dashboards, usage and reports. Changes nothing.",
+};
+
+export const INSTANCE_PERMISSIONS = [
+  "admin.console.view",
+  "admin.audit.read",
+  "admin.roles.read",
+  "admin.roles.manage",
+  "admin.users.read",
+  "admin.users.suspend",
+  "admin.workspaces.read",
+  "admin.workspaces.suspend",
+  "admin.credits.adjust",
+  "admin.billing.read",
+  "admin.billing.refund",
+  "admin.runs.read",
+  "admin.runs.control",
+  "admin.models.manage",
+  "admin.settings.read",
+  "admin.settings.manage",
+  "admin.flags.manage",
+  "admin.analytics.read",
+  "admin.reports.export",
+  "admin.content.read",
+] as const;
+export type InstancePermission = (typeof INSTANCE_PERMISSIONS)[number];
+
+const ALL = INSTANCE_PERMISSIONS;
+const READ_ONLY: InstancePermission[] = ["admin.console.view", "admin.analytics.read"];
+
+/** Fixed role-to-permission map. Changing it is a code change, reviewed like any other. */
+export const INSTANCE_ROLE_PERMISSIONS: Record<InstanceAdminRole, readonly InstancePermission[]> = {
+  instance_admin: ALL,
+  platform_admin: ALL.filter((key) => key !== "admin.roles.manage" && key !== "admin.content.read"),
+  operations_admin: [
+    ...READ_ONLY, "admin.audit.read", "admin.users.read", "admin.workspaces.read", "admin.workspaces.suspend",
+    "admin.runs.read", "admin.runs.control", "admin.settings.read",
+  ],
+  finance_admin: [
+    ...READ_ONLY, "admin.audit.read", "admin.workspaces.read", "admin.users.read", "admin.billing.read",
+    "admin.billing.refund", "admin.credits.adjust", "admin.reports.export",
+  ],
+  support_admin: [...READ_ONLY, "admin.users.read", "admin.workspaces.read", "admin.runs.read", "admin.billing.read"],
+  analyst: [...READ_ONLY, "admin.workspaces.read", "admin.billing.read", "admin.runs.read"],
+};
+
+export function isInstanceAdminRole(value: unknown): value is InstanceAdminRole {
+  return typeof value === "string" && (INSTANCE_ADMIN_ROLES as readonly string[]).includes(value);
+}
+
+/** The union of permissions for a set of role rows; unknown role strings grant nothing. */
+export function instancePermissionsFor(roles: readonly string[]): InstancePermission[] {
+  const granted = new Set<InstancePermission>();
+  for (const role of roles) {
+    if (!isInstanceAdminRole(role)) continue;
+    for (const key of INSTANCE_ROLE_PERMISSIONS[role]) granted.add(key);
+  }
+  return INSTANCE_PERMISSIONS.filter((key) => granted.has(key));
+}
+
+/** What the admin app needs to know about the person using it. */
+export interface InstanceAdminMe {
+  userId: string;
+  roles: InstanceAdminRole[];
+  permissions: InstancePermission[];
+}
+
+export interface InstanceAdminRoleHolder {
+  userId: string;
+  name: string | null;
+  email: string | null;
+  roles: InstanceAdminRole[];
+  grantedAt: string;
+}
+
+export const setInstanceAdminRolesSchema = z.object({
+  roles: z.array(z.enum(INSTANCE_ADMIN_ROLES)).max(INSTANCE_ADMIN_ROLES.length),
+  reason: z.string().trim().min(3).max(500),
+}).strict();
+export type SetInstanceAdminRoles = z.infer<typeof setInstanceAdminRolesSchema>;
+
+/* ---------------- Instance audit log (§4.1) ---------------- */
+
+export const INSTANCE_AUDIT_OUTCOMES = ["succeeded", "refused", "failed"] as const;
+export type InstanceAuditOutcome = (typeof INSTANCE_AUDIT_OUTCOMES)[number];
+
+export const INSTANCE_AUDIT_ACTOR_TYPES = ["user", "agent", "system"] as const;
+export type InstanceAuditActorType = (typeof INSTANCE_AUDIT_ACTOR_TYPES)[number];
+
+export interface InstanceAuditEvent {
+  id: string;
+  actorType: InstanceAuditActorType;
+  actorId: string;
+  actorName: string | null;
+  action: string;
+  targetType: string;
+  targetId: string | null;
+  companyId: string | null;
+  outcome: InstanceAuditOutcome;
+  /** Operational metadata only: never secrets, credentials or content. */
+  metadata: Record<string, unknown>;
+  requestId: string | null;
+  createdAt: string;
+}
+
+export const instanceAuditQuerySchema = z.object({
+  actorId: z.string().trim().min(1).max(200).optional(),
+  action: z.string().trim().min(1).max(200).optional(),
+  targetType: z.string().trim().min(1).max(100).optional(),
+  targetId: z.string().trim().min(1).max(200).optional(),
+  outcome: z.enum(INSTANCE_AUDIT_OUTCOMES).optional(),
+  from: z.string().datetime({ offset: true }).optional(),
+  to: z.string().datetime({ offset: true }).optional(),
+  cursor: z.string().max(400).optional(),
+  limit: z.coerce.number().int().min(1).max(200).default(50),
+}).strict();
+export type InstanceAuditQuery = z.infer<typeof instanceAuditQuerySchema>;
+
+export interface InstanceAuditPage {
+  items: InstanceAuditEvent[];
+  nextCursor: string | null;
+}
+
+/** Default number of days instance audit events are kept. */
+export const INSTANCE_AUDIT_RETENTION_DAYS_DEFAULT = 400;

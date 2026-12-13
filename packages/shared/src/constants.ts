@@ -1209,7 +1209,8 @@ export const HUMAN_COMPANY_MEMBERSHIP_ROLE_LABELS: Record<HumanCompanyMembership
   viewer: "Viewer",
 };
 
-export const INSTANCE_USER_ROLES = ["instance_admin"] as const;
+/** Role rows in `instance_user_roles`. Same list as INSTANCE_ADMIN_ROLES (instance-admin.ts). */
+export const INSTANCE_USER_ROLES = ["instance_admin", "platform_admin", "operations_admin", "finance_admin", "support_admin", "analyst"] as const;
 export type InstanceUserRole = (typeof INSTANCE_USER_ROLES)[number];
 
 export const INVITE_TYPES = ["company_join", "bootstrap_ceo"] as const;

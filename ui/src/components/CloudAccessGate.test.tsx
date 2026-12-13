@@ -54,6 +54,8 @@ describe("CloudAccessGate restart recovery", () => {
     failure = () => new Response("<!doctype html><h1>Restarting</h1>", { status: 200 });
     fetchMock.mockImplementation(async (path: string) => {
       if (failingPath === "*" || path === failingPath) return failure();
+      // Holding no admin role is the server's 403, unless a test grants one.
+      if (path === "/api/instance/admin/me" && !(path in responses)) return Response.json({ error: "Forbidden" }, { status: 403 });
       if (!(path in responses)) throw new Error(`Unexpected request: ${path}`);
       return Response.json(responses[path]);
     });
@@ -334,6 +336,24 @@ describe("CloudAccessGate restart recovery", () => {
         expect(link?.href).toBe(expected.toString());
         expect(link?.textContent).toContain("Open Orqestra");
         expect([...container.querySelectorAll("button")].map((b) => b.textContent)).toContain("Sign out");
+      });
+    });
+
+    it("opens the admin app for a delegated admin role without instance-admin access", async () => {
+      responses["/api/instance/admin/me"] = { userId: "user", roles: ["finance_admin"], permissions: ["admin.console.view", "admin.billing.read"] };
+      try {
+        await withAccess({ userId: "user", isInstanceAdmin: false, companyIds: [] }, async () => {
+          await render();
+          expect(callsTo("/api/instance/admin/me")).toBe(1);
+          expect(container.querySelector("textarea")).not.toBeNull();
+        });
+      } finally { delete responses["/api/instance/admin/me"]; }
+    });
+
+    it("does not ask for admin roles when instance-admin access already opens the app", async () => {
+      await withAccess({ userId: "user", isInstanceAdmin: true, companyIds: [] }, async () => {
+        await render();
+        expect(callsTo("/api/instance/admin/me")).toBe(0);
       });
     });
 
