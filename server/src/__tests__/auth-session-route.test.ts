@@ -22,7 +22,11 @@ function createSelectChain(rows: unknown[] | ((table: unknown) => unknown[])) {
     from(table: unknown) {
       const selected = typeof rows === "function" ? rows(table) : rows;
       const where = () => queryResult(selected);
-      return { where, innerJoin: () => ({ where }) };
+      // The session path reads the user row joined to its role rows.
+      const leftJoin = (joined: unknown) => ({
+        where: () => queryResult(typeof rows === "function" ? rows(joined) : selected),
+      });
+      return { where, innerJoin: () => ({ where }), leftJoin };
     },
   };
 }

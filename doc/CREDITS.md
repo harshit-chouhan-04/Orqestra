@@ -239,6 +239,8 @@ every one. Adjustments and refunds also write an instance audit event.
 | `POST /companies/:id/credits/adjustments` | `admin.credits.adjust` | `{ amountCredits, note }`. |
 | `GET /companies/:id/model-key` | members | The workspace's own key, its state and the run fee. |
 | `GET /instance/workspaces` | `admin.workspaces.read` | Every workspace: kind, owner, balance, request count. |
+| `GET /instance/admin/workspaces/:id` | `admin.workspaces.read` | One workspace: owner, members, balance, requests by phase, 30-day runs and AI cost, last 20 ledger entries and orders. No content. |
+| `POST /instance/admin/workspaces/:id/suspend\|unsuspend` | `admin.workspaces.suspend` | `{ reason }`: pauses with pause reason `admin` through the normal pause path (running work stops), or resumes one an admin suspended. |
 | `GET /companies/:id/chat/status` | members | Whether chat can be used, and which key replies use. |
 | `GET/POST /companies/:id/chat/conversations` | members | Your conversations, newest first; start one. |
 | `GET/PATCH/DELETE /companies/:id/chat/conversations/:cid` | the person who started it | Messages with their credits; rename; delete. |

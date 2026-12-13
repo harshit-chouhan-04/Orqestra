@@ -252,3 +252,43 @@ export function AdminAuditPage() {
     </>
   );
 }
+
+/**
+ * The audit events for one resource (a user or a workspace), newest first,
+ * with the same columns and detail sheet as the audit log page.
+ */
+export function ResourceAuditLog({ targetType, targetId, label }: { targetType: string; targetId: string; label: string }) {
+  const [selected, setSelected] = useState<InstanceAuditEvent | null>(null);
+  const filters = useMemo<InstanceAuditFilters>(() => ({ targetType, targetId }), [targetType, targetId]);
+  const audit = useInfiniteQuery({
+    queryKey: queryKeys.instanceAdmin.audit(filters as Record<string, string | undefined>),
+    queryFn: ({ pageParam }) => instanceAdminApi.audit(filters, pageParam, PAGE_SIZE),
+    initialPageParam: null as string | null,
+    getNextPageParam: (page) => page.nextCursor,
+  });
+  const rows = useMemo(() => audit.data?.pages.flatMap((page) => page.items), [audit.data]);
+  return (
+    <>
+      <DataTable
+        label={label}
+        columns={AUDIT_COLUMNS}
+        rows={rows}
+        rowKey={(row) => row.id}
+        rowLabel={(row) => `${row.action} at ${row.createdAt}`}
+        onRowOpen={setSelected}
+        density="compact"
+        isLoading={audit.isLoading}
+        error={audit.error}
+        onRetry={() => audit.refetch()}
+        errorAction="load the audit events"
+        empty={{ message: "No admin actions on this yet. Suspensions, credit changes and role changes show here as they happen." }}
+        pagination={{
+          hasMore: !!audit.hasNextPage,
+          isLoadingMore: audit.isFetchingNextPage,
+          onLoadMore: () => { void audit.fetchNextPage(); },
+        }}
+      />
+      <AuditEventSheet event={selected} onClose={() => setSelected(null)} />
+    </>
+  );
+}

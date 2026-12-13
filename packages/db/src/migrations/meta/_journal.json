@@ -3823,6 +3823,13 @@
       "when": 1797135508761,
       "tag": "0547_nebulous_talon",
       "breakpoints": true
+    },
+    {
+      "idx": 548,
+      "version": "7",
+      "when": 1797139934873,
+      "tag": "0548_neat_kingpin",
+      "breakpoints": true
     }
   ]
 }

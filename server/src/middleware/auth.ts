@@ -32,6 +32,11 @@ import { logger } from "./logger.js";
 import { localAgentProcessBoundary, type LocalAgentProcessBoundary } from "./local-agent-process-boundary.js";
 import { resolveRequestRunIdentity } from "../services/run-identity.js";
 import { boardAuthService } from "../services/board-auth.js";
+import {
+  ACCOUNT_SUSPENDED_CODE,
+  ACCOUNT_SUSPENDED_MESSAGE,
+  createLastActiveTracker,
+} from "../services/user-accounts.js";
 import { preparedStatement } from "../services/prepared-statements.js";
 import { retryIdempotentDatabaseOperation } from "../database-retry.js";
 import { beginIdleTrackedWork } from "../services/task-admission.js";
@@ -274,6 +279,7 @@ const publicMcpGatewayProtocolPath = /^\/mcp\/gateways\/gw_[a-f0-9]{32}\/?$/i;
 
 export function actorMiddleware(db: Db, opts: ActorMiddlewareOptions): RequestHandler {
   const boardAuth = boardAuthService(db);
+  const lastActive = createLastActiveTracker(db);
   const localBoundary = opts.deploymentMode === "local_trusted"
     ? opts.localAgentProcessBoundary === undefined ? localAgentProcessBoundary() : opts.localAgentProcessBoundary
     : null;
@@ -339,15 +345,31 @@ export function actorMiddleware(db: Db, opts: ActorMiddlewareOptions): RequestHa
         }
         if (session?.user?.id && session.session?.id) {
           const userId = session.user.id;
-          const [roleRows, memberships] = await Promise.all([
-            // Every role row; only `instance_admin` grants `isInstanceAdmin`.
+          const [accountRows, memberships] = await Promise.all([
+            // The account's suspension and activity state with every role row,
+            // in the one lookup; only `instance_admin` grants `isInstanceAdmin`.
             db
-              .select({ role: instanceUserRoles.role })
-              .from(instanceUserRoles)
-              .where(eq(instanceUserRoles.userId, userId)),
+              .select({
+                suspendedAt: authUsers.suspendedAt,
+                lastActiveAt: authUsers.lastActiveAt,
+                role: instanceUserRoles.role,
+              })
+              .from(authUsers)
+              .leftJoin(instanceUserRoles, eq(instanceUserRoles.userId, authUsers.id))
+              .where(eq(authUsers.id, userId)),
             loadActiveUserCompanyMemberships(db, userId),
           ]);
-          const instanceRoles = roleRows.map((row) => row.role).sort();
+          // A suspended account is unauthenticated even if a session survived revocation.
+          if (accountRows[0]?.suspendedAt) {
+            req.actor = { type: "none", source: "none" };
+            next(unauthorized(ACCOUNT_SUSPENDED_MESSAGE, { code: ACCOUNT_SUSPENDED_CODE }));
+            return;
+          }
+          if (accountRows.length > 0) lastActive.touch(userId, accountRows[0]!.lastActiveAt);
+          const instanceRoles = accountRows
+            .map((row) => row.role)
+            .filter((role): role is string => Boolean(role))
+            .sort();
           req.actor = {
             type: "board",
             userId,
@@ -384,6 +406,11 @@ export function actorMiddleware(db: Db, opts: ActorMiddlewareOptions): RequestHa
     const boardKey = verifiedClaims ? null : await boardAuth.findBoardApiKeyByToken(token);
     if (boardKey) {
       const access = await boardAuth.resolveBoardAccess(boardKey.userId);
+      if (access.user?.suspendedAt) {
+        // Suspension revokes the user's keys; this covers a key that slipped through.
+        next(unauthorized(ACCOUNT_SUSPENDED_MESSAGE, { code: ACCOUNT_SUSPENDED_CODE }));
+        return;
+      }
       if (access.user) {
         await boardAuth.touchBoardApiKey(boardKey.id);
         const scopedCompanyIds = boardKey.companyId

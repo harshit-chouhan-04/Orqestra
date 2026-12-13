@@ -1,17 +1,19 @@
-import { useId, useState } from "react";
+import { useId, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { formatMicroCredits, type InstanceWorkspaceRow } from "@paperclipai/shared";
 import { creditsApi } from "@/api/credits";
 import { describeError } from "@/api/errors";
+import { DataTable, type DataTableColumn, type DataTableRowAction } from "@/components/DataTable";
 import { ResourceHeader } from "@/components/ResourceHeader";
+import { StatusBadge } from "@/components/StatusBadge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Skeleton } from "@/components/ui/skeleton";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { useCompany } from "@/context/CompanyContext";
 import { useAdminPermissions } from "@/hooks/useAdminMe";
-import { Link } from "@/lib/router";
+import { WORKSPACE_KIND_LABELS, workspaceStatusBadge } from "@/lib/admin-status";
+import { useNavigate } from "@/lib/router";
 import { BRAND_NAME } from "@/lib/brand";
 import { queryKeys } from "@/lib/queryKeys";
 
@@ -21,7 +23,15 @@ export function canAdjustCredits(amount: string, note: string): boolean {
   return amount.trim() !== "" && Number.isFinite(value) && value !== 0 && note.trim() !== "";
 }
 
-function AdjustCreditsDialog({ workspace, onClose }: { workspace: InstanceWorkspaceRow; onClose: () => void }) {
+/** The workspace fields the credit adjustment needs. */
+export interface AdjustCreditsTarget {
+  companyId: string;
+  name: string;
+  balanceMicro: string;
+}
+
+/** Adds or removes credits on one workspace, with a note for the activity log. */
+export function AdjustCreditsDialog({ workspace, onClose }: { workspace: AdjustCreditsTarget; onClose: () => void }) {
   const queryClient = useQueryClient();
   const idPrefix = useId();
   const [amount, setAmount] = useState("");
@@ -29,7 +39,11 @@ function AdjustCreditsDialog({ workspace, onClose }: { workspace: InstanceWorksp
   const adjust = useMutation({
     mutationFn: () => creditsApi.adjust(workspace.companyId, { amountCredits: Number(amount), note: note.trim() }),
     onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: queryKeys.instanceWorkspaces });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: queryKeys.instanceWorkspaces }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.instanceAdmin.workspace(workspace.companyId) }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.instanceAdmin.auditAll }),
+      ]);
       onClose();
     },
   });
@@ -72,7 +86,6 @@ function AdjustCreditsDialog({ workspace, onClose }: { workspace: InstanceWorksp
   );
 }
 
-const KIND_LABEL: Record<InstanceWorkspaceRow["kind"], string> = { personal: "Personal", team: "Team", company: "Company" };
 type KindFilter = "all" | InstanceWorkspaceRow["kind"];
 const KIND_FILTERS: Array<{ value: KindFilter; label: string }> = [
   { value: "all", label: "All" },
@@ -81,81 +94,98 @@ const KIND_FILTERS: Array<{ value: KindFilter; label: string }> = [
   { value: "company", label: "Companies" },
 ];
 
+const WORKSPACE_COLUMNS: readonly DataTableColumn<InstanceWorkspaceRow>[] = [
+  {
+    id: "workspace",
+    header: "Workspace",
+    hideable: false,
+    sortValue: (row) => row.name.toLowerCase(),
+    searchValue: (row) => `${row.name} ${row.issuePrefix}`,
+    cell: (row) => (
+      <span className="flex flex-col">
+        <span>{row.name}</span>
+        <span className="text-xs font-normal text-muted-foreground">
+          {WORKSPACE_KIND_LABELS[row.kind]} · <span className="font-mono">{row.issuePrefix}</span>
+        </span>
+      </span>
+    ),
+  },
+  { id: "status", header: "Status", cell: (row) => <StatusBadge {...workspaceStatusBadge(row.status)} /> },
+  {
+    id: "owner",
+    header: "Owner",
+    searchValue: (row) => (row.owner ? `${row.owner.name} ${row.owner.email}` : ""),
+    cell: (row) => (row.owner
+      ? <span className="flex flex-col"><span>{row.owner.name}</span><span className="text-xs text-muted-foreground">{row.owner.email}</span></span>
+      : <span className="text-muted-foreground">No owner</span>),
+  },
+  { id: "members", header: "Members", align: "end", mono: true, sortValue: (row) => row.memberCount, cell: (row) => row.memberCount },
+  { id: "requests", header: "Requests", align: "end", mono: true, sortValue: (row) => row.requestCount, cell: (row) => row.requestCount },
+  {
+    id: "credits",
+    header: "Credits",
+    align: "end",
+    mono: true,
+    sortValue: (row) => Number(row.balanceMicro),
+    cell: (row) => formatMicroCredits(row.balanceMicro),
+  },
+];
+
 /** Every workspace on the instance. `canAdjust` offers Adjust credits on each row. */
 export function WorkspaceDirectory({ canAdjust }: { canAdjust: boolean }) {
+  const navigate = useNavigate();
   const [adjusting, setAdjusting] = useState<InstanceWorkspaceRow | null>(null);
   // A board opens only for a member; the list shows every workspace.
   const { companies } = useCompany();
-  const memberOf = new Set(companies.map((company) => company.id));
+  const memberOf = useMemo(() => new Set(companies.map((company) => company.id)), [companies]);
   const workspaces = useQuery({ queryKey: queryKeys.instanceWorkspaces, queryFn: () => creditsApi.workspaces() });
   const [filter, setFilter] = useState<KindFilter>("all");
-  if (workspaces.isLoading) return <Skeleton className="h-40 w-full" />;
-  if (workspaces.isError) {
-    return (
-      <div role="alert" className="space-y-2">
-        <p className="text-sm text-destructive">The workspaces didn't load: {describeError(workspaces.error).body}</p>
-        <Button size="sm" variant="outline" onClick={() => workspaces.refetch()}>Try again</Button>
-      </div>
-    );
+  const all = workspaces.data;
+  const counts = useMemo(() => {
+    const result: Record<KindFilter, number> = { all: all?.length ?? 0, personal: 0, team: 0, company: 0 };
+    for (const row of all ?? []) result[row.kind] += 1;
+    return result;
+  }, [all]);
+  const rows = useMemo(() => (filter === "all" || !all ? all : all.filter((row) => row.kind === filter)), [all, filter]);
+
+  function rowActions(row: InstanceWorkspaceRow): DataTableRowAction[] {
+    const actions: DataTableRowAction[] = [];
+    if (canAdjust) actions.push({ label: "Adjust credits", onSelect: () => setAdjusting(row) });
+    if (memberOf.has(row.companyId)) actions.push({ label: "Open board", onSelect: () => navigate(`/${row.issuePrefix}/dashboard`) });
+    return actions;
   }
-  const all = workspaces.data ?? [];
-  const rows = filter === "all" ? all : all.filter((row) => row.kind === filter);
-  if (!all.length) {
-    return <p className="text-sm text-muted-foreground">No workspaces yet. Each person gets one when they first sign in to {BRAND_NAME}.</p>;
-  }
+
   return (
-    <div className="space-y-3">
-      <div role="group" aria-label="Show" className="flex flex-wrap gap-2">
-        {KIND_FILTERS.map((item) => (
-          <Button key={item.value} size="sm" variant={filter === item.value ? "default" : "outline"} aria-pressed={filter === item.value}
-            onClick={() => setFilter(item.value)}>
-            {item.label} <span className="font-mono tabular-nums">{item.value === "all" ? all.length : all.filter((row) => row.kind === item.value).length}</span>
-          </Button>
-        ))}
-      </div>
-      <div className="overflow-x-auto rounded-md border border-border">
-        <table className="w-full text-sm">
-          <thead className="text-left text-muted-foreground">
-            <tr className="border-b border-border">
-              <th scope="col" className="px-4 py-2 font-medium">Workspace</th>
-              <th scope="col" className="px-4 py-2 font-medium">Owner</th>
-              <th scope="col" className="px-4 py-2 text-right font-medium">Members</th>
-              <th scope="col" className="px-4 py-2 text-right font-medium">Requests</th>
-              <th scope="col" className="px-4 py-2 text-right font-medium">Credits</th>
-              <th scope="col" className="px-4 py-2"><span className="sr-only">Actions</span></th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.length === 0 ? (
-              <tr><td colSpan={6} className="px-4 py-6 text-center text-muted-foreground">None of this kind yet.</td></tr>
-            ) : null}
-            {rows.map((row) => (
-              <tr key={row.companyId} className="border-b border-border last:border-b-0">
-                <td className="px-4 py-3">
-                  {memberOf.has(row.companyId)
-                    ? <Link to={`/${row.issuePrefix}/dashboard`} className="font-medium underline-offset-4 hover:underline">{row.name}</Link>
-                    : <div className="font-medium">{row.name}</div>}
-                  <div className="text-muted-foreground">
-                    {KIND_LABEL[row.kind]} · <span className="font-mono">{row.issuePrefix}</span>
-                    {row.status !== "active" ? ` · ${row.status}` : ""}
-                  </div>
-                </td>
-                <td className="px-4 py-3">
-                  {row.owner ? <><div>{row.owner.name}</div><div className="text-muted-foreground">{row.owner.email}</div></> : <span className="text-muted-foreground">No owner</span>}
-                </td>
-                <td className="px-4 py-3 text-right font-mono tabular-nums">{row.memberCount}</td>
-                <td className="px-4 py-3 text-right font-mono tabular-nums">{row.requestCount}</td>
-                <td className="px-4 py-3 text-right font-mono tabular-nums">{formatMicroCredits(row.balanceMicro)}</td>
-                <td className="px-4 py-3 text-right">
-                  {canAdjust ? <Button size="sm" variant="outline" onClick={() => setAdjusting(row)}>Adjust credits</Button> : null}
-                </td>
-              </tr>
+    <>
+      <DataTable
+        label="Workspaces"
+        columns={WORKSPACE_COLUMNS}
+        rows={rows}
+        rowKey={(row) => row.companyId}
+        rowLabel={(row) => row.name}
+        rowHref={(row) => `/admin/workspaces/${encodeURIComponent(row.companyId)}`}
+        rowActions={rowActions}
+        isLoading={workspaces.isLoading}
+        error={workspaces.error}
+        onRetry={() => workspaces.refetch()}
+        errorAction="load the workspaces"
+        searchPlaceholder="Search name, prefix or owner"
+        filters={all?.length ? (
+          <div role="group" aria-label="Show" className="flex flex-wrap gap-2">
+            {KIND_FILTERS.map((item) => (
+              <Button key={item.value} size="sm" variant={filter === item.value ? "default" : "outline"} aria-pressed={filter === item.value}
+                onClick={() => setFilter(item.value)}>
+                {item.label} <span className="font-mono tabular-nums">{counts[item.value]}</span>
+              </Button>
             ))}
-          </tbody>
-        </table>
-      </div>
+          </div>
+        ) : null}
+        empty={all?.length
+          ? { message: "No workspaces of this kind yet.", action: "Show all", onAction: () => setFilter("all") }
+          : { message: `No workspaces yet. Each person gets one when they first sign in to ${BRAND_NAME}.` }}
+      />
       {adjusting ? <AdjustCreditsDialog workspace={adjusting} onClose={() => setAdjusting(null)} /> : null}
-    </div>
+    </>
   );
 }
 

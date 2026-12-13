@@ -8,13 +8,16 @@ import { AdminWorkspacesPage, canAdjustCredits } from "./AdminWorkspaces";
 import { CreditOrders, CreditPlans, FlaggedPaymentEvents, formatRupees, refundAmountMinor } from "./AdminBilling";
 
 const mocks = vi.hoisted(() => ({
-  workspaces: vi.fn(), adjust: vi.fn(), signOut: vi.fn(), orders: vi.fn(), subscriptions: vi.fn(), refund: vi.fn(), flagged: vi.fn(),
+  workspaces: vi.fn(), adjust: vi.fn(), signOut: vi.fn(), navigate: vi.fn(), orders: vi.fn(), subscriptions: vi.fn(), refund: vi.fn(), flagged: vi.fn(),
   permissions: [] as string[],
 }));
 vi.mock("@/api/billing", () => ({ billingApi: { orders: mocks.orders, subscriptions: mocks.subscriptions, refund: mocks.refund, flaggedEvents: mocks.flagged, status: vi.fn() } }));
 vi.mock("@/api/credits", () => ({ creditsApi: { workspaces: mocks.workspaces, adjust: mocks.adjust } }));
 vi.mock("@/context/CompanyContext", () => ({ useCompany: () => ({ companies: [{ id: "c2", issuePrefix: "BAK" }] }) }));
-vi.mock("@/lib/router", () => ({ Link: ({ to, children }: { to: string; children: React.ReactNode }) => <a href={to}>{children}</a> }));
+vi.mock("@/lib/router", () => ({
+  Link: ({ to, children }: { to: string; children: React.ReactNode }) => <a href={to}>{children}</a>,
+  useNavigate: () => mocks.navigate,
+}));
 vi.mock("@/hooks/useSignOut", () => ({ useSignOut: () => ({ mutate: mocks.signOut, isPending: false }) }));
 vi.mock("@/hooks/useAdminMe", () => ({
   useAdminPermissions: () => ({ can: (permission: string) => mocks.permissions.includes(permission), me: null, query: {} }),
@@ -52,6 +55,19 @@ function button(text: string) {
   return [...document.querySelectorAll("button")].find((element) => element.textContent === text);
 }
 
+function menuItem(text: string) {
+  return [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((node) => node.textContent === text);
+}
+
+async function openRowMenu(name: string) {
+  const trigger = document.querySelector<HTMLButtonElement>(`button[aria-label="Actions for ${name}"]`);
+  if (!trigger) return;
+  await act(async () => {
+    trigger.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, button: 0 }));
+  });
+  await settle();
+}
+
 async function typeInto(label: string, value: string) {
   const labelNode = [...document.querySelectorAll("label")].find((node) => node.textContent === label);
   const input = document.getElementById(labelNode!.getAttribute("for")!) as HTMLInputElement;
@@ -83,10 +99,20 @@ describe("the admin workspaces and billing pages", () => {
     expect(text).toContain("Bakery team");
     expect(text).toContain("No owner");
     expect(text).not.toContain("organization");
-    // Only a workspace the admin belongs to links to its board.
-    expect([...container.querySelectorAll("a")].map((link) => link.getAttribute("href"))).toEqual(["/BAK/dashboard"]);
+    // Every row opens its admin detail page.
+    expect([...container.querySelectorAll('table[aria-label="Workspaces"] a')].map((link) => link.getAttribute("href")))
+      .toEqual(["/admin/workspaces/c1", "/admin/workspaces/c2"]);
 
-    await act(async () => { button("Adjust credits")!.click(); });
+    // Only a workspace the admin belongs to offers its board.
+    await openRowMenu("Bakery team");
+    expect(menuItem("Open board")).toBeDefined();
+    await act(async () => { menuItem("Open board")!.click(); });
+    await settle();
+    expect(mocks.navigate).toHaveBeenCalledWith("/BAK/dashboard");
+
+    await openRowMenu("Ada's workspace");
+    expect(menuItem("Open board")).toBeUndefined();
+    await act(async () => { menuItem("Adjust credits")!.click(); });
     await settle();
     await typeInto("Credits to add", "25");
     await typeInto("Note", "Welcome bonus");
@@ -108,7 +134,8 @@ describe("the admin workspaces and billing pages", () => {
     await act(async () => root.render(<QueryClientProvider client={client}><AdminWorkspacesPage /></QueryClientProvider>));
     await settle();
     expect(container.textContent).toContain("Ada's workspace");
-    expect(button("Adjust credits")).toBeUndefined();
+    await openRowMenu("Ada's workspace");
+    expect(menuItem("Adjust credits")).toBeUndefined();
   });
 
   it("lists credit orders across workspaces with their status", async () => {

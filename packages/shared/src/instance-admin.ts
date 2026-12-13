@@ -158,3 +158,128 @@ export interface InstanceAuditPage {
 
 /** Default number of days instance audit events are kept. */
 export const INSTANCE_AUDIT_RETENTION_DAYS_DEFAULT = 400;
+
+/* ---------------- Phase 2: people and workspaces (§4.2, §4.3) ---------------- */
+
+export type AdminWorkspaceKind = "personal" | "team" | "company";
+export const ADMIN_USER_STATUSES = ["active", "suspended"] as const;
+export type AdminUserStatus = (typeof ADMIN_USER_STATUSES)[number];
+
+/** Pause reason written when an admin suspends a workspace. */
+export const ADMIN_WORKSPACE_PAUSE_REASON = "admin" as const;
+
+export const adminUserListQuerySchema = z.object({
+  query: z.string().trim().max(200).optional(),
+  status: z.enum(ADMIN_USER_STATUSES).optional(),
+  cursor: z.string().max(400).optional(),
+  limit: z.coerce.number().int().min(1).max(200).default(50),
+}).strict();
+export type AdminUserListQuery = z.infer<typeof adminUserListQuerySchema>;
+
+export interface AdminUserRow {
+  id: string;
+  name: string;
+  email: string;
+  emailVerified: boolean;
+  status: AdminUserStatus;
+  createdAt: string;
+  /** Null when the person has not been seen since activity tracking began. */
+  lastActiveAt: string | null;
+  workspaceCount: number;
+  instanceRoles: InstanceAdminRole[];
+  /** Sign-in methods from linked accounts, e.g. "credential", "google". */
+  signInMethods: string[];
+}
+
+export interface AdminUserPage {
+  items: AdminUserRow[];
+  nextCursor: string | null;
+}
+
+export interface AdminPeopleSummary {
+  totalUsers: number;
+  newUsers7d: number;
+  newUsers30d: number;
+  /** Counts from last_active_at; people not seen since tracking began are not counted. */
+  activeUsers1d: number;
+  activeUsers7d: number;
+  activeUsers30d: number;
+  suspendedUsers: number;
+  /** When last-active tracking began on this instance (earliest recorded activity), or null. */
+  activityTrackedSince: string | null;
+}
+
+export interface AdminSuspension {
+  suspendedAt: string;
+  suspendedBy: { id: string; name: string | null } | null;
+  reason: string;
+}
+
+export interface AdminUserWorkspace {
+  companyId: string;
+  name: string;
+  issuePrefix: string;
+  kind: AdminWorkspaceKind;
+  status: string;
+  membershipRole: string | null;
+  membershipStatus: string;
+  joinedAt: string;
+}
+
+/** A session's metadata. Never the token, never the IP address. */
+export interface AdminUserSession {
+  id: string;
+  createdAt: string;
+  updatedAt: string;
+  expiresAt: string;
+  /** A short device summary derived from the user agent, e.g. "Chrome on macOS". */
+  device: string | null;
+  current: boolean;
+}
+
+export interface AdminUserDetail extends AdminUserRow {
+  image: string | null;
+  suspension: AdminSuspension | null;
+  workspaces: AdminUserWorkspace[];
+  /** Counts over the last 30 days, across the person's workspaces. */
+  requestsCreated30d: number;
+  aiCostCents30d: number;
+  creditPurchases: { count: number; amountMinor: number; currency: string | null };
+  sessions: AdminUserSession[];
+}
+
+export interface AdminWorkspaceMember {
+  userId: string;
+  name: string | null;
+  email: string | null;
+  membershipRole: string | null;
+  status: string;
+  joinedAt: string;
+  userStatus: AdminUserStatus;
+}
+
+export interface AdminWorkspaceDetail {
+  companyId: string;
+  name: string;
+  issuePrefix: string;
+  kind: AdminWorkspaceKind;
+  status: string;
+  pauseReason: string | null;
+  pausedAt: string | null;
+  createdAt: string;
+  owner: { userId: string; name: string; email: string } | null;
+  members: AdminWorkspaceMember[];
+  balanceMicro: string;
+  requestsByPhase: Record<string, number>;
+  agentCount: number;
+  /** Run counts by status over the last 30 days. */
+  runs30d: Record<string, number>;
+  aiCostCents30d: number;
+  recentLedger: Array<{ id: string; kind: string; amountMicro: string; note: string | null; createdAt: string }>;
+  orders: Array<{ id: string; status: string; credits: number; amountMinor: number; currency: string; createdAt: string; paidAt: string | null }>;
+}
+
+export const adminSuspendSchema = z.object({
+  reason: z.string().trim().min(3).max(500),
+}).strict();
+export type AdminSuspendInput = z.infer<typeof adminSuspendSchema>;

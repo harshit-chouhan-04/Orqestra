@@ -22,7 +22,7 @@ import { catalogTeamInstallSchema, catalogTeamPreviewSchema, updateWorkspacePref
 import { MUSE_ASSET_VERSION, museStopBoundarySchema, museDetectorCleanupAttestationSchema, createGrokInvitationSchema, configureGrokRoutineSchema, verifyGrokRoutineSchema, recoverGrokRoutineSchema, pairGrokBindingSchema, stopGrokWorkSchema, retryGrokDeliverySchema, updateFastResponseSchema } from "@paperclipai/shared";
 import { slackTestMessageSchema, slackTestMessageResultSchema, slackManagerAuthorizationSchema, slackSetupOptionsSchema, slackManagedProvisionSchema, slackManagedResultSchema, slackRegistrationSchema, slackSetupActionSchema, slackInstallAuthorizationSchema, slackRegistrationStateSchema, slackAppConfigurationSchema, slackAvatarStateSchema, slackAccountStateSchema } from "@paperclipai/shared";
 import { experimentalApiMetadata } from "./experimental-api-metadata.js";
-import { LINK_PREVIEW_BATCH_LIMIT, ATTENTION_SOURCE_KINDS, INSTANCE_ADMIN_ROLES, INSTANCE_PERMISSIONS } from "@paperclipai/shared";
+import { LINK_PREVIEW_BATCH_LIMIT, ATTENTION_SOURCE_KINDS, ADMIN_USER_STATUSES, INSTANCE_ADMIN_ROLES, INSTANCE_PERMISSIONS } from "@paperclipai/shared";
 import { creditAdjustmentSchema, createDesignerConversationSchema, renameDesignerConversationSchema, sendDesignerMessageSchema } from "@paperclipai/shared";
 import { cancelMissionSchema, createMissionSchema, launchMissionSchema, missionBriefProposalSchema, missionChangeRequestSchema, missionListQuerySchema, missionPhaseCommandSchema, missionPlanProposalSchema, resumeMissionSchema, saveMissionDraftSchema, undoMissionAgentChangeSchema, changeMissionRoleSchema, moveMissionSchema, continueMissionSchema, updateMissionSettingsSchema } from "@paperclipai/shared";
 import { agentCaseHandoffSchema, caseWorkflowDocumentTextSchema, doneCaseHandoffSchema, createWorkflowSchema, updateWorkflowSchema, listWorkflowsSchema, readWorkflowQuerySchema } from "@paperclipai/shared";
@@ -1761,6 +1761,15 @@ const INSTANCE_ADMIN_OPERATIONS = new Set([
   "GET /api/instance/admin/roles",
   "PUT /api/instance/admin/users/{userId}/roles",
   "GET /api/instance/admin/audit",
+  // The Admin Console's people and workspace pages (assertInstancePermission in routes/instance-admin-people.ts).
+  "GET /api/instance/admin/people/summary",
+  "GET /api/instance/admin/users",
+  "GET /api/instance/admin/users/{userId}",
+  "POST /api/instance/admin/users/{userId}/suspend",
+  "POST /api/instance/admin/users/{userId}/unsuspend",
+  "GET /api/instance/admin/workspaces/{companyId}",
+  "POST /api/instance/admin/workspaces/{companyId}/suspend",
+  "POST /api/instance/admin/workspaces/{companyId}/unsuspend",
   // Instance-wide model price catalog (assertInstanceAdmin in routes/instance-model-prices.ts).
   "GET /api/instance/model-prices/openrouter",
   "POST /api/instance/model-prices/openrouter/refresh",
@@ -8428,6 +8437,147 @@ registry.registerPath({
     }).strict()),
     400: r.badRequest, 401: r.unauthorized, 403: r.forbidden,
   },
+});
+
+const adminUserRowView = z.object({
+  id: z.string(), name: z.string(), email: z.string(), emailVerified: z.boolean(),
+  status: z.enum(ADMIN_USER_STATUSES), createdAt: z.string(), lastActiveAt: z.string().nullable(),
+  workspaceCount: z.number().int(), instanceRoles: z.array(instanceAdminRoleEnum), signInMethods: z.array(z.string()),
+}).strict();
+const adminWorkspaceKindEnum = z.enum(["personal", "team", "company"]);
+const adminUserDetailView = adminUserRowView.extend({
+  image: z.string().nullable(),
+  suspension: z.object({
+    suspendedAt: z.string(),
+    suspendedBy: z.object({ id: z.string(), name: z.string().nullable() }).strict().nullable(),
+    reason: z.string(),
+  }).strict().nullable(),
+  workspaces: z.array(z.object({
+    companyId: z.string(), name: z.string(), issuePrefix: z.string(), kind: adminWorkspaceKindEnum, status: z.string(),
+    membershipRole: z.string().nullable(), membershipStatus: z.string(), joinedAt: z.string(),
+  }).strict()),
+  requestsCreated30d: z.number().int(),
+  aiCostCents30d: z.number().int(),
+  creditPurchases: z.object({ count: z.number().int(), amountMinor: z.number().int(), currency: z.string().nullable() }).strict(),
+  sessions: z.array(z.object({
+    id: z.string(), createdAt: z.string(), updatedAt: z.string(), expiresAt: z.string(), device: z.string().nullable(), current: z.boolean(),
+  }).strict()),
+}).strict();
+const adminWorkspaceDetailView = z.object({
+  companyId: z.string(), name: z.string(), issuePrefix: z.string(), kind: adminWorkspaceKindEnum, status: z.string(),
+  pauseReason: z.string().nullable(), pausedAt: z.string().nullable(), createdAt: z.string(),
+  owner: z.object({ userId: z.string(), name: z.string(), email: z.string() }).strict().nullable(),
+  members: z.array(z.object({
+    userId: z.string(), name: z.string().nullable(), email: z.string().nullable(), membershipRole: z.string().nullable(),
+    status: z.string(), joinedAt: z.string(), userStatus: z.enum(ADMIN_USER_STATUSES),
+  }).strict()),
+  balanceMicro: z.string(),
+  requestsByPhase: z.record(z.string(), z.number().int()),
+  agentCount: z.number().int(),
+  runs30d: z.record(z.string(), z.number().int()),
+  aiCostCents30d: z.number().int(),
+  recentLedger: z.array(z.object({
+    id: z.string(), kind: z.string(), amountMicro: z.string(), note: z.string().nullable(), createdAt: z.string(),
+  }).strict()),
+  orders: z.array(z.object({
+    id: z.string(), status: z.string(), credits: z.number().int(), amountMinor: z.number().int(), currency: z.string(),
+    createdAt: z.string(), paidAt: z.string().nullable(),
+  }).strict()),
+}).strict();
+const adminSuspendBody = jsonBody(z.object({ reason: z.string().min(3).max(500) }).strict());
+
+registry.registerPath({
+  method: "get",
+  path: "/api/instance/admin/people/summary",
+  tags: ["instance"],
+  summary: "Counts of people on the instance",
+  description: "Needs admin.users.read. Active counts read user.last_active_at, written at most once an hour per person; people not seen since tracking began are not counted. activityTrackedSince is the earliest recorded activity, or null.",
+  responses: {
+    200: r.ok(z.object({
+      totalUsers: z.number().int(), newUsers7d: z.number().int(), newUsers30d: z.number().int(),
+      activeUsers1d: z.number().int(), activeUsers7d: z.number().int(), activeUsers30d: z.number().int(),
+      suspendedUsers: z.number().int(), activityTrackedSince: z.string().nullable(),
+    }).strict()),
+    401: r.unauthorized, 403: r.forbidden,
+  },
+});
+
+registry.registerPath({
+  method: "get",
+  path: "/api/instance/admin/users",
+  tags: ["instance"],
+  summary: "The user directory",
+  description: "Needs admin.users.read. Newest first, keyset paginated: pass nextCursor back as cursor. query matches name or email, case-insensitively; status is active or suspended.",
+  request: {
+    query: z.object({
+      query: z.string().optional(), status: z.enum(ADMIN_USER_STATUSES).optional(),
+      cursor: z.string().optional(), limit: z.number().int().min(1).max(200).optional(),
+    }),
+  },
+  responses: {
+    200: r.ok(z.object({ items: z.array(adminUserRowView), nextCursor: z.string().nullable() }).strict()),
+    400: r.badRequest, 401: r.unauthorized, 403: r.forbidden,
+  },
+});
+
+registry.registerPath({
+  method: "get",
+  path: "/api/instance/admin/users/{userId}",
+  tags: ["instance"],
+  summary: "One person's account detail",
+  description: "Needs admin.users.read. Metadata only: workspaces, 30-day request and AI cost counts, credit purchases in workspaces they own, suspension, and up to 20 live sessions with a device summary. Never a session token or IP address. 404 for an unknown user.",
+  request: { params: z.object({ userId: z.string() }) },
+  responses: { 200: r.ok(adminUserDetailView), 401: r.unauthorized, 403: r.forbidden, 404: r.notFound },
+});
+
+registry.registerPath({
+  method: "post",
+  path: "/api/instance/admin/users/{userId}/suspend",
+  tags: ["instance"],
+  summary: "Suspend a person's account",
+  description: "Needs admin.users.suspend. Signs the person out everywhere (deletes every session), revokes their board API keys and refuses new sign-ins. 409 with details.code self_suspension, super_admin_target (only a Super Admin may suspend a Super Admin), last_super_admin, or already_suspended. Every attempt, refused ones included, writes an admin.user.suspended instance audit event with the reason.",
+  request: { params: z.object({ userId: z.string() }), body: adminSuspendBody },
+  responses: { 200: r.ok(adminUserDetailView), 400: r.badRequest, 401: r.unauthorized, 403: r.forbidden, 404: r.notFound, 409: r.conflict },
+});
+
+registry.registerPath({
+  method: "post",
+  path: "/api/instance/admin/users/{userId}/unsuspend",
+  tags: ["instance"],
+  summary: "Lift a person's suspension",
+  description: "Needs admin.users.suspend. The person can sign in again; revoked sessions and keys stay revoked. 409 not_suspended. Writes an admin.user.unsuspended instance audit event with the reason.",
+  request: { params: z.object({ userId: z.string() }), body: adminSuspendBody },
+  responses: { 200: r.ok(adminUserDetailView), 400: r.badRequest, 401: r.unauthorized, 403: r.forbidden, 404: r.notFound, 409: r.conflict },
+});
+
+registry.registerPath({
+  method: "get",
+  path: "/api/instance/admin/workspaces/{companyId}",
+  tags: ["instance"],
+  summary: "One workspace's operational detail",
+  description: "Needs admin.workspaces.read. Owner, members, credit balance, request counts by phase, agent count, 30-day run counts by status and AI cost, the last 20 ledger entries and payment orders. No content of any kind. 404 for an unknown workspace.",
+  request: { params: z.object({ companyId: z.string() }) },
+  responses: { 200: r.ok(adminWorkspaceDetailView), 401: r.unauthorized, 403: r.forbidden, 404: r.notFound },
+});
+
+registry.registerPath({
+  method: "post",
+  path: "/api/instance/admin/workspaces/{companyId}/suspend",
+  tags: ["instance"],
+  summary: "Suspend a workspace",
+  description: "Needs admin.workspaces.suspend. Pauses the workspace with pauseReason admin through the normal company pause path, which stops running work, and writes the company's company.updated activity. 409 with details.code already_suspended, already_paused (details.pauseReason names the other reason) or workspace_archived. Every attempt writes an admin.workspace.suspended instance audit event with the reason.",
+  request: { params: z.object({ companyId: z.string() }), body: adminSuspendBody },
+  responses: { 200: r.ok(adminWorkspaceDetailView), 400: r.badRequest, 401: r.unauthorized, 403: r.forbidden, 404: r.notFound, 409: r.conflict },
+});
+
+registry.registerPath({
+  method: "post",
+  path: "/api/instance/admin/workspaces/{companyId}/unsuspend",
+  tags: ["instance"],
+  summary: "Lift a workspace suspension",
+  description: "Needs admin.workspaces.suspend. Resumes a workspace an admin suspended, through the normal company resume path. 409 not_admin_suspended when it is not paused with pauseReason admin. Writes an admin.workspace.unsuspended instance audit event with the reason.",
+  request: { params: z.object({ companyId: z.string() }), body: adminSuspendBody },
+  responses: { 200: r.ok(adminWorkspaceDetailView), 400: r.badRequest, 401: r.unauthorized, 403: r.forbidden, 404: r.notFound, 409: r.conflict },
 });
 
 registry.registerPath({

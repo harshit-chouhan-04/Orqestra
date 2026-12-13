@@ -79,6 +79,19 @@ describe("the admin shell", () => {
     expect(container.textContent).toContain("Orqestra admin");
   });
 
+  it("lists Users first under People only for someone who may read users", async () => {
+    mocks.me.mockResolvedValue({ ...financeAdmin, permissions: [...financeAdmin.permissions, "admin.users.read"] });
+    await renderAt("/admin/billing");
+    const links = [...container.querySelectorAll('nav[aria-label="Admin"] a')].map((link) => [link.textContent, link.getAttribute("href")]);
+    expect(links.slice(0, 2)).toEqual([["Users", "/admin/users"], ["Workspaces", "/admin/workspaces"]]);
+
+    act(() => root.unmount());
+    root = createRoot(container);
+    mocks.me.mockResolvedValue(financeAdmin);
+    await renderAt("/admin/billing");
+    expect([...container.querySelectorAll('nav[aria-label="Admin"] a')].map((link) => link.textContent)).not.toContain("Users");
+  });
+
   it("sends /admin to the first page the viewer may open, and keeps old tab links", async () => {
     mocks.me.mockResolvedValue({ ...financeAdmin, permissions: ["admin.console.view", "admin.billing.read"] });
     await renderAt("/admin");

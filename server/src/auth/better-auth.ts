@@ -2,6 +2,7 @@ import type { Request, RequestHandler } from "express";
 import type { IncomingHttpHeaders } from "node:http";
 import { betterAuth, type Auth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
+import { APIError } from "better-auth/api";
 import { toNodeHandler } from "better-auth/node";
 import type { Db } from "@paperclipai/db";
 import {
@@ -14,6 +15,14 @@ import type { Config } from "../config.js";
 import { configuredSocialProviderIds } from "./social-providers.js";
 import { afterSignUpDeps, ensurePersonalWorkspaceAfterSignUp } from "../services/personal-workspace.js";
 import { resolvePaperclipInstanceId } from "../home-paths.js";
+import {
+  ACCOUNT_SUSPENDED_CODE,
+  AccountSuspendedError,
+  assertUserMayStartSession,
+  recordUserSignedIn,
+  recordUserSignedUp,
+  type AuthHookContext,
+} from "../services/user-accounts.js";
 import {
   workspaceLoginHandoffPlugin,
   type WorkspaceHandoffExpectedIdentity,
@@ -63,6 +72,32 @@ export function legacyAccountIssuerForCreate(
   if (typeof account.issuer === "string" && account.issuer.trim()) return account.issuer;
   if (account.providerId === "credential") return "local:credential";
   return socialProviderIds.includes(account.providerId) ? `local:oauth:${account.providerId}` : null;
+}
+
+/**
+ * Better Auth's session hooks for the Admin Console (§4.2, §4.3): a suspended
+ * user gets no new session, and each new user and session writes an instance
+ * audit event. Exported so tests can call them without a full sign-in flow.
+ */
+export function buildAccountSessionHooks(db: Db) {
+  return {
+    beforeSessionCreate: async (session: { userId: string }) => {
+      try {
+        await assertUserMayStartSession(db, session.userId);
+      } catch (err) {
+        if (err instanceof AccountSuspendedError) {
+          throw new APIError("FORBIDDEN", { message: err.message, code: ACCOUNT_SUSPENDED_CODE });
+        }
+        throw err;
+      }
+    },
+    afterSessionCreate: (
+      session: { userId: string; ipAddress?: string | null; userAgent?: string | null },
+      context: unknown,
+    ) => recordUserSignedIn(db, session, context as AuthHookContext | null),
+    afterUserCreate: (user: { id: string }, context: unknown) =>
+      recordUserSignedUp(db, user, context as AuthHookContext | null),
+  };
 }
 
 export function deriveAuthCookiePrefix(instanceId = resolvePaperclipInstanceId()): string {
@@ -295,6 +330,7 @@ export function createBetterAuthInstance(db: Db, config: Config, trustedOrigins:
   });
 
   const socialProviderIds = configuredSocialProviderIds(config.authGoogle ?? null);
+  const accountHooks = buildAccountSessionHooks(db);
 
   const authConfig = {
     baseURL: baseUrl,
@@ -319,8 +355,20 @@ export function createBetterAuthInstance(db: Db, config: Config, trustedOrigins:
         create: {
           // Best effort: the personal workspace is usually ready on first load.
           // It never throws; POST /api/me/workspace/ensure is the guarantee.
-          after: async (user: { id: string; name?: string | null; email?: string | null }) => {
+          after: async (user: { id: string; name?: string | null; email?: string | null }, context: unknown) => {
+            await accountHooks.afterUserCreate(user, context);
             await ensurePersonalWorkspaceAfterSignUp(user, afterSignUpDeps(db));
+          },
+        },
+      },
+      session: {
+        create: {
+          // A suspended account gets no new session, whichever sign-in method it uses.
+          before: async (session: { userId: string }) => {
+            await accountHooks.beforeSessionCreate(session);
+          },
+          after: async (session: { userId: string; ipAddress?: string | null; userAgent?: string | null }, context: unknown) => {
+            await accountHooks.afterSessionCreate(session, context);
           },
         },
       },

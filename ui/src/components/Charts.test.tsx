@@ -38,12 +38,15 @@ describe("chart primitives", () => {
     expect(cells).toEqual(["Mon31", "Tue50"]);
   });
 
-  it("draws one bar per value on a chart token", () => {
+  it("draws one labelled bar per value on a chart token", () => {
     act(() => root.render(<BarChart title="Orders" data={[{ label: "Dec", value: 4 }, { label: "Jan", value: 0 }]} tone={2} />));
-    const bars = container.querySelectorAll("rect");
-    expect(bars).toHaveLength(2);
-    expect(bars[0]!.getAttribute("class")).toBe("fill-chart-2");
-    expect(bars[1]!.getAttribute("height")).toBe("0");
+    const rows = container.querySelectorAll("li");
+    expect(rows).toHaveLength(2);
+    expect(rows[0]!.textContent).toBe("Dec4");
+    const bars = container.querySelectorAll<HTMLElement>("[data-bar]");
+    expect(bars[0]!.className).toContain("bg-chart-2");
+    expect(bars[0]!.style.width).toBe("100%");
+    expect(bars[1]!.style.width).toBe("0%");
   });
 
   it("reads a sparkline as a one-line summary", () => {

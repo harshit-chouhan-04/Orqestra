@@ -2921,7 +2921,9 @@ export function accessRoutes(
     }
 
     res.json({
-      user: accessSnapshot.user,
+      user: accessSnapshot.user
+        ? { id: accessSnapshot.user.id, name: accessSnapshot.user.name, email: accessSnapshot.user.email }
+        : null,
       userId: req.actor.userId,
       isInstanceAdmin,
       companyIds,
