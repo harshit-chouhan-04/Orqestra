@@ -1770,6 +1770,17 @@ const INSTANCE_ADMIN_OPERATIONS = new Set([
   "GET /api/instance/admin/workspaces/{companyId}",
   "POST /api/instance/admin/workspaces/{companyId}/suspend",
   "POST /api/instance/admin/workspaces/{companyId}/unsuspend",
+  // The Admin Console's work pages (assertInstancePermission in routes/instance-admin-work.ts).
+  "GET /api/instance/admin/requests/summary",
+  "GET /api/instance/admin/requests",
+  "GET /api/instance/admin/requests/{id}",
+  "GET /api/instance/admin/agents/summary",
+  "GET /api/instance/admin/agents",
+  "GET /api/instance/admin/runs/summary",
+  "GET /api/instance/admin/runs",
+  "GET /api/instance/admin/runs/{id}",
+  "POST /api/instance/admin/runs/{id}/cancel",
+  "POST /api/instance/admin/runs/{id}/retry",
   // Instance-wide model price catalog (assertInstanceAdmin in routes/instance-model-prices.ts).
   "GET /api/instance/model-prices/openrouter",
   "POST /api/instance/model-prices/openrouter/refresh",
@@ -8578,6 +8589,183 @@ registry.registerPath({
   description: "Needs admin.workspaces.suspend. Resumes a workspace an admin suspended, through the normal company resume path. 409 not_admin_suspended when it is not paused with pauseReason admin. Writes an admin.workspace.unsuspended instance audit event with the reason.",
   request: { params: z.object({ companyId: z.string() }), body: adminSuspendBody },
   responses: { 200: r.ok(adminWorkspaceDetailView), 400: r.badRequest, 401: r.unauthorized, 403: r.forbidden, 404: r.notFound, 409: r.conflict },
+});
+
+const adminCountsView = z.record(z.string(), z.number().int());
+const adminWorkDateQuery = z.string().optional();
+const adminRequestRowView = z.object({
+  id: z.string(), title: z.string(), phase: z.string(), companyId: z.string(), companyName: z.string(), issuePrefix: z.string(),
+  createdBy: z.object({ userId: z.string(), name: z.string().nullable() }).strict().nullable(),
+  createdAt: z.string(), phaseEnteredAt: z.string(), planningBudgetCents: z.number().int(),
+  executionBudgetCapCents: z.number().int().nullable(), costCents: z.number().int(), stopCode: z.string().nullable(),
+}).strict();
+const adminRequestDetailView = adminRequestRowView.extend({
+  projectId: z.string(), rootIssueId: z.string(), currentStep: z.string().nullable(), stepAttempts: z.number().int(),
+  approvedAt: z.string().nullable(), launchedAt: z.string().nullable(), completedAt: z.string().nullable(), cancelledAt: z.string().nullable(),
+  nodesByStatus: adminCountsView, runsByStatus: adminCountsView,
+  timeline: z.array(z.object({ kind: z.string(), label: z.string(), at: z.string() }).strict()),
+}).strict();
+const adminAgentRowView = z.object({
+  id: z.string(), name: z.string(), role: z.string(), title: z.string().nullable(), status: z.string(), lifecycleState: z.string(),
+  adapterType: z.string(), model: z.string().nullable(), companyId: z.string(), companyName: z.string(), issuePrefix: z.string(),
+  budgetMonthlyCents: z.number().int(), lastHeartbeatAt: z.string().nullable(), createdAt: z.string(),
+  runs30d: z.number().int(), failedRuns30d: z.number().int(), costCents30d: z.number().int(),
+}).strict();
+const adminRunRowView = z.object({
+  id: z.string(), status: z.string(), agentId: z.string(), agentName: z.string(), companyId: z.string(), companyName: z.string(),
+  issuePrefix: z.string(), issueId: z.string().nullable(), invocationSource: z.string(), triggerDetail: z.string().nullable(),
+  errorCode: z.string().nullable(), createdAt: z.string(), startedAt: z.string().nullable(), finishedAt: z.string().nullable(),
+  durationMs: z.number().int().nullable(), costCents: z.number().int(), inputTokens: z.number().int(), outputTokens: z.number().int(),
+}).strict();
+const adminRunDetailView = adminRunRowView.extend({
+  runtimeMode: z.string(), error: z.string().nullable(), exitCode: z.number().int().nullable(), retryOfRunId: z.string().nullable(),
+  cancelledBy: z.object({ type: z.string(), userId: z.string().nullable() }).strict().nullable(),
+  costs: z.array(z.object({
+    provider: z.string(), model: z.string(), inputTokens: z.number().int(), outputTokens: z.number().int(), costCents: z.number().int(),
+  }).strict()),
+  events: z.array(z.object({
+    seq: z.number().int(), eventType: z.string(), toolName: z.string().nullable(), level: z.string().nullable(), createdAt: z.string(),
+  }).strict()),
+  canCancel: z.boolean(), canRetry: z.boolean(), retryBlockedReason: z.string().nullable(),
+}).strict();
+const adminRunControlBody = jsonBody(z.object({ reason: z.string().min(3).max(500) }).strict());
+
+registry.registerPath({
+  method: "get",
+  path: "/api/instance/admin/requests/summary",
+  tags: ["instance"],
+  summary: "Counts of requests on the instance",
+  description: "Needs admin.runs.read. Request counts by phase (all time) and the requests created, completed and failed in the last 30 days.",
+  responses: {
+    200: r.ok(z.object({
+      byPhase: adminCountsView, created30d: z.number().int(), completed30d: z.number().int(), failed30d: z.number().int(),
+    }).strict()),
+    401: r.unauthorized, 403: r.forbidden,
+  },
+});
+
+registry.registerPath({
+  method: "get",
+  path: "/api/instance/admin/requests",
+  tags: ["instance"],
+  summary: "Requests across every workspace",
+  description: "Needs admin.runs.read. Newest first, keyset paginated: pass nextCursor back as cursor. query matches the title, case-insensitively; phase, companyId and from/to (created time) filter. costCents is the AI cost recorded against the request's project. Never the prompt.",
+  request: {
+    query: z.object({
+      query: z.string().optional(), phase: z.string().optional(), companyId: z.string().optional(),
+      from: adminWorkDateQuery, to: adminWorkDateQuery, cursor: z.string().optional(), limit: z.number().int().min(1).max(200).optional(),
+    }),
+  },
+  responses: {
+    200: r.ok(z.object({ items: z.array(adminRequestRowView), nextCursor: z.string().nullable() }).strict()),
+    400: r.badRequest, 401: r.unauthorized, 403: r.forbidden,
+  },
+});
+
+registry.registerPath({
+  method: "get",
+  path: "/api/instance/admin/requests/{id}",
+  tags: ["instance"],
+  summary: "One request's lifecycle detail",
+  description: "Needs admin.runs.read. Lifecycle timestamps, plan nodes by task status (retired and pending included), run counts by status for the request's project, and a timeline of phases, proposals, nodes and approvals with labels and times only. Never the prompt, plan or documents. 404 for an unknown request.",
+  request: { params: z.object({ id: z.string() }) },
+  responses: { 200: r.ok(adminRequestDetailView), 401: r.unauthorized, 403: r.forbidden, 404: r.notFound },
+});
+
+registry.registerPath({
+  method: "get",
+  path: "/api/instance/admin/agents/summary",
+  tags: ["instance"],
+  summary: "Counts of agents on the instance",
+  description: "Needs admin.runs.read. Agent counts by status, and counts of agents that are not terminated by model id (unset when the adapter config names no model).",
+  responses: {
+    200: r.ok(z.object({ byStatus: adminCountsView, byModel: adminCountsView }).strict()),
+    401: r.unauthorized, 403: r.forbidden,
+  },
+});
+
+registry.registerPath({
+  method: "get",
+  path: "/api/instance/admin/agents",
+  tags: ["instance"],
+  summary: "The AI workforce across every workspace",
+  description: "Needs admin.runs.read. Newest first, keyset paginated. query matches name or title; status and companyId filter. Run and cost counts cover the last 30 days. model is read from the adapter config; the adapter config, runtime config and secrets are never returned.",
+  request: {
+    query: z.object({
+      query: z.string().optional(), status: z.string().optional(), companyId: z.string().optional(),
+      cursor: z.string().optional(), limit: z.number().int().min(1).max(200).optional(),
+    }),
+  },
+  responses: {
+    200: r.ok(z.object({ items: z.array(adminAgentRowView), nextCursor: z.string().nullable() }).strict()),
+    400: r.badRequest, 401: r.unauthorized, 403: r.forbidden,
+  },
+});
+
+registry.registerPath({
+  method: "get",
+  path: "/api/instance/admin/runs/summary",
+  tags: ["instance"],
+  summary: "Run counts on the instance",
+  description: "Needs admin.runs.read. Queued and running runs now; succeeded, failed (timed out included) and cancelled runs that finished in the last 24 hours, and their median duration.",
+  responses: {
+    200: r.ok(z.object({
+      queued: z.number().int(), running: z.number().int(), succeeded24h: z.number().int(), failed24h: z.number().int(),
+      cancelled24h: z.number().int(), medianDurationMs24h: z.number().int().nullable(),
+    }).strict()),
+    401: r.unauthorized, 403: r.forbidden,
+  },
+});
+
+registry.registerPath({
+  method: "get",
+  path: "/api/instance/admin/runs",
+  tags: ["instance"],
+  summary: "Runs across every workspace",
+  description: "Needs admin.runs.read. Newest first, keyset paginated. status, companyId, agentId and from/to (created time) filter; without from, the last 30 days. Cost and tokens are summed from the run's cost events. Never logs or output.",
+  request: {
+    query: z.object({
+      status: z.string().optional(), companyId: z.string().optional(), agentId: z.string().optional(),
+      from: adminWorkDateQuery, to: adminWorkDateQuery, cursor: z.string().optional(), limit: z.number().int().min(1).max(200).optional(),
+    }),
+  },
+  responses: {
+    200: r.ok(z.object({ items: z.array(adminRunRowView), nextCursor: z.string().nullable() }).strict()),
+    400: r.badRequest, 401: r.unauthorized, 403: r.forbidden,
+  },
+});
+
+registry.registerPath({
+  method: "get",
+  path: "/api/instance/admin/runs/{id}",
+  tags: ["instance"],
+  summary: "One run's operational detail",
+  description: "Needs admin.runs.read. Status, timing, cost lines by provider and model, up to 500 events (type, tool name, level and time only), and the error after secret redaction, cut to 500 characters. canRetry and retryBlockedReason follow the retry route's rules. Never stdout/stderr, logs, prompts, result content or event payloads. 404 for an unknown run.",
+  request: { params: z.object({ id: z.string() }) },
+  responses: { 200: r.ok(adminRunDetailView), 401: r.unauthorized, 403: r.forbidden, 404: r.notFound },
+});
+
+registry.registerPath({
+  method: "post",
+  path: "/api/instance/admin/runs/{id}/cancel",
+  tags: ["instance"],
+  summary: "Cancel a run",
+  description: "Needs admin.runs.control. The board's Stop for a queued, running or scheduled-retry run: writes the company's heartbeat.cancelled activity and returns a stopped waiting task to todo. 409 run_not_active when the run has stopped. Every attempt writes an admin.run.cancel instance audit event with the reason.",
+  request: { params: z.object({ id: z.string() }), body: adminRunControlBody },
+  responses: { 200: r.ok(adminRunDetailView), 400: r.badRequest, 401: r.unauthorized, 403: r.forbidden, 404: r.notFound, 409: r.conflict },
+});
+
+registry.registerPath({
+  method: "post",
+  path: "/api/instance/admin/runs/{id}/retry",
+  tags: ["instance"],
+  summary: "Retry a failed run",
+  description: "Needs admin.runs.control. The board's exact failed-run retry, for non-chat runs; the new run stays billed to the failed run's responsible person. 202 with runId, or runId null and skipped when the wakeup was skipped. 409 with details.code run_active, run_not_retryable (only failed runs), chat_run, task_reassigned, task_missing, agent_missing, invalid_org_chain or native_provider_model_still_unavailable. Every attempt writes an admin.run.retry instance audit event with the reason.",
+  request: { params: z.object({ id: z.string() }), body: adminRunControlBody },
+  responses: {
+    202: r.ok(z.object({ runId: z.string().nullable(), skipped: z.string().optional() }).strict()),
+    400: r.badRequest, 401: r.unauthorized, 403: r.forbidden, 404: r.notFound, 409: r.conflict,
+  },
 });
 
 registry.registerPath({

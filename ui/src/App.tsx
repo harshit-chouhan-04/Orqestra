@@ -34,7 +34,12 @@ import { AdminIndexRedirect, AdminShell, RequireAdminPermission } from "./compon
 import { AdminAuditPage } from "./pages/admin/AdminAudit";
 import { AdminBillingPage } from "./pages/admin/AdminBilling";
 import { AdminFlagsPage, AdminSettingsPage } from "./pages/admin/AdminPlatform";
+import { AdminAgentsPage } from "./pages/admin/AdminAgents";
+import { AdminRequestDetailPage } from "./pages/admin/AdminRequestDetail";
+import { AdminRequestsPage } from "./pages/admin/AdminRequests";
 import { AdminRolesPage } from "./pages/admin/AdminRoles";
+import { AdminRunDetailPage } from "./pages/admin/AdminRunDetail";
+import { AdminRunsPage } from "./pages/admin/AdminRuns";
 import { AdminUserDetailPage } from "./pages/admin/AdminUserDetail";
 import { AdminUsersPage } from "./pages/admin/AdminUsers";
 import { AdminWorkspaceDetailPage } from "./pages/admin/AdminWorkspaceDetail";
@@ -839,6 +844,11 @@ export function App() {
             <Route path="workspaces" element={<RequireAdminPermission permission="admin.workspaces.read"><AdminWorkspacesPage /></RequireAdminPermission>} />
             <Route path="workspaces/:companyId" element={<RequireAdminPermission permission="admin.workspaces.read"><AdminWorkspaceDetailPage /></RequireAdminPermission>} />
             <Route path="roles" element={<RequireAdminPermission permission="admin.roles.read"><AdminRolesPage /></RequireAdminPermission>} />
+            <Route path="requests" element={<RequireAdminPermission permission="admin.runs.read"><AdminRequestsPage /></RequireAdminPermission>} />
+            <Route path="requests/:requestId" element={<RequireAdminPermission permission="admin.runs.read"><AdminRequestDetailPage /></RequireAdminPermission>} />
+            <Route path="agents" element={<RequireAdminPermission permission="admin.runs.read"><AdminAgentsPage /></RequireAdminPermission>} />
+            <Route path="runs" element={<RequireAdminPermission permission="admin.runs.read"><AdminRunsPage /></RequireAdminPermission>} />
+            <Route path="runs/:runId" element={<RequireAdminPermission permission="admin.runs.read"><AdminRunDetailPage /></RequireAdminPermission>} />
             <Route path="billing" element={<RequireAdminPermission permission="admin.billing.read"><AdminBillingPage /></RequireAdminPermission>} />
             <Route path="settings" element={<RequireAdminPermission permission="admin.settings.manage"><AdminSettingsPage /></RequireAdminPermission>} />
             <Route path="flags" element={<RequireAdminPermission permission="admin.flags.manage"><AdminFlagsPage /></RequireAdminPermission>} />

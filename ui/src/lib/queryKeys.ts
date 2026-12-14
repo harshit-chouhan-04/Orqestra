@@ -752,6 +752,16 @@ export const queryKeys = {
     users: (filters: Record<string, string | undefined>) => ["instance", "admin", "users", filters] as const,
     user: (userId: string) => ["instance", "admin", "user", userId] as const,
     workspace: (companyId: string) => ["instance", "admin", "workspace", companyId] as const,
+    requestSummary: ["instance", "admin", "request-summary"] as const,
+    requests: (filters: Record<string, string | undefined>) => ["instance", "admin", "requests", filters] as const,
+    request: (requestId: string) => ["instance", "admin", "request", requestId] as const,
+    agentSummary: ["instance", "admin", "agent-summary"] as const,
+    agents: (filters: Record<string, string | undefined>) => ["instance", "admin", "agents", filters] as const,
+    runSummary: ["instance", "admin", "run-summary"] as const,
+    /** Prefix of every run list query. */
+    runsAll: ["instance", "admin", "runs"] as const,
+    runs: (filters: Record<string, string | undefined>) => ["instance", "admin", "runs", filters] as const,
+    run: (runId: string) => ["instance", "admin", "run", runId] as const,
   },
   stagingCommit: ["staging-commit"] as const,
   cloud: {
