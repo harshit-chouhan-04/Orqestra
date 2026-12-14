@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { LogOut, Plus, Search, X } from "lucide-react";
+import { LifeBuoy, LogOut, Plus, Search, X } from "lucide-react";
 import { Link, NavLink } from "react-router-dom";
 import { Skeleton } from "@paperclipai/ui-kit/skeleton";
 import { missionsApi } from "../api/missions";
@@ -12,6 +12,7 @@ import { cn } from "../lib/utils";
 import { useCredits } from "./CreditBalance";
 import { ORQESTRA_NAV, Wordmark, useSignOut } from "./OrqestraFrame";
 import { QueryErrorState, useQueryView } from "./QueryView";
+import { ReportProblem } from "./ReportProblem";
 import { WorkspaceSwitcher } from "./WorkspaceSwitcher";
 
 /** How many of the newest requests the sidebar lists. */
@@ -177,6 +178,9 @@ export function AppSidebar({ open, onClose }: { open: boolean; onClose: () => vo
               <item.icon className="size-4.5" strokeWidth={1.7} aria-hidden="true" />{item.label}
             </NavLink>
           ))}
+          <ReportProblem onOpen={onClose} className={cn(ROW, "min-h-9.5 text-left text-orq-ink-soft hover:bg-orq-stone")}>
+            <LifeBuoy className="size-4.5" strokeWidth={1.7} aria-hidden="true" />Report a problem
+          </ReportProblem>
         </nav>
         <div className="px-3 pb-1"><WorkspaceSwitcher /></div>
         <Me />

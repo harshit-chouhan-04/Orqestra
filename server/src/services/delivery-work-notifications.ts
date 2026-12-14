@@ -73,6 +73,7 @@ export const DELIVERY_QUEUES = {
   attentionRetention: "attention-retention",
   approvalRetention: "approval-retention",
   instanceAuditRetention: "instance-audit-retention",
+  problemReportRetention: "problem-report-retention",
   joinRequestRetention: "join-request-retention",
   decisionTargets: "decision-targets",
   decisionEffectRecovery: "decision-effect-recovery",

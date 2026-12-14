@@ -1,4 +1,4 @@
-import { Router } from "express";
+import { Router, type Request } from "express";
 import type { Db } from "@paperclipai/db";
 import {
   adminApiKeyListQuerySchema,
@@ -30,11 +30,16 @@ export function instanceAdminOverviewRoutes(db: Db, opts: AdminHealthOptions = {
   const integrations = adminIntegrationsService(db);
   const safety = adminSafetyService(db);
 
+  const attentionViewer = (req: Request) => ({
+    canReadBilling: hasInstancePermission(req, "admin.billing.read"),
+    canReadSupport: hasInstancePermission(req, "admin.support.read"),
+  });
+
   router.get("/instance/admin/overview", async (req, res) => {
     requirePermission(req, "admin.analytics.read");
     const query = parseQuery(adminOverviewQuerySchema, req, "overview");
     res.set("Cache-Control", "no-store");
-    res.json(await guarded(() => overview.overview(query, { canReadBilling: hasInstancePermission(req, "admin.billing.read") })));
+    res.json(await guarded(() => overview.overview(query, attentionViewer(req))));
   });
 
   /* ---------------- Health ---------------- */
@@ -86,7 +91,7 @@ export function instanceAdminOverviewRoutes(db: Db, opts: AdminHealthOptions = {
   router.get("/instance/admin/safety/summary", async (req, res) => {
     requirePermission(req, "admin.runs.read");
     res.set("Cache-Control", "no-store");
-    res.json(await safety.summary({ canReadBilling: hasInstancePermission(req, "admin.billing.read") }));
+    res.json(await safety.summary(attentionViewer(req)));
   });
 
   router.get("/instance/admin/safety/approvals", async (req, res) => {

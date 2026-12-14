@@ -7,6 +7,7 @@ import { adminMoneyService, previousRange, resolveMoneyRange } from "./admin-mon
 import { adminPeopleService } from "./admin-people.js";
 import { adminSafetyService } from "./admin-safety.js";
 import { readRunGauges } from "./instance-health-samples.js";
+import { countNewProblemReports } from "./problem-reports.js";
 
 /**
  * The Admin Console's overview (doc/plans/2026-12-13-orqestra-admin-console.md
@@ -102,11 +103,11 @@ export function adminOverviewService(db: Db) {
     return [...byDay.values()];
   }
 
-  async function overview(query: AdminOverviewQuery, viewer: { canReadBilling: boolean }, now = new Date()): Promise<AdminOverview> {
+  async function overview(query: AdminOverviewQuery, viewer: { canReadBilling: boolean; canReadSupport: boolean }, now = new Date()): Promise<AdminOverview> {
     const range = resolveMoneyRange(query, now);
     const previous = previousRange(range);
     const [
-      current, before, perDay, accounts, [workspaces], runs, pending, incidents, connections, failedDeliveries, billing,
+      current, before, perDay, accounts, [workspaces], runs, pending, incidents, connections, failedDeliveries, newProblemReports, billing,
     ] = await Promise.all([
       figures(range),
       figures(previous),
@@ -118,6 +119,7 @@ export function adminOverviewService(db: Db) {
       safety.openBudgetIncidents(),
       integrations.connectionCounts(),
       integrations.failedDeliveries7d(now),
+      viewer.canReadSupport ? countNewProblemReports(db) : null,
       // Not read at all for a viewer without admin.billing.read.
       viewer.canReadBilling
         ? Promise.all([money.moneyTotals(range), money.moneyTotals(previous), money.flaggedEventCount()])
@@ -145,6 +147,7 @@ export function adminOverviewService(db: Db) {
         connectionsNeedingAttention: connections.needingAttention,
         failedDeliveries7d: failedDeliveries,
         flaggedPaymentEvents: billing ? billing[2] : null,
+        newProblemReports,
       },
       days: perDay,
     };

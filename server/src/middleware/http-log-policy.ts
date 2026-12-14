@@ -48,6 +48,7 @@ export type SecretSensitiveRouteFamily =
   | "muse"
   | "mcp_files"
   | "agent_commentary"
+  | "problem_report"
   | "agent_observability"
   | "mcp_runner"
   | "agent_avatar"
@@ -67,12 +68,14 @@ const SECRET_SENSITIVE_HTTP_PATHS: ReadonlyArray<readonly [SecretSensitiveRouteF
 ];
 const SECRET_SENSITIVE_HTTP_METHODS = new Set(["POST", "PUT", "PATCH"]);
 
-/** Free-form agent feedback must never be copied into HTTP diagnostics. */
-export function isPrivateAgentCommentaryHttpRequest(url: string | undefined): boolean {
+const PROBLEM_REPORT_HTTP_PATH = /^\/api\/(?:companies\/[^/]+|instance\/admin)\/problem-reports(?:\/|$)/i;
+
+/** Free-form feedback from agents and problem reports from people must never be copied into HTTP diagnostics. */
+export function isPrivateFeedbackHttpRequest(url: string | undefined): boolean {
   if (!url) return false;
   // Express routes are case-insensitive and also accept absolute-form URLs.
   const pathname = normalizePath(url).replace(/^https?:\/\/[^/]*/i, "");
-  return /^\/api\/companies\/[^/]+\/agent-commentary(?:\/|$)/i.test(pathname);
+  return /^\/api\/companies\/[^/]+\/agent-commentary(?:\/|$)/i.test(pathname) || PROBLEM_REPORT_HTTP_PATH.test(pathname);
 }
 
 const TOOL_CALL_HTTP_PATHS = [
@@ -176,7 +179,8 @@ export function secretSensitiveRouteFamily(
   if (isPrivateMuseHttpRequest(url)) return "muse";
   if (isPrivateDotPrincipalHttpRequest(url)) return "mcp_runner";
   if (url && normalizePath(url).startsWith("/mcp/files/")) return "mcp_files";
-  if (isPrivateAgentCommentaryHttpRequest(url)) return "agent_commentary";
+  if (url && PROBLEM_REPORT_HTTP_PATH.test(normalizePath(url).replace(/^https?:\/\/[^/]*/i, ""))) return "problem_report";
+  if (isPrivateFeedbackHttpRequest(url)) return "agent_commentary";
   // Custom OTLP header values are arbitrary credentials, including on rejected
   // methods or malformed subpaths. Named-field redaction cannot identify them.
   if (isPrivateAgentObservabilityHttpRequest(url)) return "agent_observability";

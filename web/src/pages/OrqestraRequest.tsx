@@ -37,6 +37,7 @@ import { InteractionResolver } from "../components/InteractionResolver";
 import { PageSkeleton } from "../components/PageSkeleton";
 import { QueryErrorState, useQueryView } from "../components/QueryView";
 import { OrqestraFrame, useOpenSidebar } from "../components/OrqestraFrame";
+import { ReportProblem } from "../components/ReportProblem";
 import { RequestStatusMark, StatusMark } from "../components/StatusPill";
 import { BriefSummary, PlanReview } from "../components/PlanReview";
 import { extraText, StartWorkDialog } from "../components/StartWorkDialog";
@@ -681,7 +682,7 @@ function Conversation({ mission }: { mission: MissionView }) {
         <div className="shrink-0 px-2.5 pb-2 sm:px-6 sm:pb-3">
           <div className="mx-auto w-full max-w-3xl">
             {mission.canRequestChanges ? <ChangeComposer mission={mission} /> : <ComposerNote mission={mission} />}
-            <p className="mt-2 text-center text-xs text-orq-ink-muted">Your specialists are AI. They can make mistakes, so check anything important.</p>
+            <p className="mt-2 text-center text-xs text-orq-ink-muted">Your specialists are AI. They can make mistakes, so check anything important. <ReportProblem className="orq-focus rounded underline hover:text-orq-ink">Something wrong? Tell us</ReportProblem></p>
           </div>
         </div>
       </section>

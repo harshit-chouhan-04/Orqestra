@@ -29,7 +29,7 @@ function overview(overrides: Record<string, unknown> = {}) {
     figures: figures(), previousFigures: figures({ newUsers: 4, runsSucceeded: 0, runsFailed: 0 }),
     now: { users: 120, workspaces: 40, activeUsers1d: 11, activeUsers7d: 22, activeUsers30d: 33, activityTrackedSince: "2026-12-01T00:00:00Z", runsRunning: 2, runsQueued: 5 },
     money,
-    attention: { pendingApprovals: 1, openBudgetIncidents: 0, connectionsNeedingAttention: 2, failedDeliveries7d: 3, flaggedPaymentEvents: 4 },
+    attention: { pendingApprovals: 1, openBudgetIncidents: 0, connectionsNeedingAttention: 2, failedDeliveries7d: 3, flaggedPaymentEvents: 4, newProblemReports: 1 },
     days: [
       { date: "2026-12-11", newUsers: 2, requestsCreated: 4, runsSucceeded: 8, runsFailed: 3, aiCostCents: 400 },
       { date: "2026-12-12", newUsers: 4, requestsCreated: 1, runsSucceeded: 5, runsFailed: 0, aiCostCents: 834 },
@@ -38,7 +38,7 @@ function overview(overrides: Record<string, unknown> = {}) {
   };
 }
 
-const ALL = ["admin.analytics.read", "admin.runs.read", "admin.settings.read", "admin.billing.read"];
+const ALL = ["admin.analytics.read", "admin.runs.read", "admin.settings.read", "admin.billing.read", "admin.support.read"];
 const attention = () => page.container.querySelector('section[aria-labelledby="section-needs-attention"]')!;
 
 beforeEach(() => {
@@ -70,19 +70,20 @@ describe("the admin overview", () => {
       "2 app connections need attention",
       "3 deliveries from apps or plugins failed in the last 7 days",
       "4 payment events need a look",
+      "1 new problem report hasn't been looked at",
     ]);
     expect([...attention().querySelectorAll("a")].map((link) => link.getAttribute("href"))).toEqual(["/admin/safety"]);
 
     mocks.permissions = ALL;
     await page.render(<AdminOverviewPage />);
     expect([...attention().querySelectorAll("a")].map((link) => link.getAttribute("href"))).toEqual([
-      "/admin/safety", "/admin/integrations?attention=true", "/admin/integrations?section=deliveries", "/admin/billing",
+      "/admin/safety", "/admin/integrations?attention=true", "/admin/integrations?section=deliveries", "/admin/billing", "/admin/problem-reports?status=new",
     ]);
   });
 
   it("says calmly when nothing needs attention", async () => {
     page.serve({ overview: () => Response.json(overview({
-      attention: { pendingApprovals: 0, openBudgetIncidents: 0, connectionsNeedingAttention: 0, failedDeliveries7d: 0, flaggedPaymentEvents: 0 },
+      attention: { pendingApprovals: 0, openBudgetIncidents: 0, connectionsNeedingAttention: 0, failedDeliveries7d: 0, flaggedPaymentEvents: 0, newProblemReports: 0 },
     })) });
     await page.render(<AdminOverviewPage />);
     expect(attention().textContent).toContain("Nothing needs attention right now.");
@@ -95,11 +96,12 @@ describe("the admin overview", () => {
     expect(page.card("Net in USD")).toContain("$40");
     expect(page.container.textContent).not.toMatch(/margin|profit/i);
 
-    page.serve({ overview: () => Response.json(overview({ money: null, attention: { ...overview().attention, flaggedPaymentEvents: null } })) });
+    page.serve({ overview: () => Response.json(overview({ money: null, attention: { ...overview().attention, flaggedPaymentEvents: null, newProblemReports: null } })) });
     await page.render(<AdminOverviewPage />);
     expect(page.container.textContent).not.toContain("Money in this range");
     expect(page.container.textContent).not.toContain("₹");
     expect(attention().textContent).not.toContain("need a look");
+    expect(attention().textContent).not.toContain("problem report");
     expect(attention().textContent).toContain("your role doesn't include billing");
   });
 

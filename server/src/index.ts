@@ -31,6 +31,7 @@ import { approvalQueueSeedingService, registerApprovalQueueSeedingWork } from ".
 import { joinRequestRetentionService, registerJoinRequestRetentionWork } from "./services/join-request-retention.js";
 import { approvalRetentionService, registerApprovalRetentionWork } from "./services/approval-retention.js";
 import { instanceAuditService, registerInstanceAuditRetentionWork } from "./services/instance-audit.js";
+import { problemReportsService, registerProblemReportRetentionWork } from "./services/problem-reports.js";
 import { registerDecisionTargetWork } from "./services/decision-target-work.js";
 import { registerDecisionEffectRecoveryWork } from "./services/decision-effect-recovery-work.js";
 import { registerDecisionExpiryWork } from "./services/decision-expiry-work.js";
@@ -2078,6 +2079,8 @@ async function startServerWithDatabaseTeardown(
       await step("approval_retention", () => registerApprovalRetentionWork(deliveryWork, approvalRetentionService(db as any),
         () => !isIdleTaskDrainActive() && !isWarmStandby() && !heartbeatSchedulerStopped).ready);
       await step("instance_audit_retention", () => registerInstanceAuditRetentionWork(deliveryWork, instanceAuditService(db as any),
+        () => !isIdleTaskDrainActive() && !isWarmStandby() && !heartbeatSchedulerStopped).ready);
+      await step("problem_report_retention", () => registerProblemReportRetentionWork(deliveryWork, problemReportsService(db as any),
         () => !isIdleTaskDrainActive() && !isWarmStandby() && !heartbeatSchedulerStopped).ready);
       await step("join_request_retention", () => registerJoinRequestRetentionWork(deliveryWork, joinRequestRetentionService(db as any),
         () => !isIdleTaskDrainActive() && !isWarmStandby() && !heartbeatSchedulerStopped).ready);

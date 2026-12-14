@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { AlertTriangle, Ban, Banknote, ClipboardCheck, XCircle } from "lucide-react";
+import { AlertTriangle, Ban, Banknote, ClipboardCheck, LifeBuoy, XCircle } from "lucide-react";
 import { ADMIN_RUN_STATUS_UNSUCCESSFUL, APPROVAL_STATUSES, type AdminApprovalRow, type AdminBudgetIncidentRow, type AdminSafetySummary } from "@paperclipai/shared";
 import { instanceAdminApi, type AdminApprovalFilters, type AdminBudgetIncidentFilters } from "@/api/instanceAdmin";
 import { DataTable, type DataTableColumn } from "@/components/DataTable";
@@ -29,7 +29,7 @@ import { pickListed, SummaryError, usePagedTable, useUrlFilters, WORK_PAGE_SIZE 
 
 function SafetySummaryCards({ data, canUsers, canBilling }: { data: AdminSafetySummary; canUsers: boolean; canBilling: boolean }) {
   return (
-    <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
+    <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
       <MetricCard appearance="card" icon={ClipboardCheck} value={formatNumber(data.pendingApprovals)} label="Approvals waiting"
         description={data.oldestPendingApprovalAt ? `Oldest asked ${relativeTime(data.oldestPendingApprovalAt)}` : "None waiting"} />
       <MetricCard appearance="card" icon={AlertTriangle} value={formatNumber(data.openBudgetIncidents)} label="Open budget alerts"
@@ -41,6 +41,10 @@ function SafetySummaryCards({ data, canUsers, canBilling }: { data: AdminSafetyS
       {data.flaggedPaymentEvents !== null ? (
         <MetricCard appearance="card" icon={Banknote} value={formatNumber(data.flaggedPaymentEvents)} label="Payment events to check"
           to={canBilling ? "/admin/billing" : undefined} />
+      ) : null}
+      {/* The server sends this count only to someone who can open the reports. */}
+      {data.newProblemReports !== null ? (
+        <MetricCard appearance="card" icon={LifeBuoy} value={formatNumber(data.newProblemReports)} label="New problem reports" to="/admin/problem-reports?status=new" />
       ) : null}
     </div>
   );

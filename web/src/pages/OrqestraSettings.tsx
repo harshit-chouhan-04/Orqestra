@@ -1,9 +1,10 @@
 import { CreditsPanel } from "@/components/CreditBalance";
 import { TeamMembersPanel } from "@/components/TeamPanels";
 import { ModelKeyPanel } from "@/components/ModelKeyPanel";
+import { MyReports } from "@/components/ReportProblem";
 import { AppLogo, useApps } from "@/components/ConnectApp";
-import { Link } from "react-router-dom";
-import { useEffect, useId, useState, type ReactNode } from "react";
+import { Link, useLocation } from "react-router-dom";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Moon, Sun } from "lucide-react";
 import type { MissionSettingsOverride, MissionSettingsView } from "@paperclipai/shared";
@@ -253,8 +254,15 @@ function Account() {
 
 /** A settings section: a serif heading under an ink rule, a line on what it is for, then its controls. */
 function Block({ id, title, lead, children }: { id: string; title: string; lead?: string; children: ReactNode }) {
+  const ref = useRef<HTMLElement>(null);
+  // A link from inside the app, such as /settings#reports, doesn't scroll by itself.
+  const { hash, key } = useLocation();
+  useEffect(() => {
+    if (hash === `#${id}`) ref.current?.scrollIntoView?.({ block: "start" });
+  }, [hash, id, key]);
   return (
     <section
+      ref={ref}
       id={id}
       aria-labelledby={`orq-settings-${id}`}
       className="scroll-mt-8 space-y-5 border-t border-orq-ink py-10 first:border-t-0 first:pt-3"
@@ -281,6 +289,7 @@ export function OrqestraSettings() {
     ...(canManageKey ? [{ id: "model-key", label: "Model key", lead: "Use your own key for the models your team uses.", body: <ModelKeyPanel companyId={selectedCompanyId} /> }] : []),
     { id: "apps", label: "Apps", body: <AppsSummary /> },
     { id: "appearance", label: "Appearance", body: <Appearance /> },
+    { id: "reports", label: "Your reports", lead: "Problems you reported from this workspace, and our answers.", body: <MyReports /> },
   ] : [];
   return (
     <OrqestraFrame title="Settings">
