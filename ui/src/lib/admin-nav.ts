@@ -1,5 +1,5 @@
 import type { InstancePermission } from "@paperclipai/shared";
-import { BarChart3, Bot, Building2, Cpu, CreditCard, Flag, Inbox, PlayCircle, ScrollText, Settings, ShieldCheck, Users, type LucideIcon } from "lucide-react";
+import { Activity, BarChart3, Bot, Building2, Cpu, CreditCard, FileDown, Flag, Inbox, LayoutDashboard, PlayCircle, Plug, ScrollText, Settings, ShieldAlert, ShieldCheck, Users, type LucideIcon } from "lucide-react";
 
 export interface AdminNavItem {
   to: string;
@@ -19,6 +19,10 @@ export interface AdminNavGroup {
  * phases add their own items here (doc/plans/2026-12-13-orqestra-admin-console.md §5).
  */
 export const ADMIN_NAV: readonly AdminNavGroup[] = [
+  {
+    label: "Overview",
+    items: [{ to: "/admin/overview", label: "Overview", icon: LayoutDashboard, permission: "admin.analytics.read" }],
+  },
   {
     label: "People",
     items: [
@@ -45,6 +49,8 @@ export const ADMIN_NAV: readonly AdminNavGroup[] = [
   {
     label: "Platform",
     items: [
+      { to: "/admin/health", label: "Health", icon: Activity, permission: "admin.settings.read" },
+      { to: "/admin/integrations", label: "Integrations", icon: Plug, permission: "admin.settings.read" },
       { to: "/admin/models", label: "Models", icon: Cpu, permission: "admin.models.manage" },
       { to: "/admin/settings", label: "Settings", icon: Settings, permission: "admin.settings.manage" },
       { to: "/admin/flags", label: "Feature flags", icon: Flag, permission: "admin.flags.manage" },
@@ -52,7 +58,11 @@ export const ADMIN_NAV: readonly AdminNavGroup[] = [
   },
   {
     label: "Governance",
-    items: [{ to: "/admin/audit", label: "Audit log", icon: ScrollText, permission: "admin.audit.read" }],
+    items: [
+      { to: "/admin/safety", label: "Approvals & safety", icon: ShieldAlert, permission: "admin.runs.read" },
+      { to: "/admin/reports", label: "Reports", icon: FileDown, permission: "admin.reports.export" },
+      { to: "/admin/audit", label: "Audit log", icon: ScrollText, permission: "admin.audit.read" },
+    ],
   },
 ];
 

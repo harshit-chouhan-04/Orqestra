@@ -2,12 +2,29 @@ import type {
   AdminAgentListQuery,
   AdminAgentPage,
   AdminAgentSummary,
+  AdminApiKeyListQuery,
+  AdminApiKeyPage,
+  AdminApprovalListQuery,
+  AdminApprovalPage,
+  AdminBudgetIncidentListQuery,
+  AdminBudgetIncidentPage,
+  AdminConnectionListQuery,
+  AdminConnectionPage,
+  AdminDeliveryListQuery,
+  AdminDeliveryPage,
+  AdminHealthHistory,
+  AdminHealthNow,
+  AdminHealthWindow,
+  AdminIntegrationsSummary,
   AdminModelsOverview,
   AdminOrderDetail,
   AdminOrderListQuery,
   AdminOrderPage,
   AdminOrderSummary,
+  AdminOverview,
   AdminPeopleSummary,
+  AdminReportExportInput,
+  AdminReportName,
   AdminRequestDetail,
   AdminRequestListQuery,
   AdminRequestPage,
@@ -17,6 +34,7 @@ import type {
   AdminRunListQuery,
   AdminRunPage,
   AdminRunSummary,
+  AdminSafetySummary,
   AdminSubscriptionDetail,
   AdminSuspendInput,
   AdminUserDetail,
@@ -94,6 +112,26 @@ export interface AdminDateRange {
   to?: string;
 }
 
+/** Connection list filters as the admin app sends them. */
+export type AdminConnectionFilters = Partial<Pick<AdminConnectionListQuery, "query" | "attention">>;
+/** Failed delivery filters as the admin app sends them. */
+export type AdminDeliveryFilters = Partial<Pick<AdminDeliveryListQuery, "source">>;
+/** API key filters as the admin app sends them. */
+export type AdminApiKeyFilters = Partial<Pick<AdminApiKeyListQuery, "kind" | "state">>;
+/** Approval filters as the admin app sends them. */
+export type AdminApprovalFilters = Partial<Pick<AdminApprovalListQuery, "status">>;
+/** Budget incident filters as the admin app sends them. */
+export type AdminBudgetIncidentFilters = Partial<Pick<AdminBudgetIncidentListQuery, "status">>;
+
+/** A downloaded report: the CSV, its name, and what the server said about its size. */
+export interface AdminReportFile {
+  blob: Blob;
+  filename: string;
+  /** Null when the server didn't say. */
+  rows: number | null;
+  truncated: boolean;
+}
+
 /** The price list refresh response. */
 export interface AdminPriceRefreshResult {
   state: string;
@@ -160,4 +198,31 @@ export const instanceAdminApi = {
     api.get<AdminModelsOverview>(`/instance/admin/models${filterQueryString({ from: range.from, to: range.to })}`),
   refreshModelPrices: (body: AdminPriceRefreshInput) =>
     api.post<AdminPriceRefreshResult>("/instance/admin/models/prices/refresh", body),
+  overview: (range: AdminDateRange) =>
+    api.get<AdminOverview>(`/instance/admin/overview${filterQueryString({ from: range.from, to: range.to })}`),
+  health: () => api.get<AdminHealthNow>("/instance/admin/health"),
+  healthHistory: (window: AdminHealthWindow) =>
+    api.get<AdminHealthHistory>(`/instance/admin/health/history${filterQueryString({ window })}`),
+  integrationsSummary: () => api.get<AdminIntegrationsSummary>("/instance/admin/integrations/summary"),
+  connections: (filters: AdminConnectionFilters, cursor?: string | null, limit?: number) =>
+    api.get<AdminConnectionPage>(`/instance/admin/integrations/connections${filterQueryString(filters, cursor, limit)}`),
+  deliveries: (filters: AdminDeliveryFilters, cursor?: string | null, limit?: number) =>
+    api.get<AdminDeliveryPage>(`/instance/admin/integrations/deliveries${filterQueryString(filters, cursor, limit)}`),
+  apiKeys: (filters: AdminApiKeyFilters, cursor?: string | null, limit?: number) =>
+    api.get<AdminApiKeyPage>(`/instance/admin/integrations/api-keys${filterQueryString(filters, cursor, limit)}`),
+  safetySummary: () => api.get<AdminSafetySummary>("/instance/admin/safety/summary"),
+  approvals: (filters: AdminApprovalFilters, cursor?: string | null, limit?: number) =>
+    api.get<AdminApprovalPage>(`/instance/admin/safety/approvals${filterQueryString(filters, cursor, limit)}`),
+  budgetIncidents: (filters: AdminBudgetIncidentFilters, cursor?: string | null, limit?: number) =>
+    api.get<AdminBudgetIncidentPage>(`/instance/admin/safety/budget-incidents${filterQueryString(filters, cursor, limit)}`),
+  exportReport: async (name: AdminReportName, body: AdminReportExportInput): Promise<AdminReportFile> => {
+    const file = await api.postForFile(`/instance/admin/reports/${encodeURIComponent(name)}/export`, body, "text/csv");
+    const rows = file.headers.get("X-Report-Rows");
+    return {
+      blob: file.blob,
+      filename: file.filename ?? `${name}.csv`,
+      rows: rows && Number.isFinite(Number(rows)) ? Number(rows) : null,
+      truncated: file.headers.get("X-Report-Truncated") === "true",
+    };
+  },
 };

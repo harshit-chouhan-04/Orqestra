@@ -774,6 +774,16 @@ export const queryKeys = {
     /** Every models overview, for invalidation after a price refresh. */
     modelsAll: ["instance", "admin", "models"] as const,
     models: (range: Record<string, string | undefined>) => ["instance", "admin", "models", range] as const,
+    overview: (range: Record<string, string | undefined>) => ["instance", "admin", "overview", range] as const,
+    health: ["instance", "admin", "health"] as const,
+    healthHistory: (window: string) => ["instance", "admin", "health-history", window] as const,
+    integrationsSummary: ["instance", "admin", "integrations-summary"] as const,
+    connections: (filters: Record<string, string | undefined>) => ["instance", "admin", "connections", filters] as const,
+    deliveries: (filters: Record<string, string | undefined>) => ["instance", "admin", "deliveries", filters] as const,
+    apiKeys: (filters: Record<string, string | undefined>) => ["instance", "admin", "api-keys", filters] as const,
+    safetySummary: ["instance", "admin", "safety-summary"] as const,
+    approvals: (filters: Record<string, string | undefined>) => ["instance", "admin", "approvals", filters] as const,
+    budgetIncidents: (filters: Record<string, string | undefined>) => ["instance", "admin", "budget-incidents", filters] as const,
   },
   stagingCommit: ["staging-commit"] as const,
   cloud: {

@@ -16,6 +16,7 @@ import {
   type Db,
 } from "@paperclipai/db";
 import {
+  ADMIN_RUN_STATUS_UNSUCCESSFUL,
   type AdminAgentListQuery,
   type AdminAgentPage,
   type AdminAgentRow,
@@ -62,6 +63,7 @@ export const ADMIN_CANCELLABLE_RUN_STATUSES = ["queued", "running", "scheduled_r
 function encodeCursor(createdAt: string, id: string) {
   return Buffer.from(JSON.stringify([createdAt, id]), "utf8").toString("base64url");
 }
+export { encodeCursor as encodeWorkCursor };
 
 export function decodeWorkCursor(cursor: string): { createdAt: string; id: string } | null {
   try {
@@ -492,7 +494,8 @@ export function adminWorkService(db: Db) {
 
   async function listRuns(query: AdminRunListQuery, now = new Date()): Promise<AdminRunPage> {
     const conditions: SQL[] = [];
-    if (query.status) conditions.push(eq(heartbeatRuns.status, query.status));
+    if (query.status === ADMIN_RUN_STATUS_UNSUCCESSFUL) conditions.push(inArray(heartbeatRuns.status, ["failed", "timed_out"]));
+    else if (query.status) conditions.push(eq(heartbeatRuns.status, query.status));
     if (query.companyId) conditions.push(eq(heartbeatRuns.companyId, query.companyId));
     if (query.agentId) conditions.push(eq(heartbeatRuns.agentId, query.agentId));
     const from = query.from ? new Date(query.from) : new Date(now.getTime() - ADMIN_RUN_DEFAULT_RANGE_DAYS * DAY_MS);

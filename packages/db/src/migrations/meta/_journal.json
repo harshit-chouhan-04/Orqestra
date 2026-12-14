@@ -3830,6 +3830,13 @@
       "when": 1797139934873,
       "tag": "0548_neat_kingpin",
       "breakpoints": true
+    },
+    {
+      "idx": 549,
+      "version": "7",
+      "when": 1797233186480,
+      "tag": "0549_furry_rumiko_fujikawa",
+      "breakpoints": true
     }
   ]
 }

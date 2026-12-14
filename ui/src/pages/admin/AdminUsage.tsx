@@ -72,7 +72,7 @@ const NO_NAME_LABEL: Record<AdminUsageGroup, string> = {
 };
 
 /** A UTC day key (YYYY-MM-DD) as people read it. */
-function formatDay(key: string): string {
+export function formatDay(key: string): string {
   const date = new Date(`${key}T00:00:00Z`);
   if (Number.isNaN(date.getTime())) return key;
   return date.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });

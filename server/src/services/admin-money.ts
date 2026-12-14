@@ -85,7 +85,8 @@ export function resolveMoneyRange(input: { from?: string; to?: string }, now = n
   return { from, to };
 }
 
-function previousRange(range: { from: Date; to: Date }) {
+/** The range of equal length just before this one. */
+export function previousRange(range: { from: Date; to: Date }) {
   const length = range.to.getTime() - range.from.getTime();
   return { from: new Date(range.from.getTime() - length), to: range.from };
 }
@@ -216,18 +217,23 @@ export function adminMoneyService(db: Db) {
       .sort((a, b) => a.currency.localeCompare(b.currency));
   }
 
+  /** Payment events whose money and credits may not agree: the same rule as billingService.flaggedEvents(). */
+  async function flaggedEventCount(): Promise<number> {
+    const [row] = await db.select({ count: sql<number>`count(*)::int` }).from(paymentEvents)
+      .where(inArray(paymentEvents.outcome, [...FLAGGED_PAYMENT_OUTCOMES]));
+    return row?.count ?? 0;
+  }
+
   async function orderSummary(input: { from?: string; to?: string }, now = new Date()): Promise<AdminOrderSummary> {
     const range = resolveMoneyRange(input, now);
-    const [statuses, totals, previousTotals, [plans], [flagged]] = await Promise.all([
+    const [statuses, totals, previousTotals, [plans], flaggedEvents] = await Promise.all([
       db.select({ status: paymentOrders.status, count: sql<number>`count(*)::int` }).from(paymentOrders)
         .where(and(gte(paymentOrders.createdAt, range.from), lt(paymentOrders.createdAt, range.to)))
         .groupBy(paymentOrders.status),
       moneyTotals(range),
       moneyTotals(previousRange(range)),
       db.select({ count: sql<number>`count(*)::int` }).from(creditSubscriptions).where(eq(creditSubscriptions.status, "active")),
-      // The same rule as billingService.flaggedEvents(): events whose money and credits may not agree.
-      db.select({ count: sql<number>`count(*)::int` }).from(paymentEvents)
-        .where(inArray(paymentEvents.outcome, [...FLAGGED_PAYMENT_OUTCOMES])),
+      flaggedEventCount(),
     ]);
     const byStatus = emptyStatusCounts();
     for (const row of statuses) {
@@ -240,7 +246,7 @@ export function adminMoneyService(db: Db) {
       totals,
       previousTotals,
       activePlans: plans?.count ?? 0,
-      flaggedEvents: flagged?.count ?? 0,
+      flaggedEvents,
     };
   }
 
@@ -699,6 +705,8 @@ export function adminMoneyService(db: Db) {
   }
 
   return {
+    moneyTotals,
+    flaggedEventCount,
     orderSummary,
     listOrders,
     getOrderDetail,

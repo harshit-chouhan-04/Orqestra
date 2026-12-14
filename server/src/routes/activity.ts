@@ -6,6 +6,7 @@ import { validate } from "../middleware/validate.js";
 import { activityService, normalizeActivityLimit } from "../services/activity.js";
 import { assertAuthenticated, assertBoard, assertCompanyAccess, getAccessibleResource, getActorInfo, hasCompanyAccess } from "./authz.js";
 import { accessService, heartbeatService, issueService } from "../services/index.js";
+import { csvCell } from "../csv.js";
 import { sanitizeRecord } from "../redaction.js";
 import { badRequest, forbidden } from "../errors.js";
 import { agentActionAuditService } from "../services/agent-action-audit.js";
@@ -19,7 +20,6 @@ import { caseActivityReadSqlCondition } from "../services/case-activity-access.j
 /** Max rows a single CSV export will stream (guards against runaway exports). */
 const AUDIT_CSV_EXPORT_MAX_ROWS = 10_000;
 const AUDIT_CSV_PAGE_SIZE = 200;
-const CSV_FORMULA_CHARS = /^[=+\-@\t\r]/;
 
 const AUDIT_CSV_COLUMNS = [
   "createdAt",
@@ -36,16 +36,6 @@ const AUDIT_CSV_COLUMNS = [
   "commentExcerpt",
   "documentKey",
 ] as const;
-
-function csvCell(value: unknown): string {
-  if (value === null || value === undefined) return "";
-  const str = value instanceof Date ? value.toISOString() : String(value);
-  // Prevent spreadsheet applications from interpreting user-controlled cells
-  // as formulas when an operator opens the export.
-  const safe = CSV_FORMULA_CHARS.test(str) ? `'${str}` : str;
-  // Quote if the value contains a delimiter, quote, or newline; escape quotes by doubling.
-  return /[",\r\n]/.test(safe) ? `"${safe.replaceAll('"', '""')}"` : safe;
-}
 
 function readNested(value: unknown, ...keys: string[]): string | null {
   let cursor: unknown = value;

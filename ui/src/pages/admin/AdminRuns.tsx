@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { Ban, CheckCircle2, Clock, Hourglass, PlayCircle, XCircle } from "lucide-react";
-import { HEARTBEAT_RUN_STATUSES, type AdminRunRow, type AdminRunSummary } from "@paperclipai/shared";
+import { ADMIN_RUN_STATUS_UNSUCCESSFUL, HEARTBEAT_RUN_STATUSES, type AdminRunRow, type AdminRunSummary } from "@paperclipai/shared";
 import { instanceAdminApi, type AdminRunFilters } from "@/api/instanceAdmin";
 import { DataTable, type DataTableColumn } from "@/components/DataTable";
 import { DateRangePicker, dateRangeForPreset, type DateRangeValue } from "@/components/DateRangePicker";
@@ -16,6 +16,8 @@ import { queryKeys } from "@/lib/queryKeys";
 import { formatCents, formatDateTime, formatNumber } from "@/lib/utils";
 import { WorkspaceLink } from "./AdminRequests";
 import { FilterSelect, formatRunDuration, formatTokenPair, pickListed, shortId, SummaryError, useUrlFilters, WORK_PAGE_SIZE } from "./admin-work";
+
+const RUN_STATUS_FILTERS = [...HEARTBEAT_RUN_STATUSES, ADMIN_RUN_STATUS_UNSUCCESSFUL];
 
 function runColumns(linkWorkspaces: boolean): DataTableColumn<AdminRunRow>[] {
   return [
@@ -58,7 +60,7 @@ function RunSummary() {
 export function AdminRunsPage() {
   const { can } = useAdminPermissions();
   const { searchParams, set, clear } = useUrlFilters();
-  const status = pickListed(searchParams.get("status"), HEARTBEAT_RUN_STATUSES);
+  const status = pickListed(searchParams.get("status"), RUN_STATUS_FILTERS);
   const companyId = searchParams.get("companyId") ?? undefined;
   const agentId = searchParams.get("agentId") ?? undefined;
   const [range, setRange] = useState<DateRangeValue>(() => dateRangeForPreset("30d"));
@@ -102,7 +104,7 @@ export function AdminRunsPage() {
         errorAction="load the runs"
         filters={(
           <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-            <FilterSelect label="Status" anyLabel="Any status" value={status} options={HEARTBEAT_RUN_STATUSES} onChange={(value) => set("status", value)} />
+            <FilterSelect label="Status" anyLabel="Any status" value={status} options={RUN_STATUS_FILTERS} onChange={(value) => set("status", value)} />
             <DateRangePicker value={range} onChange={setRange} label="Queued" />
             <FilterBar filters={chips} onRemove={(key) => set(key, undefined)} onClear={clear} />
           </div>

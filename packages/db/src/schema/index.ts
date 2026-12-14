@@ -8,6 +8,7 @@ export { instanceSettings } from "./instance_settings.js";
 export { controllerInstances } from "./controller_instances.js";
 export { instanceUserRoles } from "./instance_user_roles.js";
 export { instanceAuditEvents } from "./instance_audit_events.js";
+export { instanceHealthSamples } from "./instance_health_samples.js";
 export { chatVoiceCallbacks } from "./chat_voice_callbacks.js";
 export { userSidebarPreferences } from "./user_sidebar_preferences.js";
 export { agents } from "./agents.js";
