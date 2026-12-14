@@ -57,6 +57,8 @@ export const INSTANCE_PERMISSIONS = [
   "admin.analytics.read",
   "admin.reports.export",
   "admin.content.read",
+  "admin.support.read",
+  "admin.support.manage",
 ] as const;
 export type InstancePermission = (typeof INSTANCE_PERMISSIONS)[number];
 
@@ -69,13 +71,16 @@ export const INSTANCE_ROLE_PERMISSIONS: Record<InstanceAdminRole, readonly Insta
   platform_admin: ALL.filter((key) => key !== "admin.roles.manage" && key !== "admin.content.read"),
   operations_admin: [
     ...READ_ONLY, "admin.audit.read", "admin.users.read", "admin.workspaces.read", "admin.workspaces.suspend",
-    "admin.runs.read", "admin.runs.control", "admin.settings.read",
+    "admin.runs.read", "admin.runs.control", "admin.settings.read", "admin.support.read",
   ],
   finance_admin: [
     ...READ_ONLY, "admin.audit.read", "admin.workspaces.read", "admin.users.read", "admin.billing.read",
     "admin.billing.refund", "admin.credits.adjust", "admin.reports.export",
   ],
-  support_admin: [...READ_ONLY, "admin.users.read", "admin.workspaces.read", "admin.runs.read", "admin.billing.read"],
+  support_admin: [
+    ...READ_ONLY, "admin.users.read", "admin.workspaces.read", "admin.runs.read", "admin.billing.read",
+    "admin.support.read", "admin.support.manage",
+  ],
   analyst: [...READ_ONLY, "admin.workspaces.read", "admin.billing.read", "admin.runs.read"],
 };
 
@@ -792,6 +797,8 @@ export interface AdminOverview {
     failedDeliveries7d: number;
     /** Null when the viewer lacks admin.billing.read. */
     flaggedPaymentEvents: number | null;
+    /** Null when the viewer lacks admin.support.read. */
+    newProblemReports: number | null;
   };
   days: AdminOverviewDay[];
 }
@@ -960,6 +967,8 @@ export interface AdminSafetySummary {
   suspendedUsers: number;
   /** Null when the viewer lacks admin.billing.read. */
   flaggedPaymentEvents: number | null;
+  /** Null when the viewer lacks admin.support.read. */
+  newProblemReports: number | null;
 }
 
 export const adminApprovalListQuerySchema = z.object({

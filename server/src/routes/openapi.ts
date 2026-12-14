@@ -23,6 +23,7 @@ import { MUSE_ASSET_VERSION, museStopBoundarySchema, museDetectorCleanupAttestat
 import { slackTestMessageSchema, slackTestMessageResultSchema, slackManagerAuthorizationSchema, slackSetupOptionsSchema, slackManagedProvisionSchema, slackManagedResultSchema, slackRegistrationSchema, slackSetupActionSchema, slackInstallAuthorizationSchema, slackRegistrationStateSchema, slackAppConfigurationSchema, slackAvatarStateSchema, slackAccountStateSchema } from "@paperclipai/shared";
 import { experimentalApiMetadata } from "./experimental-api-metadata.js";
 import { LINK_PREVIEW_BATCH_LIMIT, ATTENTION_SOURCE_KINDS, ADMIN_USER_STATUSES, INSTANCE_ADMIN_ROLES, INSTANCE_PERMISSIONS } from "@paperclipai/shared";
+import { createProblemReportSchema, PROBLEM_REPORT_KINDS, PROBLEM_REPORT_STATUSES, updateProblemReportSchema } from "@paperclipai/shared";
 import { creditAdjustmentSchema, createDesignerConversationSchema, renameDesignerConversationSchema, sendDesignerMessageSchema } from "@paperclipai/shared";
 import { cancelMissionSchema, createMissionSchema, launchMissionSchema, missionBriefProposalSchema, missionChangeRequestSchema, missionListQuerySchema, missionPhaseCommandSchema, missionPlanProposalSchema, resumeMissionSchema, saveMissionDraftSchema, undoMissionAgentChangeSchema, changeMissionRoleSchema, moveMissionSchema, continueMissionSchema, updateMissionSettingsSchema } from "@paperclipai/shared";
 import { agentCaseHandoffSchema, caseWorkflowDocumentTextSchema, doneCaseHandoffSchema, createWorkflowSchema, updateWorkflowSchema, listWorkflowsSchema, readWorkflowQuerySchema } from "@paperclipai/shared";
@@ -1527,6 +1528,9 @@ const BOARD_ONLY_OPERATIONS = new Set([
   "POST /api/companies/{companyId}/credits/subscriptions",
   "GET /api/companies/{companyId}/credits/subscriptions/{subscriptionId}",
   "POST /api/companies/{companyId}/credits/subscriptions/{subscriptionId}/cancel",
+  // Problem reports need a signed-in person (reporter in routes/problem-reports.ts).
+  "POST /api/companies/{companyId}/problem-reports",
+  "GET /api/companies/{companyId}/problem-reports/mine",
   // Chat with the Designer is a signed-in person's own (routes/designer-chat.ts).
   "GET /api/companies/{companyId}/chat/status",
   "GET /api/companies/{companyId}/chat/conversations",
@@ -1800,6 +1804,11 @@ const INSTANCE_ADMIN_OPERATIONS = new Set([
   "GET /api/instance/admin/safety/summary",
   "GET /api/instance/admin/safety/approvals",
   "GET /api/instance/admin/safety/budget-incidents",
+  // Problem reports for staff (assertInstancePermission in routes/problem-reports.ts).
+  "GET /api/instance/admin/problem-reports/summary",
+  "GET /api/instance/admin/problem-reports",
+  "GET /api/instance/admin/problem-reports/{id}",
+  "PATCH /api/instance/admin/problem-reports/{id}",
   // The Admin Console's CSV exports (assertInstancePermission in routes/instance-admin-reports.ts).
   "POST /api/instance/admin/reports/{name}/export",
   // Instance-wide model price catalog (assertInstanceAdmin in routes/instance-model-prices.ts).
@@ -8963,7 +8972,7 @@ registry.registerPath({
   path: "/api/instance/admin/overview",
   tags: ["instance"],
   summary: "The instance at a glance",
-  description: "Needs admin.analytics.read. Range [from, to), default the last 30 days, at most 366 days; previousFigures covers the period of equal length before from. Runs are counted by finish time: runsFailed is failed or timed out, runsCancelled is separate. aiCostCents is in US cents. days holds every UTC date in the range, with zeros where nothing happened. now and attention are live, whatever the range. money and attention.flaggedPaymentEvents are null without admin.billing.read.",
+  description: "Needs admin.analytics.read. Range [from, to), default the last 30 days, at most 366 days; previousFigures covers the period of equal length before from. Runs are counted by finish time: runsFailed is failed or timed out, runsCancelled is separate. aiCostCents is in US cents. days holds every UTC date in the range, with zeros where nothing happened. now and attention are live, whatever the range. money and attention.flaggedPaymentEvents are null without admin.billing.read, and attention.newProblemReports without admin.support.read.",
   request: { query: z.object({ from: adminMoneyDateQuery, to: adminMoneyDateQuery }) },
   responses: {
     200: r.ok(z.object({
@@ -8976,6 +8985,7 @@ registry.registerPath({
       attention: z.object({
         pendingApprovals: z.number().int(), openBudgetIncidents: z.number().int(), connectionsNeedingAttention: z.number().int(),
         failedDeliveries7d: z.number().int(), flaggedPaymentEvents: z.number().int().nullable(),
+        newProblemReports: z.number().int().nullable(),
       }).strict(),
       days: z.array(z.object({
         date: z.string(), newUsers: z.number().int(), requestsCreated: z.number().int(), runsSucceeded: z.number().int(),
@@ -9117,12 +9127,12 @@ registry.registerPath({
   path: "/api/instance/admin/safety/summary",
   tags: ["instance"],
   summary: "Approvals and safety in numbers",
-  description: "Needs admin.runs.read. Pending approvals, open budget incidents and those at the hard limit, runs that failed or timed out in the last 24 hours, and suspended accounts. flaggedPaymentEvents is null without admin.billing.read.",
+  description: "Needs admin.runs.read. Pending approvals, open budget incidents and those at the hard limit, runs that failed or timed out in the last 24 hours, suspended accounts and new problem reports. flaggedPaymentEvents is null without admin.billing.read, and newProblemReports without admin.support.read.",
   responses: {
     200: r.ok(z.object({
       pendingApprovals: z.number().int(), oldestPendingApprovalAt: z.string().nullable(), openBudgetIncidents: z.number().int(),
       openHardStops: z.number().int(), failedRuns24h: z.number().int(), suspendedUsers: z.number().int(),
-      flaggedPaymentEvents: z.number().int().nullable(),
+      flaggedPaymentEvents: z.number().int().nullable(), newProblemReports: z.number().int().nullable(),
     }).strict()),
     401: r.unauthorized, 403: r.forbidden,
   },
@@ -9151,6 +9161,92 @@ registry.registerPath({
     }).strict()),
     400: r.badRequest, 401: r.unauthorized, 403: r.forbidden,
   },
+});
+
+const problemReportKind = z.enum(PROBLEM_REPORT_KINDS);
+const problemReportStatus = z.enum(PROBLEM_REPORT_STATUSES);
+const myProblemReportView = z.object({
+  id: z.string(), kind: problemReportKind, status: problemReportStatus, message: z.string(), missionId: z.string().nullable(),
+  answer: z.string().nullable(), answeredAt: z.string().nullable(), createdAt: z.string(),
+}).strict();
+const adminProblemReportRowView = z.object({
+  id: z.string(), kind: problemReportKind, status: problemReportStatus, companyId: z.string(), companyName: z.string(),
+  reporter: z.object({ id: z.string(), name: z.string().nullable() }).strict(), missionId: z.string().nullable(),
+  answered: z.boolean(), createdAt: z.string(),
+}).strict();
+const adminProblemReportView = adminProblemReportRowView.extend({
+  message: z.string(), page: z.string().nullable(), appVersion: z.string(), answer: z.string().nullable(),
+  answeredAt: z.string().nullable(), closedAt: z.string().nullable(), updatedAt: z.string(),
+}).strict();
+
+registry.registerPath({
+  method: "post",
+  path: "/api/companies/{companyId}/problem-reports",
+  tags: ["companies"],
+  summary: "Report a problem to the people who run this instance",
+  description: "For a signed-in person. missionId must be a request in the same workspace. page is a route pattern, never an address. Known key patterns are removed from the message before it is stored. At most 10 reports per person in 24 hours; over it, 429 with code problem_report_limit.",
+  request: { params: z.object({ companyId: z.string() }), body: jsonBody(createProblemReportSchema) },
+  responses: { 201: r.ok(myProblemReportView), 400: r.badRequest, 401: r.unauthorized, 403: r.forbidden, 404: r.notFound, 429: { description: "Report limit reached" } },
+});
+
+registry.registerPath({
+  method: "get",
+  path: "/api/companies/{companyId}/problem-reports/mine",
+  tags: ["companies"],
+  summary: "Your own problem reports in this workspace",
+  description: "Newest first, at most 100. Other members' reports are never included.",
+  request: { params: z.object({ companyId: z.string() }) },
+  responses: { 200: r.ok(z.object({ items: z.array(myProblemReportView) }).strict()), 401: r.unauthorized, 403: r.forbidden },
+});
+
+registry.registerPath({
+  method: "get",
+  path: "/api/instance/admin/problem-reports/summary",
+  tags: ["instance"],
+  summary: "Problem reports in numbers",
+  description: "Needs admin.support.read. oldestOpenAt is when the oldest report that is not closed was sent.",
+  responses: {
+    200: r.ok(z.object({ new: z.number().int(), inProgress: z.number().int(), oldestOpenAt: z.string().nullable() }).strict()),
+    401: r.unauthorized, 403: r.forbidden,
+  },
+});
+
+registry.registerPath({
+  method: "get",
+  path: "/api/instance/admin/problem-reports",
+  tags: ["instance"],
+  summary: "Problem reports across every workspace",
+  description: "Needs admin.support.read. Newest first, keyset paginated. status defaults to open (new and in progress). Never the message or the answer.",
+  request: {
+    query: z.object({
+      status: z.enum([...PROBLEM_REPORT_STATUSES, "open", "all"]).optional(), kind: problemReportKind.optional(), companyId: z.string().optional(),
+      from: adminWorkDateQuery, to: adminWorkDateQuery, ...adminPageQuery,
+    }),
+  },
+  responses: {
+    200: r.ok(z.object({ items: z.array(adminProblemReportRowView), nextCursor: z.string().nullable() }).strict()),
+    400: r.badRequest, 401: r.unauthorized, 403: r.forbidden,
+  },
+});
+
+registry.registerPath({
+  method: "get",
+  path: "/api/instance/admin/problem-reports/{id}",
+  tags: ["instance"],
+  summary: "One problem report",
+  description: "Needs admin.support.read. Includes the message the person wrote to staff. Nothing from the request it names beyond its ID.",
+  request: { params: z.object({ id: z.string() }) },
+  responses: { 200: r.ok(adminProblemReportView), 401: r.unauthorized, 403: r.forbidden, 404: r.notFound },
+});
+
+registry.registerPath({
+  method: "patch",
+  path: "/api/instance/admin/problem-reports/{id}",
+  tags: ["instance"],
+  summary: "Change a problem report's status, or answer it",
+  description: "Needs admin.support.manage. Writes one instance audit event with the old and new status, never the answer. An answer is sent with status closed, and the person who reported reads it. 409 with code problem_report_changed when the stored status is not expectedStatus.",
+  request: { params: z.object({ id: z.string() }), body: jsonBody(updateProblemReportSchema) },
+  responses: { 200: r.ok(adminProblemReportView), 400: r.badRequest, 401: r.unauthorized, 403: r.forbidden, 404: r.notFound, 409: r.conflict },
 });
 
 registry.registerPath({

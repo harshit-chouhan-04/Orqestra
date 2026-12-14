@@ -180,7 +180,9 @@ and computed in SQL, not in memory.
 ### 4.7 Later (not in the first release)
 
 Notification templates and preferences, flag rollout percentages and targeting,
-invoices, user-reported issues, policy-violation detection. Each needs its own design.
+invoices, policy-violation detection. Each needs its own design.
+
+User-reported issues are built: see `2026-12-14-orqestra-problem-reports.md`.
 
 ## 5. UI plan
 

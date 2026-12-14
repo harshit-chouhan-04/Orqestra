@@ -11,6 +11,7 @@ import { runOutcomesSince } from "./admin-health.js";
 import { readCursor, toPage } from "./admin-integrations.js";
 import { adminMoneyService } from "./admin-money.js";
 import { adminPeopleService } from "./admin-people.js";
+import { countNewProblemReports } from "./problem-reports.js";
 
 /**
  * Read models for the Admin Console's approvals and safety page
@@ -41,13 +42,14 @@ export function adminSafetyService(db: Db) {
     return { open: row?.open ?? 0, hardStops: row?.hardStops ?? 0 };
   }
 
-  async function summary(viewer: { canReadBilling: boolean }, now = new Date()): Promise<AdminSafetySummary> {
-    const [pending, incidents, runs, accounts, flaggedPaymentEvents] = await Promise.all([
+  async function summary(viewer: { canReadBilling: boolean; canReadSupport: boolean }, now = new Date()): Promise<AdminSafetySummary> {
+    const [pending, incidents, runs, accounts, flaggedPaymentEvents, newProblemReports] = await Promise.all([
       pendingApprovals(),
       openBudgetIncidents(),
       runOutcomesSince(db, new Date(now.getTime() - DAY_MS)),
       people.summary(now),
       viewer.canReadBilling ? money.flaggedEventCount() : null,
+      viewer.canReadSupport ? countNewProblemReports(db) : null,
     ]);
     return {
       pendingApprovals: pending.count,
@@ -57,6 +59,7 @@ export function adminSafetyService(db: Db) {
       failedRuns24h: runs.failed,
       suspendedUsers: accounts.suspendedUsers,
       flaggedPaymentEvents,
+      newProblemReports,
     };
   }
 

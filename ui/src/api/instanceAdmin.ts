@@ -35,6 +35,11 @@ import type {
   AdminRunPage,
   AdminRunSummary,
   AdminSafetySummary,
+  AdminProblemReportDetail,
+  AdminProblemReportListQuery,
+  AdminProblemReportPage,
+  AdminProblemReportSummary,
+  UpdateProblemReport,
   AdminSubscriptionDetail,
   AdminSuspendInput,
   AdminUserDetail,
@@ -154,6 +159,10 @@ const orderPath = (orderId: string) => `/instance/admin/orders/${encodeURICompon
 const subscriptionPath = (subscriptionId: string) => `/instance/admin/subscriptions/${encodeURIComponent(subscriptionId)}`;
 const runPath = (runId: string) => `/instance/admin/runs/${encodeURIComponent(runId)}`;
 
+const problemReportPath = (reportId: string) => `/instance/admin/problem-reports/${encodeURIComponent(reportId)}`;
+
+export type AdminProblemReportFilters = Partial<Pick<AdminProblemReportListQuery, "status" | "kind" | "companyId" | "from" | "to">>;
+
 export const instanceAdminApi = {
   /** The viewer's admin roles and permissions. 403 when they hold no admin role. */
   me: () => api.get<InstanceAdminMe>("/instance/admin/me"),
@@ -210,6 +219,11 @@ export const instanceAdminApi = {
     api.get<AdminDeliveryPage>(`/instance/admin/integrations/deliveries${filterQueryString(filters, cursor, limit)}`),
   apiKeys: (filters: AdminApiKeyFilters, cursor?: string | null, limit?: number) =>
     api.get<AdminApiKeyPage>(`/instance/admin/integrations/api-keys${filterQueryString(filters, cursor, limit)}`),
+  problemReportSummary: () => api.get<AdminProblemReportSummary>("/instance/admin/problem-reports/summary"),
+  problemReports: (filters: AdminProblemReportFilters, cursor?: string | null, limit?: number) =>
+    api.get<AdminProblemReportPage>(`/instance/admin/problem-reports${filterQueryString(filters, cursor, limit)}`),
+  problemReport: (reportId: string) => api.get<AdminProblemReportDetail>(problemReportPath(reportId)),
+  updateProblemReport: (reportId: string, body: UpdateProblemReport) => api.patch<AdminProblemReportDetail>(problemReportPath(reportId), body),
   safetySummary: () => api.get<AdminSafetySummary>("/instance/admin/safety/summary"),
   approvals: (filters: AdminApprovalFilters, cursor?: string | null, limit?: number) =>
     api.get<AdminApprovalPage>(`/instance/admin/safety/approvals${filterQueryString(filters, cursor, limit)}`),

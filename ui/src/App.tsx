@@ -40,6 +40,8 @@ import { AdminModelsPage } from "./pages/admin/AdminModels";
 import { AdminOverviewPage } from "./pages/admin/AdminOverview";
 import { AdminReportsPage } from "./pages/admin/AdminReports";
 import { AdminSafetyPage } from "./pages/admin/AdminSafety";
+import { AdminProblemReportsPage } from "./pages/admin/AdminProblemReports";
+import { AdminProblemReportDetailPage } from "./pages/admin/AdminProblemReportDetail";
 import { AdminOrderDetailPage } from "./pages/admin/AdminOrderDetail";
 import { AdminPlanDetailPage } from "./pages/admin/AdminPlanDetail";
 import { AdminUsagePage } from "./pages/admin/AdminUsage";
@@ -854,6 +856,8 @@ export function App() {
             <Route path="workspaces" element={<RequireAdminPermission permission="admin.workspaces.read"><AdminWorkspacesPage /></RequireAdminPermission>} />
             <Route path="workspaces/:companyId" element={<RequireAdminPermission permission="admin.workspaces.read"><AdminWorkspaceDetailPage /></RequireAdminPermission>} />
             <Route path="roles" element={<RequireAdminPermission permission="admin.roles.read"><AdminRolesPage /></RequireAdminPermission>} />
+            <Route path="problem-reports" element={<RequireAdminPermission permission="admin.support.read"><AdminProblemReportsPage /></RequireAdminPermission>} />
+            <Route path="problem-reports/:reportId" element={<RequireAdminPermission permission="admin.support.read"><AdminProblemReportDetailPage /></RequireAdminPermission>} />
             <Route path="requests" element={<RequireAdminPermission permission="admin.runs.read"><AdminRequestsPage /></RequireAdminPermission>} />
             <Route path="requests/:requestId" element={<RequireAdminPermission permission="admin.runs.read"><AdminRequestDetailPage /></RequireAdminPermission>} />
             <Route path="agents" element={<RequireAdminPermission permission="admin.runs.read"><AdminAgentsPage /></RequireAdminPermission>} />

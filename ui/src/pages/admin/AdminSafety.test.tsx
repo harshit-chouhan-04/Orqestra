@@ -14,7 +14,7 @@ let page: ReturnType<typeof adminPageHarness>;
 
 const summary = {
   pendingApprovals: 2, oldestPendingApprovalAt: "2026-12-10T10:00:00Z", openBudgetIncidents: 3, openHardStops: 1,
-  failedRuns24h: 4, suspendedUsers: 5, flaggedPaymentEvents: 6,
+  failedRuns24h: 4, suspendedUsers: 5, flaggedPaymentEvents: 6, newProblemReports: 7,
 };
 const approval = (id: string, overrides: Record<string, unknown> = {}) => ({
   id, type: "hire_agent", status: "pending", companyId: "c1", companyName: "Bakery team",
@@ -68,17 +68,18 @@ describe("the admin approvals and safety page", () => {
 
   it("links to runs, people and payments only where the role can go", async () => {
     await page.render(<AdminSafetyPage />);
-    expect(links()).toEqual(expect.arrayContaining(["/admin/runs?status=failed_or_timed_out", "/admin/users?status=suspended", "/admin/billing"]));
+    expect(links()).toEqual(expect.arrayContaining(["/admin/runs?status=failed_or_timed_out", "/admin/users?status=suspended", "/admin/billing", "/admin/problem-reports?status=new"]));
 
     mocks.permissions = ["admin.runs.read"];
     page.serve({
-      "safety/summary": () => Response.json({ ...summary, flaggedPaymentEvents: null }),
+      "safety/summary": () => Response.json({ ...summary, flaggedPaymentEvents: null, newProblemReports: null }),
       "safety/approvals": () => Response.json({ items: [approval("1")], nextCursor: null }),
       "safety/budget-incidents": () => Response.json({ items: [], nextCursor: null }),
     });
     await page.render(<AdminSafetyPage />);
     expect(page.card("Suspended people")).toContain("5");
     expect(page.card("Payment events to check")).toBeNull();
+    expect(page.card("New problem reports")).toBeNull();
     expect(links()).toEqual(["/admin/runs?status=failed_or_timed_out", "/admin/runs?agentId=a1"]);
     expect(page.container.textContent).toContain("No budget alerts are open.");
   });

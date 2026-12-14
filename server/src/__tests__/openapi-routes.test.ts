@@ -91,6 +91,7 @@ const apiPrefixes: Record<string, string> = {
   "instance-admin-money.ts": "/api",
   "instance-admin-overview.ts": "/api",
   "instance-admin-reports.ts": "/api",
+  "problem-reports.ts": "/api",
   "me-workspace.ts": "/api",
   "credits.ts": "/api",
   "designer-chat.ts": "/api",

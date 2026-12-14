@@ -22,6 +22,7 @@ export const queryKeys = {
     list: (companyId: string) => ["chat", companyId, "list"] as const,
     detail: (companyId: string, id: string) => ["chat", companyId, "detail", id] as const,
   },
+  problemReports: (companyId: string) => ["problem-reports", companyId] as const,
   apps: {
     list: (companyId: string) => ["apps", companyId, "list"] as const,
   },

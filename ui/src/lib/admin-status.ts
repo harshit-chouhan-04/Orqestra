@@ -315,6 +315,23 @@ export function approvalStatusBadge(status: string): { status: string; label: st
   return { status, label: labelFor(APPROVAL_STATUS_LABEL, status) };
 }
 
+/** Problem report statuses in words. */
+export const PROBLEM_REPORT_STATUS_LABEL: Record<string, string> = {
+  new: "New",
+  in_progress: "Being looked at",
+  closed: "Closed",
+};
+
+const PROBLEM_REPORT_STATUS_TONE: Record<string, string> = {
+  new: "pending",
+  closed: "completed",
+};
+
+/** A badge for a problem report's status. */
+export function problemReportStatusBadge(status: string): { status: string; label: string } {
+  return { status: PROBLEM_REPORT_STATUS_TONE[status] ?? status, label: labelFor(PROBLEM_REPORT_STATUS_LABEL, status) };
+}
+
 /** What a budget covers, in words. */
 export const BUDGET_SCOPE_LABEL: Record<string, string> = {
   company: "Workspace",

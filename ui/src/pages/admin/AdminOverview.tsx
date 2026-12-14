@@ -51,6 +51,10 @@ export function attentionItems(attention: AdminOverview["attention"]): Attention
       key: "payments", count: attention.flaggedPaymentEvents ?? 0, to: "/admin/billing", permission: "admin.billing.read",
       text: `${counted(attention.flaggedPaymentEvents ?? 0, "payment event needs", "payment events need")} a look`,
     },
+    {
+      key: "problems", count: attention.newProblemReports ?? 0, to: "/admin/problem-reports?status=new", permission: "admin.support.read",
+      text: `${counted(attention.newProblemReports ?? 0, "new problem report hasn't", "new problem reports haven't")} been looked at`,
+    },
   ];
   return items.filter((item) => item.count > 0);
 }

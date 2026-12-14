@@ -194,6 +194,7 @@ import { instanceAdminWorkRoutes } from "./routes/instance-admin-work.js";
 import { instanceAdminMoneyRoutes } from "./routes/instance-admin-money.js";
 import { instanceAdminOverviewRoutes } from "./routes/instance-admin-overview.js";
 import { instanceAdminReportRoutes } from "./routes/instance-admin-reports.js";
+import { problemReportRoutes } from "./routes/problem-reports.js";
 import { createInstanceHealthSampler, instanceHealthSamplerMiddleware } from "./services/instance-health-samples.js";
 import { activityRoutes } from "./routes/activity.js";
 import { dashboardRoutes } from "./routes/dashboard.js";
@@ -849,6 +850,7 @@ export async function createApp(
   api.use(instanceAdminMoneyRoutes(db, { prices: openRouterPrices }));
   api.use(instanceAdminOverviewRoutes(db, { databaseBackupHealth: opts.databaseBackupHealth }));
   api.use(instanceAdminReportRoutes(db));
+  api.use(problemReportRoutes(db));
   api.use(builtInAgentRoutes(db));
   api.use(missionRoutes(db, opts.storageService));
   api.use(summarySlotRoutes(db));

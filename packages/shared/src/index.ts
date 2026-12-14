@@ -3240,3 +3240,4 @@ export * from "./onboarding-telemetry.js";
 export * from "./upstream-failure-codes.js";
 export * from "./headless/index.js";
 export * from "./instance-admin.js";
+export * from "./problem-reports.js";
