@@ -1781,6 +1781,14 @@ const INSTANCE_ADMIN_OPERATIONS = new Set([
   "GET /api/instance/admin/runs/{id}",
   "POST /api/instance/admin/runs/{id}/cancel",
   "POST /api/instance/admin/runs/{id}/retry",
+  // The Admin Console's money and models pages (assertInstancePermission in routes/instance-admin-money.ts).
+  "GET /api/instance/admin/orders/summary",
+  "GET /api/instance/admin/orders",
+  "GET /api/instance/admin/orders/{id}",
+  "GET /api/instance/admin/subscriptions/{id}",
+  "GET /api/instance/admin/usage",
+  "GET /api/instance/admin/models",
+  "POST /api/instance/admin/models/prices/refresh",
   // Instance-wide model price catalog (assertInstanceAdmin in routes/instance-model-prices.ts).
   "GET /api/instance/model-prices/openrouter",
   "POST /api/instance/model-prices/openrouter/refresh",
@@ -8766,6 +8774,168 @@ registry.registerPath({
     202: r.ok(z.object({ runId: z.string().nullable(), skipped: z.string().optional() }).strict()),
     400: r.badRequest, 401: r.unauthorized, 403: r.forbidden, 404: r.notFound, 409: r.conflict,
   },
+});
+
+const adminMoneyDateQuery = z.string().optional();
+const adminMoneyBuyerView = z.object({ userId: z.string(), name: z.string().nullable(), email: z.string().nullable() }).strict();
+const adminOrderStatusView = z.enum(["created", "paid", "failed", "refund_pending", "refunded", "partly_refunded"]);
+const adminOrderRowView = z.object({
+  id: z.string(), companyId: z.string(), companyName: z.string(), buyer: adminMoneyBuyerView, packId: z.string(), packName: z.string(),
+  credits: z.number().int(), amountMinor: z.number().int(), refundedMinor: z.number().int(), currency: z.string(),
+  status: adminOrderStatusView, provider: z.string(), createdAt: z.string(), paidAt: z.string().nullable(),
+}).strict();
+const adminMoneyTotalsView = z.object({
+  currency: z.string(), grossMinor: z.number().int(), refundedMinor: z.number().int(), netMinor: z.number().int(),
+  paidOrders: z.number().int(), planCharges: z.number().int(),
+}).strict();
+const adminPaymentEventView = z.object({
+  id: z.string(), provider: z.string(), providerEventId: z.string(), type: z.string(), outcome: z.string(), receivedAt: z.string(),
+}).strict();
+const adminLedgerEntryView = z.object({
+  id: z.string(), kind: z.string(), credits: z.string(), note: z.string().nullable(), createdAt: z.string(),
+}).strict();
+const adminUsageFiguresShape = {
+  costCents: z.number(), inputTokens: z.number().int(), cachedInputTokens: z.number().int(), outputTokens: z.number().int(),
+  events: z.number().int(), runs: z.number().int(),
+};
+const adminUsageFiguresView = z.object(adminUsageFiguresShape).strict();
+const adminUsageRowView = z.object({
+  ...adminUsageFiguresShape,
+  key: z.string().nullable(), label: z.string().nullable(), companyId: z.string().nullable(), companyName: z.string().nullable(),
+}).strict();
+const adminPriceListView = z.object({
+  state: z.string(), version: z.string().nullable(), modelCount: z.number().int(), retrievedAt: z.string().nullable(),
+  lastError: z.string().nullable(),
+}).strict();
+const adminModelPriceView = z.object({ inputPerMillionUsd: z.number().nullable(), outputPerMillionUsd: z.number().nullable() }).strict();
+
+registry.registerPath({
+  method: "get",
+  path: "/api/instance/admin/orders/summary",
+  tags: ["instance"],
+  summary: "Money taken on the instance",
+  description: "Needs admin.billing.read. Range [from, to), default the last 30 days, at most 366 days. byStatus counts orders created in the range. totals sums, per currency, one-time orders paid in the range (paid_at) and monthly plan charges made in the range (charged_at): gross, refunded and net in minor units. previousTotals covers the period of equal length before from. activePlans counts plans with status active; flaggedEvents counts payment events with outcome amount_mismatch, unmatched_refund or refund_failed.",
+  request: { query: z.object({ from: adminMoneyDateQuery, to: adminMoneyDateQuery }) },
+  responses: {
+    200: r.ok(z.object({
+      from: z.string(), to: z.string(), byStatus: z.record(z.string(), z.number().int()),
+      totals: z.array(adminMoneyTotalsView), previousTotals: z.array(adminMoneyTotalsView),
+      activePlans: z.number().int(), flaggedEvents: z.number().int(),
+    }).strict()),
+    400: r.badRequest, 401: r.unauthorized, 403: r.forbidden,
+  },
+});
+
+registry.registerPath({
+  method: "get",
+  path: "/api/instance/admin/orders",
+  tags: ["instance"],
+  summary: "Credit orders across every workspace",
+  description: "Needs admin.billing.read. Newest first, keyset paginated: pass nextCursor back as cursor. query matches the workspace name, the pack name or the order id; status, companyId and from/to (created time) filter. Never provider ids or payment details.",
+  request: {
+    query: z.object({
+      query: z.string().optional(), status: adminOrderStatusView.optional(), companyId: z.string().optional(),
+      from: adminMoneyDateQuery, to: adminMoneyDateQuery, cursor: z.string().optional(), limit: z.number().int().min(1).max(200).optional(),
+    }),
+  },
+  responses: {
+    200: r.ok(z.object({ items: z.array(adminOrderRowView), nextCursor: z.string().nullable() }).strict()),
+    400: r.badRequest, 401: r.unauthorized, 403: r.forbidden,
+  },
+});
+
+registry.registerPath({
+  method: "get",
+  path: "/api/instance/admin/orders/{id}",
+  tags: ["instance"],
+  summary: "One credit order",
+  description: "Needs admin.billing.read. The order, its provider events (metadata only, never the payload) and the ledger entries it caused: its purchase and each of its refunds, matched by exact ledger key. canRefund is true only when the viewer holds admin.billing.refund and the order is paid or partly refunded with money left. 404 for an unknown order.",
+  request: { params: z.object({ id: z.string() }) },
+  responses: {
+    200: r.ok(adminOrderRowView.extend({
+      events: z.array(adminPaymentEventView), ledger: z.array(adminLedgerEntryView), canRefund: z.boolean(),
+    }).strict()),
+    401: r.unauthorized, 403: r.forbidden, 404: r.notFound,
+  },
+});
+
+registry.registerPath({
+  method: "get",
+  path: "/api/instance/admin/subscriptions/{id}",
+  tags: ["instance"],
+  summary: "One monthly credit plan",
+  description: "Needs admin.billing.read. The plan, its monthly charges (newest first) and its provider events (metadata only, never the payload). 404 for an unknown plan.",
+  request: { params: z.object({ id: z.string() }) },
+  responses: {
+    200: r.ok(z.object({
+      id: z.string(), companyId: z.string(), companyName: z.string(), buyer: adminMoneyBuyerView, planId: z.string(), planName: z.string(),
+      credits: z.number().int(), amountMinor: z.number().int(), currency: z.string(), provider: z.string(), status: z.string(),
+      currentPeriodEnd: z.string().nullable(), cancelAtPeriodEnd: z.boolean(), createdAt: z.string(),
+      charges: z.array(z.object({
+        id: z.string(), amountMinor: z.number().int(), refundedMinor: z.number().int(), credits: z.number().int(), chargedAt: z.string(),
+      }).strict()),
+      events: z.array(adminPaymentEventView),
+    }).strict()),
+    401: r.unauthorized, 403: r.forbidden, 404: r.notFound,
+  },
+});
+
+registry.registerPath({
+  method: "get",
+  path: "/api/instance/admin/usage",
+  tags: ["instance"],
+  summary: "AI usage and cost across the instance",
+  description: "Needs admin.analytics.read. Cost events in [from, to) (occurred time), default the last 30 days, at most 366 days; 400 invalid_range otherwise. groupBy day (UTC date), workspace, user (rows with no person have key null), project, agent, model or provider; rows by cost, highest first (day: by date), at most limit, truncated when more exist. companyId and paidBy filter. creditsCharged is the usage and fee ledger entries created in the range, as a positive credit amount (companyId applies; paidBy does not); previousCreditsCharged is the same for the period of equal length before from. costCents is in US cents.",
+  request: {
+    query: z.object({
+      groupBy: z.enum(["day", "workspace", "user", "project", "agent", "model", "provider"]).optional(),
+      from: adminMoneyDateQuery, to: adminMoneyDateQuery, companyId: z.string().optional(),
+      paidBy: z.enum(["platform", "workspace", "subscription", "unknown"]).optional(), limit: z.number().int().min(1).max(200).optional(),
+    }),
+  },
+  responses: {
+    200: r.ok(z.object({
+      from: z.string(), to: z.string(), groupBy: z.string(), totals: adminUsageFiguresView, previousTotals: adminUsageFiguresView,
+      byPaidBy: z.record(z.string(), z.number()), creditsCharged: z.string(), previousCreditsCharged: z.string(), rows: z.array(adminUsageRowView), truncated: z.boolean(),
+    }).strict()),
+    400: r.badRequest, 401: r.unauthorized, 403: r.forbidden,
+  },
+});
+
+registry.registerPath({
+  method: "get",
+  path: "/api/instance/admin/models",
+  tags: ["instance"],
+  summary: "Providers and models",
+  description: "Needs admin.models.manage. The credits setting, whether the platform OpenRouter key is set (never the key), the payment provider's name, the price list's status (error redacted, at most 300 characters), each platform model with its list price in USD per million tokens and its usage in the range on any key, the top 20 models by cost, and usage by provider. Range [from, to), default the last 30 days, at most 366 days.",
+  request: { query: z.object({ from: adminMoneyDateQuery, to: adminMoneyDateQuery }) },
+  responses: {
+    200: r.ok(z.object({
+      from: z.string(), to: z.string(),
+      credits: z.object({
+        enabled: z.boolean(), markup: z.number(), creditValueUsdCents: z.number(), runCeilingCredits: z.number(),
+      }).strict(),
+      platformKeyConfigured: z.boolean(), paymentProvider: z.string().nullable(), priceList: adminPriceListView,
+      platformModels: z.array(z.object({ model: z.string(), price: adminModelPriceView.nullable(), usage: adminUsageFiguresView }).strict()),
+      topModels: z.array(z.object({
+        model: z.string(), provider: z.string(), usage: adminUsageFiguresView, onPlatformList: z.boolean(),
+      }).strict()),
+      providers: z.array(z.object({
+        provider: z.string(), usage: adminUsageFiguresView, models: z.number().int(), lastUsedAt: z.string().nullable(),
+      }).strict()),
+    }).strict()),
+    400: r.badRequest, 401: r.unauthorized, 403: r.forbidden,
+  },
+});
+
+registry.registerPath({
+  method: "post",
+  path: "/api/instance/admin/models/prices/refresh",
+  tags: ["instance"],
+  summary: "Refresh the model price list",
+  description: "Needs admin.models.manage. Reads the OpenRouter price list now (or waits for a read already running) and returns its status. Writes one admin.model_prices.refresh instance audit event with the reason, state, version and model count; outcome failed when the read ended in an error.",
+  request: { body: jsonBody(z.object({ reason: z.string().min(3).max(500) }).strict()) },
+  responses: { 200: r.ok(adminPriceListView), 400: r.badRequest, 401: r.unauthorized, 403: r.forbidden },
 });
 
 registry.registerPath({

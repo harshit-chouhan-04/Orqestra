@@ -78,3 +78,124 @@ export function runStatusBadge(status: string): { status: string; label: string 
 export function agentStatusBadge(status: string): { status: string; label: string } {
   return { status, label: sentenceCase(status) };
 }
+
+/* ---------------- Money and models ---------------- */
+
+/** A label from a map, or the code in sentence case when the map doesn't know it. Never a raw code. */
+export function labelFor(map: Readonly<Record<string, string>>, value: string): string {
+  return map[value] ?? sentenceCase(value);
+}
+
+/** Credit order statuses in words. */
+export const ORDER_STATUS_LABEL: Record<"created" | "paid" | "failed" | "refund_pending" | "refunded" | "partly_refunded", string> = {
+  created: "Not paid",
+  paid: "Paid",
+  failed: "Failed",
+  refund_pending: "Refund pending",
+  refunded: "Refunded",
+  partly_refunded: "Partly refunded",
+};
+
+const ORDER_STATUS_TONE: Record<string, string> = {
+  created: "pending",
+  paid: "succeeded",
+  failed: "failed",
+  refund_pending: "pending",
+  refunded: "cancelled",
+  partly_refunded: "warning",
+};
+
+/** A badge for a credit order's status. */
+export function orderStatusBadge(status: string): { status: string; label: string } {
+  return { status: ORDER_STATUS_TONE[status] ?? status, label: labelFor(ORDER_STATUS_LABEL, status) };
+}
+
+/** Monthly plan statuses in words. */
+export const PLAN_STATUS_LABEL: Record<string, string> = {
+  created: "Not paid",
+  active: "Active",
+  halted: "Payment failing",
+  cancelled: "Cancelled",
+  completed: "Ended",
+};
+
+const PLAN_STATUS_TONE: Record<string, string> = {
+  created: "pending",
+  active: "active",
+  halted: "failed",
+  cancelled: "cancelled",
+  completed: "completed",
+};
+
+/** A badge for a monthly plan's status. */
+export function planStatusBadge(status: string): { status: string; label: string } {
+  return { status: PLAN_STATUS_TONE[status] ?? status, label: labelFor(PLAN_STATUS_LABEL, status) };
+}
+
+/** What happened to a payment provider event, in words. */
+export const PAYMENT_EVENT_OUTCOME_LABEL: Record<string, string> = {
+  credited: "Credits added",
+  refunded: "Refund recorded",
+  failed: "Payment failed",
+  ignored: "Nothing to do",
+  no_order: "No matching order",
+  amount_mismatch: "Amount didn't match; no credits changed",
+  unmatched_refund: "Refund for an unknown payment",
+  refund_failed: "Refund failed at the provider",
+};
+
+/** Credit ledger entry kinds in words. */
+export const LEDGER_KIND_LABEL: Record<string, string> = {
+  grant: "Free credits",
+  usage: "AI usage",
+  fee: "Platform fee",
+  adjustment: "Manual adjustment",
+  purchase: "Purchase",
+  plan_refill: "Monthly plan refill",
+  refund: "Refund",
+  transfer_out: "Moved to another workspace",
+  transfer_in: "Moved from another workspace",
+};
+
+const PROVIDER_LABEL: Record<string, string> = {
+  razorpay: "Razorpay",
+  stripe: "Stripe",
+  openrouter: "OpenRouter",
+  openai: "OpenAI",
+  anthropic: "Anthropic",
+  google: "Google",
+  gemini: "Gemini",
+  mistral: "Mistral",
+  deepseek: "DeepSeek",
+  xai: "xAI",
+  cursor: "Cursor",
+  unknown: "Unknown",
+};
+
+/** A payment or model provider's name as people write it. */
+export function providerLabel(provider: string): string {
+  return PROVIDER_LABEL[provider.toLowerCase()] ?? sentenceCase(provider);
+}
+
+/** The model price list's state in words. */
+export const PRICE_LIST_STATE_LABEL: Record<string, string> = {
+  fresh: "Up to date",
+  due: "Due for a refresh",
+  stale: "Out of date; platform models are not priced",
+  missing: "Not fetched yet",
+  disabled: "Credits are off, so no price list is kept",
+};
+
+/** A badge tone for the price list's state. */
+export function priceListStateBadge(state: string): { status: string; label: string } {
+  const tone: Record<string, string> = { fresh: "succeeded", due: "pending", stale: "failed", missing: "warning", disabled: "paused" };
+  return { status: tone[state] ?? state, label: labelFor(PRICE_LIST_STATE_LABEL, state) };
+}
+
+/** Who paid for AI usage, in words. */
+export const PAID_BY_LABEL: Record<"platform" | "workspace" | "subscription" | "unknown", string> = {
+  platform: "Platform key",
+  workspace: "Workspace key",
+  subscription: "Subscription",
+  unknown: "Unknown",
+};

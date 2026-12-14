@@ -107,10 +107,10 @@ export function AdminShell() {
   );
 
   return (
-    <div className="flex min-h-dvh flex-col md:flex-row">
+    <div className="flex h-dvh flex-col overflow-hidden md:flex-row">
       {isMobile ? (
         <>
-          <div className="sticky top-0 z-20 flex items-center justify-between gap-2 border-b border-border bg-background px-2 py-2">
+          <div className="z-20 flex shrink-0 items-center justify-between gap-2 border-b border-border bg-background px-2 py-2">
             <div className="flex items-center gap-1">
               <Button variant="ghost" size="icon" aria-label="Open admin navigation" onClick={() => setNavOpen(true)}>
                 <Menu className="h-4 w-4" />
@@ -129,7 +129,7 @@ export function AdminShell() {
           </Sheet>
         </>
       ) : (
-        <aside className="sticky top-0 flex h-dvh w-60 shrink-0 flex-col border-r border-border bg-sidebar">
+        <aside className="flex h-full w-60 shrink-0 flex-col border-r border-border bg-sidebar">
           <AdminIdentity />
           <div className="min-h-0 flex-1 overflow-y-auto">
             <AdminNav groups={groups} />
@@ -137,7 +137,7 @@ export function AdminShell() {
           <div className="border-t border-border px-2 py-2">{signOutButton}</div>
         </aside>
       )}
-      <main className="min-w-0 flex-1">
+      <main className="min-h-0 min-w-0 flex-1 overflow-y-auto">
         <div className="mx-auto flex max-w-6xl flex-col gap-6 px-4 py-6 md:px-8">
           <Outlet />
         </div>

@@ -5,7 +5,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AdminWorkspacesPage, canAdjustCredits } from "./AdminWorkspaces";
-import { CreditOrders, CreditPlans, FlaggedPaymentEvents, formatRupees, refundAmountMinor } from "./AdminBilling";
+import { CreditPlans, FlaggedPaymentEvents, formatRupees, refundAmountMinor } from "./AdminBilling";
 
 const mocks = vi.hoisted(() => ({
   workspaces: vi.fn(), adjust: vi.fn(), signOut: vi.fn(), navigate: vi.fn(), orders: vi.fn(), subscriptions: vi.fn(), refund: vi.fn(), flagged: vi.fn(),
@@ -138,30 +138,9 @@ describe("the admin workspaces and billing pages", () => {
     expect(menuItem("Adjust credits")).toBeUndefined();
   });
 
-  it("lists credit orders across workspaces with their status", async () => {
-    mocks.orders.mockResolvedValue({ orders: [{
-      orderId: "o1", status: "partly_refunded", packId: "starter", packName: "Starter", credits: 500, amountMinor: 49_900,
-      currency: "INR", createdAt: "2026-12-10T10:00:00Z", paidAt: "2026-12-10T10:01:00Z",
-      companyId: "c1", companyName: "Ada's workspace", buyerEmail: "ada@example.com", refundedMinor: 9_980,
-    }] });
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    await act(async () => root.render(<QueryClientProvider client={client}><CreditOrders canRefund /></QueryClientProvider>));
-    await settle();
-    expect(container.textContent).toContain("Ada's workspace");
-    expect(container.textContent).toContain("₹499");
-    expect(container.textContent).toContain("−₹99.80 refunded");
-    expect(container.textContent).toContain("Partly refunded");
+  it("formats rupees for older callers", () => {
     expect(formatRupees(49_950)).toBe("₹499.50");
-    expect(button("Refund")).toBeDefined();
-
-    // Without the refund permission the order shows but offers no refund.
-    act(() => root.unmount());
-    root = createRoot(container);
-    const readOnly = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    await act(async () => root.render(<QueryClientProvider client={readOnly}><CreditOrders canRefund={false} /></QueryClientProvider>));
-    await settle();
-    expect(container.textContent).toContain("Partly refunded");
-    expect(button("Refund")).toBeUndefined();
+    expect(formatRupees(49_900)).toBe("₹499");
   });
 
   it("lists monthly plans with their status, and nothing before the first one", async () => {
@@ -186,26 +165,10 @@ describe("the admin workspaces and billing pages", () => {
     expect(container.textContent).toBe("");
   });
 
-  it("refunds a paid order from a dialog with an amount and a note", async () => {
+  it("reads a typed refund amount up to what is left", () => {
     expect(refundAmountMinor("399.20", 39_920)).toBe(39_920);
     expect(refundAmountMinor("400", 39_920)).toBeNull();
     expect(refundAmountMinor("0", 39_920)).toBeNull();
-    mocks.orders.mockResolvedValue({ orders: [{
-      orderId: "o1", status: "partly_refunded", packId: "starter", packName: "Starter", credits: 500, amountMinor: 49_900,
-      currency: "INR", createdAt: "2026-12-10T10:00:00Z", paidAt: "2026-12-10T10:01:00Z",
-      companyId: "c1", companyName: "Ada's workspace", buyerEmail: "ada@example.com", refundedMinor: 9_980,
-    }] });
-    mocks.refund.mockResolvedValue({ orderId: "o1", status: "refund_pending" });
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    await act(async () => root.render(<QueryClientProvider client={client}><CreditOrders canRefund /></QueryClientProvider>));
-    await settle();
-    await act(async () => { document.querySelector<HTMLButtonElement>('button[aria-label="Refund Starter for Ada\'s workspace"]')!.click(); });
-    await settle();
-    expect(document.body.textContent).toContain("Up to ₹399.20 can be refunded.");
-    await typeInto("Note", "Didn't need them");
-    await act(async () => { button("Refund ₹399.20")!.click(); });
-    await settle();
-    expect(mocks.refund).toHaveBeenCalledWith("o1", { amountMinor: 39_920, note: "Didn't need them" });
   });
 
   it("lists payment events that need a look", async () => {

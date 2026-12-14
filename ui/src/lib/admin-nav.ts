@@ -1,5 +1,5 @@
 import type { InstancePermission } from "@paperclipai/shared";
-import { Bot, Building2, CreditCard, Flag, Inbox, PlayCircle, ScrollText, Settings, ShieldCheck, Users, type LucideIcon } from "lucide-react";
+import { BarChart3, Bot, Building2, Cpu, CreditCard, Flag, Inbox, PlayCircle, ScrollText, Settings, ShieldCheck, Users, type LucideIcon } from "lucide-react";
 
 export interface AdminNavItem {
   to: string;
@@ -37,11 +37,15 @@ export const ADMIN_NAV: readonly AdminNavGroup[] = [
   },
   {
     label: "Money",
-    items: [{ to: "/admin/billing", label: "Orders & billing", icon: CreditCard, permission: "admin.billing.read" }],
+    items: [
+      { to: "/admin/billing", label: "Orders & billing", icon: CreditCard, permission: "admin.billing.read" },
+      { to: "/admin/usage", label: "Usage & cost", icon: BarChart3, permission: "admin.analytics.read" },
+    ],
   },
   {
     label: "Platform",
     items: [
+      { to: "/admin/models", label: "Models", icon: Cpu, permission: "admin.models.manage" },
       { to: "/admin/settings", label: "Settings", icon: Settings, permission: "admin.settings.manage" },
       { to: "/admin/flags", label: "Feature flags", icon: Flag, permission: "admin.flags.manage" },
     ],
