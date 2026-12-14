@@ -103,6 +103,7 @@ export function boardAuthService(db: Db) {
           id: authUsers.id,
           name: authUsers.name,
           email: authUsers.email,
+          suspendedAt: authUsers.suspendedAt,
         })
         .from(authUsers)
         .where(eq(authUsers.id, userId))

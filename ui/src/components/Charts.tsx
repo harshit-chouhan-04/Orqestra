@@ -145,39 +145,30 @@ export interface BarChartProps {
 }
 
 export function BarChart({ title, description, data, formatValue = defaultFormat, tone = 1, className }: BarChartProps) {
-  const titleId = useId();
-  const descId = useId();
   const max = useMemo(() => scaleMax(data.map((point) => point.value)), [data]);
-  const slot = data.length > 0 ? VIEW_WIDTH / data.length : VIEW_WIDTH;
-  const barWidth = slot * 0.7;
-  const series = useMemo(() => [{ name: title, points: data }], [title, data]);
+  // Horizontal bars with the category and value as text: every bar is labelled, and
+  // one bar reads as one row instead of a block filling the chart.
   return (
     <figure className={cn("flex flex-col gap-2", className)}>
-      <svg
-        role="img"
-        aria-labelledby={titleId}
-        aria-describedby={description ? descId : undefined}
-        viewBox={`0 0 ${VIEW_WIDTH} ${VIEW_HEIGHT}`}
-        preserveAspectRatio="none"
-        className="h-40 w-full"
-      >
-        <title id={titleId}>{title}</title>
-        {description ? <desc id={descId}>{description}</desc> : null}
+      <figcaption className="sr-only">{description ? `${title}. ${description}` : title}</figcaption>
+      <ul className="flex flex-col gap-2">
         {data.map((point, index) => {
-          const height = (Math.max(0, point.value) / max) * VIEW_HEIGHT;
+          const share = Math.max(0, point.value) / max;
           return (
-            <rect
-              key={`${point.label}-${index}`}
-              x={index * slot + (slot - barWidth) / 2}
-              y={VIEW_HEIGHT - height}
-              width={barWidth}
-              height={height}
-              className={SERIES_FILL[tone - 1]}
-            />
+            <li key={`${point.label}-${index}`} className="grid grid-cols-[minmax(0,10rem)_1fr_auto] items-center gap-3 text-sm">
+              <span className="truncate text-muted-foreground">{point.label}</span>
+              <span className="h-2 overflow-hidden rounded-full bg-muted" aria-hidden>
+                <span
+                  data-bar
+                  className={cn("block h-full rounded-full", SERIES_SWATCH[tone - 1])}
+                  style={{ width: `${Math.round(share * 1000) / 10}%` }}
+                />
+              </span>
+              <span className="font-mono tabular-nums">{formatValue(point.value)}</span>
+            </li>
           );
         })}
-      </svg>
-      <ChartDataTable caption={title} labels={data.map((point) => point.label)} series={series} format={formatValue} />
+      </ul>
     </figure>
   );
 }

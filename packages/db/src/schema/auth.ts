@@ -1,4 +1,4 @@
-import { pgTable, text, timestamp, boolean, uniqueIndex } from "drizzle-orm/pg-core";
+import { pgTable, text, timestamp, boolean, index, uniqueIndex } from "drizzle-orm/pg-core";
 
 export const authUsers = pgTable("user", {
   id: text("id").primaryKey(),
@@ -8,7 +8,16 @@ export const authUsers = pgTable("user", {
   image: text("image"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull(),
-});
+  // Admin Console (doc/plans/2026-12-13-orqestra-admin-console.md §4.2, §4.3).
+  // Better Auth maps only the fields it declares, so these never reach its
+  // responses; the auth middleware and admin routes read them directly.
+  suspendedAt: timestamp("suspended_at", { withTimezone: true }),
+  suspendedByUserId: text("suspended_by_user_id"),
+  suspensionReason: text("suspension_reason"),
+  lastActiveAt: timestamp("last_active_at", { withTimezone: true }),
+}, (table) => ({
+  lastActiveAtIdx: index("user_last_active_at_idx").on(table.lastActiveAt),
+}));
 
 export const authSessions = pgTable("session", {
   id: text("id").primaryKey(),

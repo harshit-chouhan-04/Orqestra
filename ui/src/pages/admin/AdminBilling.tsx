@@ -12,7 +12,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { useAdminPermissions } from "@/hooks/useAdminMe";
 import { queryKeys } from "@/lib/queryKeys";
 
-const ORDER_STATUS_LABEL: Record<InstanceCreditOrderRow["status"], string> = {
+export const ORDER_STATUS_LABEL: Record<InstanceCreditOrderRow["status"], string> = {
   created: "Not paid",
   paid: "Paid",
   failed: "Failed",

@@ -62,7 +62,7 @@ export function IssueAssigneePausedNotice({
   }
 
   const isBudgetPause = agent.pauseReason === "budget";
-  const canResume = Boolean(onResume) && !isBudgetPause && agent.pauseReason !== "company_archived";
+  const canResume = Boolean(onResume) && !isBudgetPause && agent.pauseReason !== "company_archived" && agent.pauseReason !== "admin";
 
   const title = isBudgetPause ? (
     <>
@@ -78,6 +78,8 @@ export function IssueAssigneePausedNotice({
     ? "Messages won’t get a reply until this is resolved."
     : agent.pauseReason === "company_archived"
       ? "Messages won’t get a reply while this company is archived."
+      : agent.pauseReason === "admin"
+        ? "Suspended by an admin. Messages won’t get a reply until an admin resumes this workspace."
       : agent.pauseReason === "import"
         ? "Imported paused — resume to get replies."
         : "Messages won’t get a reply until resumed.";

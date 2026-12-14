@@ -744,6 +744,14 @@ export const queryKeys = {
     roles: ["instance", "admin", "roles"] as const,
     audit: (filters: Record<string, string | undefined>) => ["instance", "admin", "audit", filters] as const,
     userSearch: (query: string) => ["instance", "admin", "user-search", query] as const,
+    /** Prefix of every audit query, for invalidation after an audited change. */
+    auditAll: ["instance", "admin", "audit"] as const,
+    peopleSummary: ["instance", "admin", "people-summary"] as const,
+    /** Prefix of every user list query. */
+    usersAll: ["instance", "admin", "users"] as const,
+    users: (filters: Record<string, string | undefined>) => ["instance", "admin", "users", filters] as const,
+    user: (userId: string) => ["instance", "admin", "user", userId] as const,
+    workspace: (companyId: string) => ["instance", "admin", "workspace", companyId] as const,
   },
   stagingCommit: ["staging-commit"] as const,
   cloud: {

@@ -35,6 +35,9 @@ import { AdminAuditPage } from "./pages/admin/AdminAudit";
 import { AdminBillingPage } from "./pages/admin/AdminBilling";
 import { AdminFlagsPage, AdminSettingsPage } from "./pages/admin/AdminPlatform";
 import { AdminRolesPage } from "./pages/admin/AdminRoles";
+import { AdminUserDetailPage } from "./pages/admin/AdminUserDetail";
+import { AdminUsersPage } from "./pages/admin/AdminUsers";
+import { AdminWorkspaceDetailPage } from "./pages/admin/AdminWorkspaceDetail";
 import { AdminWorkspacesPage } from "./pages/admin/AdminWorkspaces";
 import { QueryErrorState } from "./components/QueryView";
 import { AGENT_FILTER_TABS } from "./lib/agent-filter-tabs";
@@ -831,7 +834,10 @@ export function App() {
           <Route path="onboarding" element={<OnboardingRoutePage />} />
           <Route path="admin" element={<AdminShell />}>
             <Route index element={<AdminIndexRedirect />} />
+            <Route path="users" element={<RequireAdminPermission permission="admin.users.read"><AdminUsersPage /></RequireAdminPermission>} />
+            <Route path="users/:userId" element={<RequireAdminPermission permission="admin.users.read"><AdminUserDetailPage /></RequireAdminPermission>} />
             <Route path="workspaces" element={<RequireAdminPermission permission="admin.workspaces.read"><AdminWorkspacesPage /></RequireAdminPermission>} />
+            <Route path="workspaces/:companyId" element={<RequireAdminPermission permission="admin.workspaces.read"><AdminWorkspaceDetailPage /></RequireAdminPermission>} />
             <Route path="roles" element={<RequireAdminPermission permission="admin.roles.read"><AdminRolesPage /></RequireAdminPermission>} />
             <Route path="billing" element={<RequireAdminPermission permission="admin.billing.read"><AdminBillingPage /></RequireAdminPermission>} />
             <Route path="settings" element={<RequireAdminPermission permission="admin.settings.manage"><AdminSettingsPage /></RequireAdminPermission>} />

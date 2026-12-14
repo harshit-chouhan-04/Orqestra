@@ -1,5 +1,5 @@
 import type { InstancePermission } from "@paperclipai/shared";
-import { Building2, CreditCard, Flag, ScrollText, Settings, ShieldCheck, type LucideIcon } from "lucide-react";
+import { Building2, CreditCard, Flag, ScrollText, Settings, ShieldCheck, Users, type LucideIcon } from "lucide-react";
 
 export interface AdminNavItem {
   to: string;
@@ -22,6 +22,7 @@ export const ADMIN_NAV: readonly AdminNavGroup[] = [
   {
     label: "People",
     items: [
+      { to: "/admin/users", label: "Users", icon: Users, permission: "admin.users.read" },
       { to: "/admin/workspaces", label: "Workspaces", icon: Building2, permission: "admin.workspaces.read" },
       { to: "/admin/roles", label: "Roles", icon: ShieldCheck, permission: "admin.roles.read" },
     ],
