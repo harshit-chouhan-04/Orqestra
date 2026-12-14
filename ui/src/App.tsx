@@ -34,7 +34,12 @@ import { AdminIndexRedirect, AdminShell, RequireAdminPermission } from "./compon
 import { AdminAuditPage } from "./pages/admin/AdminAudit";
 import { AdminBillingPage } from "./pages/admin/AdminBilling";
 import { AdminFlagsPage, AdminSettingsPage } from "./pages/admin/AdminPlatform";
+import { AdminHealthPage } from "./pages/admin/AdminHealth";
+import { AdminIntegrationsPage } from "./pages/admin/AdminIntegrations";
 import { AdminModelsPage } from "./pages/admin/AdminModels";
+import { AdminOverviewPage } from "./pages/admin/AdminOverview";
+import { AdminReportsPage } from "./pages/admin/AdminReports";
+import { AdminSafetyPage } from "./pages/admin/AdminSafety";
 import { AdminOrderDetailPage } from "./pages/admin/AdminOrderDetail";
 import { AdminPlanDetailPage } from "./pages/admin/AdminPlanDetail";
 import { AdminUsagePage } from "./pages/admin/AdminUsage";
@@ -843,6 +848,7 @@ export function App() {
           <Route path="onboarding" element={<OnboardingRoutePage />} />
           <Route path="admin" element={<AdminShell />}>
             <Route index element={<AdminIndexRedirect />} />
+            <Route path="overview" element={<RequireAdminPermission permission="admin.analytics.read"><AdminOverviewPage /></RequireAdminPermission>} />
             <Route path="users" element={<RequireAdminPermission permission="admin.users.read"><AdminUsersPage /></RequireAdminPermission>} />
             <Route path="users/:userId" element={<RequireAdminPermission permission="admin.users.read"><AdminUserDetailPage /></RequireAdminPermission>} />
             <Route path="workspaces" element={<RequireAdminPermission permission="admin.workspaces.read"><AdminWorkspacesPage /></RequireAdminPermission>} />
@@ -857,6 +863,10 @@ export function App() {
             <Route path="billing/orders/:orderId" element={<RequireAdminPermission permission="admin.billing.read"><AdminOrderDetailPage /></RequireAdminPermission>} />
             <Route path="billing/plans/:subscriptionId" element={<RequireAdminPermission permission="admin.billing.read"><AdminPlanDetailPage /></RequireAdminPermission>} />
             <Route path="usage" element={<RequireAdminPermission permission="admin.analytics.read"><AdminUsagePage /></RequireAdminPermission>} />
+            <Route path="health" element={<RequireAdminPermission permission="admin.settings.read"><AdminHealthPage /></RequireAdminPermission>} />
+            <Route path="integrations" element={<RequireAdminPermission permission="admin.settings.read"><AdminIntegrationsPage /></RequireAdminPermission>} />
+            <Route path="safety" element={<RequireAdminPermission permission="admin.runs.read"><AdminSafetyPage /></RequireAdminPermission>} />
+            <Route path="reports" element={<RequireAdminPermission permission="admin.reports.export"><AdminReportsPage /></RequireAdminPermission>} />
             <Route path="models" element={<RequireAdminPermission permission="admin.models.manage"><AdminModelsPage /></RequireAdminPermission>} />
             <Route path="settings" element={<RequireAdminPermission permission="admin.settings.manage"><AdminSettingsPage /></RequireAdminPermission>} />
             <Route path="flags" element={<RequireAdminPermission permission="admin.flags.manage"><AdminFlagsPage /></RequireAdminPermission>} />

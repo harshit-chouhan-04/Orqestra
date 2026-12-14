@@ -51,18 +51,13 @@ function totalsByCurrency(current: AdminMoneyTotals[], previous: AdminMoneyTotal
   }));
 }
 
-export function OrderSummaryCards({ data }: { data: AdminOrderSummary }) {
-  const rows = totalsByCurrency(data.totals, data.previousTotals);
+/** Gross, refunded and net for each currency, against the period before. Currencies are never added together. */
+export function MoneyTotalsCards({ current, previous }: { current: AdminMoneyTotals[]; previous: AdminMoneyTotals[] }) {
+  const rows = totalsByCurrency(current, previous);
   const multiple = rows.length > 1;
-  const paidOrders = data.totals.reduce((sum, item) => sum + item.paidOrders, 0);
-  const planCharges = data.totals.reduce((sum, item) => sum + item.planCharges, 0);
-  const previousPaidOrders = data.previousTotals.reduce((sum, item) => sum + item.paidOrders, 0);
-  const previousPlanCharges = data.previousTotals.reduce((sum, item) => sum + item.planCharges, 0);
   return (
-    <section aria-label="Money in this range" className="flex flex-col gap-3">
-      {rows.length === 0 ? (
-        <p className="text-sm text-muted-foreground">No money came in during this range. Paid orders and plan charges show here; pick a longer range to look further back.</p>
-      ) : rows.map(({ currency, now, before }) => (
+    <>
+      {rows.map(({ currency, now, before }) => (
         <div key={currency} className="grid grid-cols-1 gap-3 sm:grid-cols-3" data-currency={currency}>
           <MetricCard appearance="card" icon={Wallet} value={formatMoney(now.grossMinor, currency)}
             label={multiple ? `Gross in ${currency}` : "Gross"} description={changeVsPrevious(now.grossMinor, before.grossMinor)} />
@@ -72,6 +67,20 @@ export function OrderSummaryCards({ data }: { data: AdminOrderSummary }) {
             label={multiple ? `Net in ${currency}` : "Net"} description={changeVsPrevious(now.netMinor, before.netMinor)} />
         </div>
       ))}
+    </>
+  );
+}
+
+export function OrderSummaryCards({ data }: { data: AdminOrderSummary }) {
+  const paidOrders = data.totals.reduce((sum, item) => sum + item.paidOrders, 0);
+  const planCharges = data.totals.reduce((sum, item) => sum + item.planCharges, 0);
+  const previousPaidOrders = data.previousTotals.reduce((sum, item) => sum + item.paidOrders, 0);
+  const previousPlanCharges = data.previousTotals.reduce((sum, item) => sum + item.planCharges, 0);
+  return (
+    <section aria-label="Money in this range" className="flex flex-col gap-3">
+      {data.totals.length + data.previousTotals.length === 0 ? (
+        <p className="text-sm text-muted-foreground">No money came in during this range. Paid orders and plan charges show here; pick a longer range to look further back.</p>
+      ) : <MoneyTotalsCards current={data.totals} previous={data.previousTotals} />}
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <MetricCard appearance="card" icon={ShoppingCart} value={formatNumber(paidOrders)} label="Paid orders" description={changeVsPrevious(paidOrders, previousPaidOrders)} />
         <MetricCard appearance="card" icon={Repeat} value={formatNumber(planCharges)} label="Plan charges" description={changeVsPrevious(planCharges, previousPlanCharges)} />

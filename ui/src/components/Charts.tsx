@@ -22,29 +22,45 @@ export interface ChartPoint {
   value: number;
 }
 
+/** A line chart point. Null means nothing was recorded: the line breaks there, and it never reads as zero. */
+export interface LineChartPoint {
+  label: string;
+  value: number | null;
+}
+
 export interface ChartSeries {
   name: string;
-  points: readonly ChartPoint[];
+  points: readonly LineChartPoint[];
 }
 
 type ValueFormatter = (value: number) => string;
 const defaultFormat: ValueFormatter = (value) => value.toLocaleString();
 
-function scaleMax(values: readonly number[]): number {
-  const max = Math.max(0, ...values);
+function scaleMax(values: readonly (number | null)[]): number {
+  const max = Math.max(0, ...values.map((value) => value ?? 0));
   return max === 0 ? 1 : max;
 }
 
-function linePath(values: readonly number[], max: number, width: number, height: number): string {
-  if (values.length === 0) return "";
+/** The line through the values, broken at each null. A value with gaps on both sides is drawn as a dot. */
+function linePath(values: readonly (number | null)[], max: number, width: number, height: number): string {
   const step = values.length > 1 ? width / (values.length - 1) : 0;
-  return values
-    .map((value, index) => {
-      const x = values.length > 1 ? index * step : width / 2;
-      const y = height - (Math.max(0, value) / max) * height;
-      return `${index === 0 ? "M" : "L"}${x.toFixed(2)} ${y.toFixed(2)}`;
-    })
-    .join(" ");
+  const commands: string[] = [];
+  values.forEach((value, index) => {
+    if (value == null) return;
+    const x = values.length > 1 ? index * step : width / 2;
+    const y = height - (Math.max(0, value) / max) * height;
+    const point = `${x.toFixed(2)} ${y.toFixed(2)}`;
+    const starts = values[index - 1] == null;
+    commands.push(`${starts ? "M" : "L"}${point}`);
+    // A zero-length segment shows as a dot under the round line cap.
+    if (starts && values[index + 1] == null) commands.push(`L${point}`);
+  });
+  return commands.join(" ");
+}
+
+function formatPoint(point: LineChartPoint | undefined, format: ValueFormatter): string {
+  if (!point) return "—";
+  return point.value == null ? "No data" : format(point.value);
 }
 
 function ChartDataTable({ caption, labels, series, format }: {
@@ -54,25 +70,29 @@ function ChartDataTable({ caption, labels, series, format }: {
   format: ValueFormatter;
 }) {
   return (
-    <table className="sr-only">
-      <caption>{caption}</caption>
-      <thead>
-        <tr>
-          <th scope="col">Label</th>
-          {series.map((item) => <th key={item.name} scope="col">{item.name}</th>)}
-        </tr>
-      </thead>
-      <tbody>
-        {labels.map((label, index) => (
-          <tr key={`${label}-${index}`}>
-            <th scope="row">{label}</th>
-            {series.map((item) => (
-              <td key={item.name}>{item.points[index] ? format(item.points[index]!.value) : "—"}</td>
-            ))}
+    // A table ignores a height below its content, so the hiding goes on a wrapper: a long
+    // series would otherwise stretch the page it sits on.
+    <div className="sr-only">
+      <table>
+        <caption>{caption}</caption>
+        <thead>
+          <tr>
+            <th scope="col">Label</th>
+            {series.map((item) => <th key={item.name} scope="col">{item.name}</th>)}
           </tr>
-        ))}
-      </tbody>
-    </table>
+        </thead>
+        <tbody>
+          {labels.map((label, index) => (
+            <tr key={`${label}-${index}`}>
+              <th scope="row">{label}</th>
+              {series.map((item) => (
+                <td key={item.name}>{formatPoint(item.points[index], format)}</td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
   );
 }
 

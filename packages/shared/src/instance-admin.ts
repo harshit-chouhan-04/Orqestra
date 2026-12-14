@@ -400,8 +400,11 @@ export interface AdminAgentSummary {
   byModel: Record<string, number>;
 }
 
+/** A runs list filter for every unsuccessful end: the runs the "failed" counts add up. */
+export const ADMIN_RUN_STATUS_UNSUCCESSFUL = "failed_or_timed_out";
+
 export const adminRunListQuerySchema = z.object({
-  /** A run status from HEARTBEAT_RUN_STATUSES. */
+  /** A run status from HEARTBEAT_RUN_STATUSES, or ADMIN_RUN_STATUS_UNSUCCESSFUL. */
   status: z.string().trim().max(40).optional(),
   companyId: z.string().uuid().optional(),
   agentId: z.string().uuid().optional(),
@@ -720,3 +723,312 @@ export const adminPriceRefreshSchema = z.object({
   reason: z.string().trim().min(3).max(500),
 }).strict();
 export type AdminPriceRefreshInput = z.infer<typeof adminPriceRefreshSchema>;
+
+/* ---------------- Phase 5: overview, health, integrations, safety, reports ---------------- */
+// Overview is read under admin.analytics.read, health and integrations under
+// admin.settings.read, approvals and safety under admin.runs.read. An export
+// needs admin.reports.export plus the read permission of the data it holds.
+// Money is null for a viewer without admin.billing.read.
+// Never returned: key hashes or scopes, credentials or their references,
+// connection config, delivery payloads or headers, approval payloads or notes.
+// Error text is redacted and cut.
+
+const ADMIN_OVERVIEW_DATE = z.string().datetime({ offset: true });
+
+export const adminOverviewQuerySchema = z.object({
+  /** Defaults to 30 days before `to`; the range may span at most 366 days. */
+  from: ADMIN_OVERVIEW_DATE.optional(),
+  to: ADMIN_OVERVIEW_DATE.optional(),
+}).strict();
+export type AdminOverviewQuery = z.infer<typeof adminOverviewQuerySchema>;
+
+export interface AdminOverviewFigures {
+  newUsers: number;
+  newWorkspaces: number;
+  requestsCreated: number;
+  requestsCompleted: number;
+  /** Runs that finished in the range, by outcome. `runsFailed` includes timed-out runs, never cancelled ones. */
+  runsSucceeded: number;
+  runsFailed: number;
+  runsCancelled: number;
+  aiCostCents: number;
+}
+
+export interface AdminOverviewDay {
+  /** YYYY-MM-DD, UTC. Every day in the range is present, with zeros where nothing happened. */
+  date: string;
+  newUsers: number;
+  requestsCreated: number;
+  runsSucceeded: number;
+  runsFailed: number;
+  aiCostCents: number;
+}
+
+export interface AdminOverview {
+  from: string;
+  to: string;
+  figures: AdminOverviewFigures;
+  /** The period of equal length just before `from`. */
+  previousFigures: AdminOverviewFigures;
+  /** Now, whatever the range. */
+  now: {
+    users: number;
+    workspaces: number;
+    activeUsers1d: number;
+    activeUsers7d: number;
+    activeUsers30d: number;
+    /** The oldest activity mark still stored; null when no activity was recorded yet. */
+    activityTrackedSince: string | null;
+    runsRunning: number;
+    runsQueued: number;
+  };
+  /** Null when the viewer lacks admin.billing.read. */
+  money: { totals: AdminMoneyTotals[]; previousTotals: AdminMoneyTotals[] } | null;
+  /** Things someone should look at now. */
+  attention: {
+    pendingApprovals: number;
+    openBudgetIncidents: number;
+    connectionsNeedingAttention: number;
+    failedDeliveries7d: number;
+    /** Null when the viewer lacks admin.billing.read. */
+    flaggedPaymentEvents: number | null;
+  };
+  days: AdminOverviewDay[];
+}
+
+/* Health */
+
+export const ADMIN_HEALTH_WINDOWS = ["24h", "7d", "30d"] as const;
+export type AdminHealthWindow = (typeof ADMIN_HEALTH_WINDOWS)[number];
+export const adminHealthHistoryQuerySchema = z.object({
+  window: z.enum(ADMIN_HEALTH_WINDOWS).default("24h"),
+}).strict();
+export type AdminHealthHistoryQuery = z.infer<typeof adminHealthHistoryQuerySchema>;
+
+export const INSTANCE_HEALTH_SAMPLE_INTERVAL_MS = 5 * 60_000;
+export const INSTANCE_HEALTH_SAMPLE_RETENTION_DAYS = 30;
+
+export const ADMIN_HEALTH_STATES = ["ok", "warning", "problem", "unknown"] as const;
+export type AdminHealthState = (typeof ADMIN_HEALTH_STATES)[number];
+
+export interface AdminHealthNow {
+  checkedAt: string;
+  version: string;
+  startedAt: string | null;
+  database: { state: AdminHealthState; latencyMs: number | null };
+  /** Server processes holding a live lease, which a server does only while it has work in progress. Null when the database could not be read, never zero. */
+  servers: { state: AdminHealthState; live: number | null };
+  backups: { state: AdminHealthState; enabled: boolean; warningCodes: string[] };
+  /** Null when the database could not be read. */
+  runs: {
+    running: number;
+    queued: number;
+    /** When the longest-waiting queued run was created. */
+    oldestQueuedAt: string | null;
+    failed24h: number;
+    finished24h: number;
+  } | null;
+  /** Counts are null when the database could not be read. */
+  pluginJobs: { state: AdminHealthState; failed24h: number | null; finished24h: number | null };
+}
+
+export interface AdminHealthPoint {
+  /** Start of the bucket. */
+  at: string;
+  /** Null when no sample was taken: the instance was idle or down. Never read as zero. */
+  databaseLatencyMs: number | null;
+  runsRunning: number | null;
+  runsQueued: number | null;
+  serversLive: number | null;
+  /** Signed-in API requests and the ones that ended in a 5xx. */
+  requests: number | null;
+  serverErrors: number | null;
+}
+
+export interface AdminHealthHistory {
+  window: AdminHealthWindow;
+  from: string;
+  to: string;
+  bucketMinutes: number;
+  /** The first stored sample; null when none was taken yet. */
+  firstSampleAt: string | null;
+  points: AdminHealthPoint[];
+}
+
+/* Integrations */
+
+const ADMIN_LIST_PAGE = {
+  cursor: z.string().max(400).optional(),
+  limit: z.coerce.number().int().min(1).max(200).default(50),
+};
+
+export interface AdminIntegrationsSummary {
+  connections: { total: number; enabled: number; needingAttention: number };
+  failedDeliveries7d: number;
+  apiKeys: { active: number; expired: number; revoked: number };
+  plugins: Array<{ id: string; pluginKey: string; version: string; status: string; lastError: string | null; updatedAt: string }>;
+}
+
+export const adminConnectionListQuerySchema = z.object({
+  query: z.string().trim().max(200).optional(),
+  /** `true` keeps only connections whose health needs attention. */
+  attention: z.enum(["true", "false"]).optional(),
+  companyId: z.string().uuid().optional(),
+  ...ADMIN_LIST_PAGE,
+}).strict();
+export type AdminConnectionListQuery = z.infer<typeof adminConnectionListQuerySchema>;
+
+export interface AdminConnectionRow {
+  id: string;
+  name: string;
+  applicationName: string;
+  companyId: string;
+  companyName: string;
+  status: string;
+  enabled: boolean;
+  healthStatus: string;
+  needsAttention: boolean;
+  healthMessage: string | null;
+  healthCheckedAt: string | null;
+  createdAt: string;
+}
+export interface AdminConnectionPage { items: AdminConnectionRow[]; nextCursor: string | null }
+
+export const ADMIN_DELIVERY_SOURCES = ["app_event", "plugin_webhook"] as const;
+export type AdminDeliverySource = (typeof ADMIN_DELIVERY_SOURCES)[number];
+export const adminDeliveryListQuerySchema = z.object({
+  source: z.enum(ADMIN_DELIVERY_SOURCES).optional(),
+  companyId: z.string().uuid().optional(),
+  ...ADMIN_LIST_PAGE,
+}).strict();
+export type AdminDeliveryListQuery = z.infer<typeof adminDeliveryListQuerySchema>;
+
+/** A delivery that failed. Its payload and headers are never returned. */
+export interface AdminDeliveryRow {
+  id: string;
+  source: AdminDeliverySource;
+  /** The app provider, or the plugin's key. */
+  provider: string;
+  /** The event name, or the plugin's webhook key. */
+  event: string;
+  companyId: string | null;
+  companyName: string | null;
+  attempts: number | null;
+  error: string | null;
+  createdAt: string;
+}
+export interface AdminDeliveryPage { items: AdminDeliveryRow[]; nextCursor: string | null }
+
+export const ADMIN_API_KEY_KINDS = ["agent", "person"] as const;
+export type AdminApiKeyKind = (typeof ADMIN_API_KEY_KINDS)[number];
+export const ADMIN_API_KEY_STATES = ["active", "expired", "revoked"] as const;
+export type AdminApiKeyState = (typeof ADMIN_API_KEY_STATES)[number];
+export const adminApiKeyListQuerySchema = z.object({
+  kind: z.enum(ADMIN_API_KEY_KINDS).optional(),
+  state: z.enum(ADMIN_API_KEY_STATES).optional(),
+  companyId: z.string().uuid().optional(),
+  ...ADMIN_LIST_PAGE,
+}).strict();
+export type AdminApiKeyListQuery = z.infer<typeof adminApiKeyListQuerySchema>;
+
+/** An API key as metadata: never the key, its hash, a prefix or its scopes. */
+export interface AdminApiKeyRow {
+  id: string;
+  kind: AdminApiKeyKind;
+  name: string;
+  /** The agent or person who uses it. */
+  ownerId: string;
+  ownerName: string | null;
+  companyId: string | null;
+  companyName: string | null;
+  state: AdminApiKeyState;
+  createdAt: string;
+  lastUsedAt: string | null;
+  expiresAt: string | null;
+}
+export interface AdminApiKeyPage { items: AdminApiKeyRow[]; nextCursor: string | null }
+
+/* Approvals and safety: read-only. Decisions stay with the workspace. */
+
+export interface AdminSafetySummary {
+  pendingApprovals: number;
+  oldestPendingApprovalAt: string | null;
+  openBudgetIncidents: number;
+  /** Open incidents that reached the hard limit. */
+  openHardStops: number;
+  failedRuns24h: number;
+  suspendedUsers: number;
+  /** Null when the viewer lacks admin.billing.read. */
+  flaggedPaymentEvents: number | null;
+}
+
+export const adminApprovalListQuerySchema = z.object({
+  /** A status from APPROVAL_STATUSES, or `all`. */
+  status: z.enum(["pending", "revision_requested", "approved", "rejected", "cancelled", "all"]).default("pending"),
+  companyId: z.string().uuid().optional(),
+  ...ADMIN_LIST_PAGE,
+}).strict();
+export type AdminApprovalListQuery = z.infer<typeof adminApprovalListQuerySchema>;
+
+/** An approval as metadata. The request's payload and the decision note are never returned. */
+export interface AdminApprovalRow {
+  id: string;
+  type: string;
+  status: string;
+  companyId: string;
+  companyName: string;
+  requestedBy: { kind: "agent" | "person"; id: string; name: string | null } | null;
+  createdAt: string;
+  decidedAt: string | null;
+}
+export interface AdminApprovalPage { items: AdminApprovalRow[]; nextCursor: string | null }
+
+export const adminBudgetIncidentListQuerySchema = z.object({
+  status: z.enum(["open", "all"]).default("open"),
+  companyId: z.string().uuid().optional(),
+  ...ADMIN_LIST_PAGE,
+}).strict();
+export type AdminBudgetIncidentListQuery = z.infer<typeof adminBudgetIncidentListQuerySchema>;
+
+export interface AdminBudgetIncidentRow {
+  id: string;
+  companyId: string;
+  companyName: string;
+  scopeType: string;
+  scopeId: string;
+  scopeName: string | null;
+  metric: string;
+  windowKind: string;
+  thresholdType: string;
+  amountLimit: number;
+  amountObserved: number;
+  status: string;
+  createdAt: string;
+  resolvedAt: string | null;
+}
+export interface AdminBudgetIncidentPage { items: AdminBudgetIncidentRow[]; nextCursor: string | null }
+
+/* Reports */
+
+export const ADMIN_REPORTS = ["users", "workspaces", "requests", "runs", "orders", "usage"] as const;
+export type AdminReportName = (typeof ADMIN_REPORTS)[number];
+
+/** What an export needs besides admin.reports.export: the permission that shows the same data on screen. */
+export const ADMIN_REPORT_PERMISSIONS: Record<AdminReportName, InstancePermission> = {
+  users: "admin.users.read",
+  workspaces: "admin.workspaces.read",
+  requests: "admin.runs.read",
+  runs: "admin.runs.read",
+  orders: "admin.billing.read",
+  usage: "admin.analytics.read",
+};
+
+export const ADMIN_REPORT_MAX_ROWS = 20_000;
+
+/** The response is text/csv. `X-Report-Rows` counts the rows and `X-Report-Truncated: true` marks a capped file. */
+export const adminReportExportSchema = z.object({
+  from: ADMIN_OVERVIEW_DATE,
+  to: ADMIN_OVERVIEW_DATE,
+  reason: z.string().trim().min(3).max(500),
+}).strict();
+export type AdminReportExportInput = z.infer<typeof adminReportExportSchema>;

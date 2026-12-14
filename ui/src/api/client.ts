@@ -4,7 +4,7 @@ import { tenantSessionRecovery } from "@/lib/tenant-session-recovery";
 import { ApiError, apiErrorFromResponse } from "./api-error";
 import { errorCopy } from "./errors";
 export { ApiError, apiErrorFromResponse, type ApiErrorOptions } from "./api-error";
-import { readApiJson } from "./response";
+import { ApiUnavailableError, readApiJson } from "./response";
 
 const BASE = "/api";
 
@@ -152,6 +152,40 @@ export async function requestResponse(path: string, init?: RequestInit): Promise
   return res;
 }
 
+/** A file the server built for one request. */
+export interface ApiFile {
+  blob: Blob;
+  /** The name from `Content-Disposition`, or null when the server gave none. */
+  filename: string | null;
+  headers: Headers;
+}
+
+function contentDispositionFilename(header: string | null): string | null {
+  if (!header) return null;
+  const encoded = /filename\*\s*=\s*UTF-8''([^;]+)/i.exec(header)?.[1];
+  if (encoded) {
+    try {
+      return decodeURIComponent(encoded.trim());
+    } catch {
+      // Malformed encoding: use the plain name.
+    }
+  }
+  const plain = /filename\s*=\s*(?:"([^"]*)"|([^;]+))/i.exec(header);
+  return (plain?.[1] ?? plain?.[2])?.trim() || null;
+}
+
+/** POST for a file. Credentials and failures work as for JSON requests. */
+async function postForFile(path: string, body: unknown, contentType: string): Promise<ApiFile> {
+  const res = await requestResponse(path, { method: "POST", body: JSON.stringify(body) });
+  // A proxy's HTML page can arrive with status 200 during a deployment; never save it as the file.
+  if (!res.headers.get("Content-Type")?.toLowerCase().startsWith(contentType)) throw new ApiUnavailableError(res.status);
+  return {
+    blob: await res.blob(),
+    filename: contentDispositionFilename(res.headers.get("Content-Disposition")),
+    headers: res.headers,
+  };
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await requestResponse(path, init);
   if (res.status === 204) return undefined as T;
@@ -290,6 +324,7 @@ export const api = {
       // the boundary. Extra headers (e.g. an async opt-in) may still ride along.
       ...(options?.headers ? { headers: options.headers } : {}),
     }),
+  postForFile,
   put: <T>(path: string, body: unknown, options?: RequestOptions) =>
     request<T>(path, { method: "PUT", body: JSON.stringify(body), signal: options?.signal }),
   /** Raw binary upload (e.g. one chunked import-transfer part); the body travels as-is. */

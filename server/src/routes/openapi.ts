@@ -1789,6 +1789,19 @@ const INSTANCE_ADMIN_OPERATIONS = new Set([
   "GET /api/instance/admin/usage",
   "GET /api/instance/admin/models",
   "POST /api/instance/admin/models/prices/refresh",
+  // The Admin Console's overview, health, integrations and safety pages (assertInstancePermission in routes/instance-admin-overview.ts).
+  "GET /api/instance/admin/overview",
+  "GET /api/instance/admin/health",
+  "GET /api/instance/admin/health/history",
+  "GET /api/instance/admin/integrations/summary",
+  "GET /api/instance/admin/integrations/connections",
+  "GET /api/instance/admin/integrations/deliveries",
+  "GET /api/instance/admin/integrations/api-keys",
+  "GET /api/instance/admin/safety/summary",
+  "GET /api/instance/admin/safety/approvals",
+  "GET /api/instance/admin/safety/budget-incidents",
+  // The Admin Console's CSV exports (assertInstancePermission in routes/instance-admin-reports.ts).
+  "POST /api/instance/admin/reports/{name}/export",
   // Instance-wide model price catalog (assertInstanceAdmin in routes/instance-model-prices.ts).
   "GET /api/instance/model-prices/openrouter",
   "POST /api/instance/model-prices/openrouter/refresh",
@@ -8936,6 +8949,244 @@ registry.registerPath({
   description: "Needs admin.models.manage. Reads the OpenRouter price list now (or waits for a read already running) and returns its status. Writes one admin.model_prices.refresh instance audit event with the reason, state, version and model count; outcome failed when the read ended in an error.",
   request: { body: jsonBody(z.object({ reason: z.string().min(3).max(500) }).strict()) },
   responses: { 200: r.ok(adminPriceListView), 400: r.badRequest, 401: r.unauthorized, 403: r.forbidden },
+});
+
+const adminOverviewFiguresView = z.object({
+  newUsers: z.number().int(), newWorkspaces: z.number().int(), requestsCreated: z.number().int(), requestsCompleted: z.number().int(),
+  runsSucceeded: z.number().int(), runsFailed: z.number().int(), runsCancelled: z.number().int(), aiCostCents: z.number(),
+}).strict();
+const adminHealthStateView = z.enum(["ok", "warning", "problem", "unknown"]);
+const adminPageQuery = { cursor: z.string().optional(), limit: z.number().int().min(1).max(200).optional() };
+
+registry.registerPath({
+  method: "get",
+  path: "/api/instance/admin/overview",
+  tags: ["instance"],
+  summary: "The instance at a glance",
+  description: "Needs admin.analytics.read. Range [from, to), default the last 30 days, at most 366 days; previousFigures covers the period of equal length before from. Runs are counted by finish time: runsFailed is failed or timed out, runsCancelled is separate. aiCostCents is in US cents. days holds every UTC date in the range, with zeros where nothing happened. now and attention are live, whatever the range. money and attention.flaggedPaymentEvents are null without admin.billing.read.",
+  request: { query: z.object({ from: adminMoneyDateQuery, to: adminMoneyDateQuery }) },
+  responses: {
+    200: r.ok(z.object({
+      from: z.string(), to: z.string(), figures: adminOverviewFiguresView, previousFigures: adminOverviewFiguresView,
+      now: z.object({
+        users: z.number().int(), workspaces: z.number().int(), activeUsers1d: z.number().int(), activeUsers7d: z.number().int(),
+        activeUsers30d: z.number().int(), activityTrackedSince: z.string().nullable(), runsRunning: z.number().int(), runsQueued: z.number().int(),
+      }).strict(),
+      money: z.object({ totals: z.array(adminMoneyTotalsView), previousTotals: z.array(adminMoneyTotalsView) }).strict().nullable(),
+      attention: z.object({
+        pendingApprovals: z.number().int(), openBudgetIncidents: z.number().int(), connectionsNeedingAttention: z.number().int(),
+        failedDeliveries7d: z.number().int(), flaggedPaymentEvents: z.number().int().nullable(),
+      }).strict(),
+      days: z.array(z.object({
+        date: z.string(), newUsers: z.number().int(), requestsCreated: z.number().int(), runsSucceeded: z.number().int(),
+        runsFailed: z.number().int(), aiCostCents: z.number(),
+      }).strict()),
+    }).strict()),
+    400: r.badRequest, 401: r.unauthorized, 403: r.forbidden,
+  },
+});
+
+registry.registerPath({
+  method: "get",
+  path: "/api/instance/admin/health",
+  tags: ["instance"],
+  summary: "Live health of the instance",
+  description: "Needs admin.settings.read. The database round trip, server processes holding a live lease (a server holds one only while it has work in progress, so 0 is normal when idle), database backups (warning codes only, never paths), runs and plugin jobs of the last 24 hours. A part that could not be read is null with state problem or unknown, never zero. version and startedAt describe the server process that answered.",
+  responses: {
+    200: r.ok(z.object({
+      checkedAt: z.string(), version: z.string(), startedAt: z.string().nullable(),
+      database: z.object({ state: adminHealthStateView, latencyMs: z.number().nullable() }).strict(),
+      servers: z.object({ state: adminHealthStateView, live: z.number().int().nullable() }).strict(),
+      backups: z.object({ state: adminHealthStateView, enabled: z.boolean(), warningCodes: z.array(z.string()) }).strict(),
+      runs: z.object({
+        running: z.number().int(), queued: z.number().int(), oldestQueuedAt: z.string().nullable(),
+        failed24h: z.number().int(), finished24h: z.number().int(),
+      }).strict().nullable(),
+      pluginJobs: z.object({
+        state: adminHealthStateView, failed24h: z.number().int().nullable(), finished24h: z.number().int().nullable(),
+      }).strict(),
+    }).strict()),
+    401: r.unauthorized, 403: r.forbidden,
+  },
+});
+
+registry.registerPath({
+  method: "get",
+  path: "/api/instance/admin/health/history",
+  tags: ["instance"],
+  summary: "Stored health samples over time",
+  description: "Needs admin.settings.read. Samples are taken during signed-in use, at most one per server process every five minutes, and kept 30 days. Buckets of 15 minutes (24h), 1 hour (7d) or 6 hours (30d), aligned to UTC, across every server process: average database latency, the highest runs and servers readings, and the sums of signed-in requests and of those that ended in a 5xx. A bucket with no sample has null values: the instance was idle or down.",
+  request: { query: z.object({ window: z.enum(["24h", "7d", "30d"]).optional() }) },
+  responses: {
+    200: r.ok(z.object({
+      window: z.string(), from: z.string(), to: z.string(), bucketMinutes: z.number().int(), firstSampleAt: z.string().nullable(),
+      points: z.array(z.object({
+        at: z.string(), databaseLatencyMs: z.number().nullable(), runsRunning: z.number().int().nullable(), runsQueued: z.number().int().nullable(),
+        serversLive: z.number().int().nullable(), requests: z.number().int().nullable(), serverErrors: z.number().int().nullable(),
+      }).strict()),
+    }).strict()),
+    400: r.badRequest, 401: r.unauthorized, 403: r.forbidden,
+  },
+});
+
+registry.registerPath({
+  method: "get",
+  path: "/api/instance/admin/integrations/summary",
+  tags: ["instance"],
+  summary: "Connections, API keys and plugins in numbers",
+  description: "Needs admin.settings.read. Archived (removed) connections are not counted; needingAttention counts connections whose health is degraded, failed, error or missing_secret. failedDeliveries7d counts failed app events and plugin webhooks received in the last seven days. A revoked key counts as revoked even when it also expired. Plugin errors are redacted and cut to 300 characters.",
+  responses: {
+    200: r.ok(z.object({
+      connections: z.object({ total: z.number().int(), enabled: z.number().int(), needingAttention: z.number().int() }).strict(),
+      failedDeliveries7d: z.number().int(),
+      apiKeys: z.object({ active: z.number().int(), expired: z.number().int(), revoked: z.number().int() }).strict(),
+      plugins: z.array(z.object({
+        id: z.string(), pluginKey: z.string(), version: z.string(), status: z.string(), lastError: z.string().nullable(), updatedAt: z.string(),
+      }).strict()),
+    }).strict()),
+    401: r.unauthorized, 403: r.forbidden,
+  },
+});
+
+registry.registerPath({
+  method: "get",
+  path: "/api/instance/admin/integrations/connections",
+  tags: ["instance"],
+  summary: "App connections across every workspace",
+  description: "Needs admin.settings.read. Newest first, keyset paginated. query matches the connection, app or workspace name; attention=true keeps only connections whose health needs attention. Archived connections are left out. healthMessage is redacted and cut to 300 characters. Never config or credentials.",
+  request: { query: z.object({ query: z.string().optional(), attention: z.enum(["true", "false"]).optional(), companyId: z.string().optional(), ...adminPageQuery }) },
+  responses: {
+    200: r.ok(z.object({
+      items: z.array(z.object({
+        id: z.string(), name: z.string(), applicationName: z.string(), companyId: z.string(), companyName: z.string(), status: z.string(),
+        enabled: z.boolean(), healthStatus: z.string(), needsAttention: z.boolean(), healthMessage: z.string().nullable(),
+        healthCheckedAt: z.string().nullable(), createdAt: z.string(),
+      }).strict()),
+      nextCursor: z.string().nullable(),
+    }).strict()),
+    400: r.badRequest, 401: r.unauthorized, 403: r.forbidden,
+  },
+});
+
+registry.registerPath({
+  method: "get",
+  path: "/api/instance/admin/integrations/deliveries",
+  tags: ["instance"],
+  summary: "Failed deliveries across every workspace",
+  description: "Needs admin.settings.read. Failed app events and plugin webhooks, newest first, keyset paginated. error is redacted and cut to 300 characters. attempts is null for a plugin webhook, which records none. Never a payload or header.",
+  request: { query: z.object({ source: z.enum(["app_event", "plugin_webhook"]).optional(), companyId: z.string().optional(), ...adminPageQuery }) },
+  responses: {
+    200: r.ok(z.object({
+      items: z.array(z.object({
+        id: z.string(), source: z.enum(["app_event", "plugin_webhook"]), provider: z.string(), event: z.string(), companyId: z.string().nullable(),
+        companyName: z.string().nullable(), attempts: z.number().int().nullable(), error: z.string().nullable(), createdAt: z.string(),
+      }).strict()),
+      nextCursor: z.string().nullable(),
+    }).strict()),
+    400: r.badRequest, 401: r.unauthorized, 403: r.forbidden,
+  },
+});
+
+registry.registerPath({
+  method: "get",
+  path: "/api/instance/admin/integrations/api-keys",
+  tags: ["instance"],
+  summary: "API keys as metadata",
+  description: "Needs admin.settings.read. Agent and personal API keys, newest first, keyset paginated. Never the key, its hash, a prefix or its scopes. companyId leaves out personal keys that are not limited to one workspace.",
+  request: {
+    query: z.object({
+      kind: z.enum(["agent", "person"]).optional(), state: z.enum(["active", "expired", "revoked"]).optional(), companyId: z.string().optional(),
+      ...adminPageQuery,
+    }),
+  },
+  responses: {
+    200: r.ok(z.object({
+      items: z.array(z.object({
+        id: z.string(), kind: z.enum(["agent", "person"]), name: z.string(), ownerId: z.string(), ownerName: z.string().nullable(),
+        companyId: z.string().nullable(), companyName: z.string().nullable(), state: z.enum(["active", "expired", "revoked"]),
+        createdAt: z.string(), lastUsedAt: z.string().nullable(), expiresAt: z.string().nullable(),
+      }).strict()),
+      nextCursor: z.string().nullable(),
+    }).strict()),
+    400: r.badRequest, 401: r.unauthorized, 403: r.forbidden,
+  },
+});
+
+registry.registerPath({
+  method: "get",
+  path: "/api/instance/admin/safety/summary",
+  tags: ["instance"],
+  summary: "Approvals and safety in numbers",
+  description: "Needs admin.runs.read. Pending approvals, open budget incidents and those at the hard limit, runs that failed or timed out in the last 24 hours, and suspended accounts. flaggedPaymentEvents is null without admin.billing.read.",
+  responses: {
+    200: r.ok(z.object({
+      pendingApprovals: z.number().int(), oldestPendingApprovalAt: z.string().nullable(), openBudgetIncidents: z.number().int(),
+      openHardStops: z.number().int(), failedRuns24h: z.number().int(), suspendedUsers: z.number().int(),
+      flaggedPaymentEvents: z.number().int().nullable(),
+    }).strict()),
+    401: r.unauthorized, 403: r.forbidden,
+  },
+});
+
+registry.registerPath({
+  method: "get",
+  path: "/api/instance/admin/safety/approvals",
+  tags: ["instance"],
+  summary: "Approvals across every workspace",
+  description: "Needs admin.runs.read. Read-only: the workspace decides. status defaults to pending; all shows every status. Newest first, keyset paginated. Never the payload or the decision note.",
+  request: {
+    query: z.object({
+      status: z.enum(["pending", "revision_requested", "approved", "rejected", "cancelled", "all"]).optional(), companyId: z.string().optional(),
+      ...adminPageQuery,
+    }),
+  },
+  responses: {
+    200: r.ok(z.object({
+      items: z.array(z.object({
+        id: z.string(), type: z.string(), status: z.string(), companyId: z.string(), companyName: z.string(),
+        requestedBy: z.object({ kind: z.enum(["agent", "person"]), id: z.string(), name: z.string().nullable() }).strict().nullable(),
+        createdAt: z.string(), decidedAt: z.string().nullable(),
+      }).strict()),
+      nextCursor: z.string().nullable(),
+    }).strict()),
+    400: r.badRequest, 401: r.unauthorized, 403: r.forbidden,
+  },
+});
+
+registry.registerPath({
+  method: "get",
+  path: "/api/instance/admin/safety/budget-incidents",
+  tags: ["instance"],
+  summary: "Budget incidents across every workspace",
+  description: "Needs admin.runs.read. Read-only. status defaults to open. Newest first, keyset paginated. scopeName is the company, agent or project name, null when it was deleted.",
+  request: { query: z.object({ status: z.enum(["open", "all"]).optional(), companyId: z.string().optional(), ...adminPageQuery }) },
+  responses: {
+    200: r.ok(z.object({
+      items: z.array(z.object({
+        id: z.string(), companyId: z.string(), companyName: z.string(), scopeType: z.string(), scopeId: z.string(), scopeName: z.string().nullable(),
+        metric: z.string(), windowKind: z.string(), thresholdType: z.string(), amountLimit: z.number().int(), amountObserved: z.number(),
+        status: z.string(), createdAt: z.string(), resolvedAt: z.string().nullable(),
+      }).strict()),
+      nextCursor: z.string().nullable(),
+    }).strict()),
+    400: r.badRequest, 401: r.unauthorized, 403: r.forbidden,
+  },
+});
+
+registry.registerPath({
+  method: "post",
+  path: "/api/instance/admin/reports/{name}/export",
+  tags: ["instance"],
+  summary: "Download a report as CSV",
+  description: "Needs admin.reports.export and the permission that shows the same data: users admin.users.read, workspaces admin.workspaces.read, requests and runs admin.runs.read, orders admin.billing.read, usage admin.analytics.read. Rows created in [from, to) (usage: cost events that occurred in it, per UTC day, workspace, provider and model), newest first, at most 366 days and 20000 rows. X-Report-Rows counts the rows and X-Report-Truncated is true when the file was capped. Metadata columns only. Text a spreadsheet would run as a formula starts with a quote. Every valid attempt writes one admin.report.export instance audit event with the reason, before the file is sent. 404 for an unknown report.",
+  request: {
+    params: z.object({ name: z.enum(["users", "workspaces", "requests", "runs", "orders", "usage"]) }),
+    body: jsonBody(z.object({ from: z.string(), to: z.string(), reason: z.string().min(3).max(500) }).strict()),
+  },
+  responses: {
+    200: { description: "The report", content: { "text/csv": { schema: z.string() } } },
+    400: r.badRequest, 401: r.unauthorized, 403: r.forbidden, 404: r.notFound,
+  },
 });
 
 registry.registerPath({

@@ -5,6 +5,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { INSTANCE_ADMIN_ROLES, instancePermissionsFor } from "@paperclipai/shared";
 import { ApiError } from "@/api/client";
 import { AdminIndexRedirect, AdminShell, RequireAdminPermission } from "./AdminShell";
 
@@ -43,6 +44,7 @@ async function renderAt(path: string) {
           <Routes>
             <Route path="admin" element={<AdminShell />}>
               <Route index element={<AdminIndexRedirect />} />
+              <Route path="overview" element={<CurrentPath />} />
               <Route path="billing" element={<CurrentPath />} />
               <Route path="flags" element={<CurrentPath />} />
               <Route path="roles" element={<RequireAdminPermission permission="admin.roles.read"><CurrentPath /></RequireAdminPermission>} />
@@ -114,6 +116,7 @@ describe("the admin shell", () => {
       ["AI workforce", "/admin/agents"],
       ["Runs", "/admin/runs"],
       ["Orders & billing", "/admin/billing"],
+      ["Approvals & safety", "/admin/safety"],
       ["Audit log", "/admin/audit"],
     ]);
     expect(nav.textContent).toContain("Work");
@@ -124,6 +127,7 @@ describe("the admin shell", () => {
     await renderAt("/admin/billing");
     const links = [...container.querySelectorAll('nav[aria-label="Admin"] a')].map((link) => [link.textContent, link.getAttribute("href")]);
     expect(links).toEqual([
+      ["Overview", "/admin/overview"],
       ["Workspaces", "/admin/workspaces"],
       ["Orders & billing", "/admin/billing"],
       ["Usage & cost", "/admin/usage"],
@@ -150,6 +154,27 @@ describe("the admin shell", () => {
     mocks.me.mockResolvedValue({ userId: "u1", roles: ["instance_admin"], permissions: ["admin.flags.manage", "admin.workspaces.read"] });
     await renderAt("/admin?tab=experimental");
     expect(container.querySelector('[data-testid="path"]')?.textContent).toBe("/admin/flags");
+  });
+
+  it.each(INSTANCE_ADMIN_ROLES)("opens /admin on the overview for %s", async (role) => {
+    mocks.me.mockResolvedValue({ userId: "u1", roles: [role], permissions: instancePermissionsFor([role]) });
+    await renderAt("/admin");
+    expect(container.querySelector('[data-testid="path"]')?.textContent).toBe("/admin/overview");
+  });
+
+  it("lists Health, Integrations, Approvals & safety and Reports by role", async () => {
+    const pages = async (role: string) => {
+      act(() => root.unmount());
+      root = createRoot(container);
+      mocks.me.mockResolvedValue({ userId: "u1", roles: [role], permissions: instancePermissionsFor([role]) });
+      await renderAt("/admin/billing");
+      const names = [...container.querySelectorAll('nav[aria-label="Admin"] a')].map((link) => link.textContent);
+      return ["Health", "Integrations", "Approvals & safety", "Reports"].filter((name) => names.includes(name));
+    };
+    expect(await pages("instance_admin")).toEqual(["Health", "Integrations", "Approvals & safety", "Reports"]);
+    expect(await pages("operations_admin")).toEqual(["Health", "Integrations", "Approvals & safety"]);
+    expect(await pages("finance_admin")).toEqual(["Reports"]);
+    expect(await pages("support_admin")).toEqual(["Approvals & safety"]);
   });
 
   it("refuses a page the role doesn't include when reached by link", async () => {

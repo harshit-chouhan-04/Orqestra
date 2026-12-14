@@ -169,6 +169,7 @@ const PROVIDER_LABEL: Record<string, string> = {
   deepseek: "DeepSeek",
   xai: "xAI",
   cursor: "Cursor",
+  github: "GitHub",
   unknown: "Unknown",
 };
 
@@ -199,3 +200,142 @@ export const PAID_BY_LABEL: Record<"platform" | "workspace" | "subscription" | "
   subscription: "Subscription",
   unknown: "Unknown",
 };
+
+/* ---------------- Health, integrations, safety ---------------- */
+
+/** A health check's state in words. */
+export const HEALTH_STATE_LABEL: Record<string, string> = {
+  ok: "Working",
+  warning: "Needs a look",
+  problem: "Problem",
+  unknown: "Not known",
+};
+
+/** A badge for a health check's state. */
+export function healthStateBadge(state: string): { status: string; label: string } {
+  const tone: Record<string, string> = { ok: "ok", warning: "warning", problem: "failed", unknown: "unchecked" };
+  return { status: tone[state] ?? state, label: labelFor(HEALTH_STATE_LABEL, state) };
+}
+
+/** What a database backup warning means, in words. */
+export const BACKUP_WARNING_LABEL: Record<string, string> = {
+  database_backup_missing: "No backup was found",
+  database_backup_stale: "The last backup is too old",
+  database_backup_last_failure: "The last backup failed",
+  database_backup_check_failed: "The backups couldn't be checked",
+};
+
+const CONNECTION_HEALTH_LABEL: Record<string, string> = {
+  healthy: "Working",
+  ok: "Working",
+  degraded: "Working with problems",
+  failed: "Not working",
+  error: "Not working",
+  missing_secret: "Key is missing",
+  unknown: "Not checked yet",
+  unchecked: "Not checked yet",
+};
+
+/** A badge for an app connection's health. */
+export function connectionHealthBadge(healthStatus: string): { status: string; label: string } {
+  const tone: Record<string, string> = { missing_secret: "failed", unknown: "unchecked" };
+  return { status: tone[healthStatus] ?? healthStatus, label: labelFor(CONNECTION_HEALTH_LABEL, healthStatus) };
+}
+
+const CONNECTION_STATUS_LABEL: Record<string, string> = {
+  draft: "Being set up",
+  active: "On",
+  disabled: "Off",
+  archived: "Archived",
+};
+
+/** Whether a connection is in use. A switched-off one reads Off whatever its setup state. */
+export function connectionStatusLabel(status: string, enabled: boolean): string {
+  return status === "active" && !enabled ? "Off" : labelFor(CONNECTION_STATUS_LABEL, status);
+}
+
+/** Where a failed delivery came from, in words. */
+export const DELIVERY_SOURCE_LABEL: Record<"app_event" | "plugin_webhook", string> = {
+  app_event: "App event",
+  plugin_webhook: "Plugin webhook",
+};
+
+/** Who uses an API key, in words. */
+export const API_KEY_KIND_LABEL: Record<"agent" | "person", string> = {
+  agent: "AI worker",
+  person: "Person",
+};
+
+export const API_KEY_STATE_LABEL: Record<"active" | "expired" | "revoked", string> = {
+  active: "Active",
+  expired: "Expired",
+  revoked: "Revoked",
+};
+
+/** A badge for an API key's state. */
+export function apiKeyStateBadge(state: string): { status: string; label: string } {
+  const tone: Record<string, string> = { active: "active", expired: "warning", revoked: "cancelled" };
+  return { status: tone[state] ?? state, label: labelFor(API_KEY_STATE_LABEL, state) };
+}
+
+const PLUGIN_STATUS_LABEL: Record<string, string> = {
+  installed: "Installed, not started",
+  ready: "Working",
+  disabled: "Off",
+  error: "Not working",
+  upgrade_pending: "Waiting for an upgrade",
+  uninstalled: "Removed",
+};
+
+/** A badge for a plugin's status. */
+export function pluginStatusBadge(status: string): { status: string; label: string } {
+  const tone: Record<string, string> = { installed: "pending", ready: "ok", disabled: "paused", upgrade_pending: "pending", uninstalled: "archived" };
+  return { status: tone[status] ?? status, label: labelFor(PLUGIN_STATUS_LABEL, status) };
+}
+
+/** What an approval asks for, in words. */
+export const APPROVAL_TYPE_LABEL: Record<string, string> = {
+  hire_agent: "Hire an AI worker",
+  hire_agents: "Hire several AI workers",
+  approve_ceo_strategy: "Approve the strategy",
+  budget_override_required: "Spend over a budget",
+  request_board_approval: "Decision for the workspace",
+};
+
+export const APPROVAL_STATUS_LABEL: Record<string, string> = {
+  pending: "Waiting",
+  revision_requested: "Changes asked for",
+  approved: "Approved",
+  rejected: "Declined",
+  cancelled: "Cancelled",
+};
+
+/** A badge for an approval's status. */
+export function approvalStatusBadge(status: string): { status: string; label: string } {
+  return { status, label: labelFor(APPROVAL_STATUS_LABEL, status) };
+}
+
+/** What a budget covers, in words. */
+export const BUDGET_SCOPE_LABEL: Record<string, string> = {
+  company: "Workspace",
+  agent: "AI worker",
+  project: "Project",
+};
+
+/** The period a budget counts, in words. */
+export const BUDGET_WINDOW_LABEL: Record<string, string> = {
+  calendar_month_utc: "Calendar month (UTC)",
+  lifetime: "All time",
+};
+
+/** Which budget line was crossed, in words. */
+export const BUDGET_THRESHOLD_LABEL: Record<string, string> = {
+  soft: "Passed the warning level",
+  hard: "Reached the limit",
+};
+
+/** A badge for a budget incident's status. */
+export function budgetIncidentStatusBadge(status: string): { status: string; label: string } {
+  const tone: Record<string, string> = { open: "warning", resolved: "succeeded", dismissed: "cancelled" };
+  return { status: tone[status] ?? status, label: sentenceCase(status) };
+}

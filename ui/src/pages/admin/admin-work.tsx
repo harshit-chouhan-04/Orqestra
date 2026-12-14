@@ -1,11 +1,12 @@
-import { useCallback, useEffect, useId, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useState } from "react";
+import { useInfiniteQuery } from "@tanstack/react-query";
 import type { ChartPoint } from "@/components/Charts";
 import { describeError } from "@/api/errors";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { sentenceCase } from "@/lib/admin-status";
 import { useSearchParams } from "@/lib/router";
-import { formatDurationMs, formatTokens } from "@/lib/utils";
+import { formatDurationMs, formatNumber, formatTokens } from "@/lib/utils";
 
 /** Shared pieces of the Work pages (requests, AI workforce, runs). */
 
@@ -22,6 +23,11 @@ export function countPoints(counts: Record<string, number>, order?: readonly str
       return countB - countA || a.localeCompare(b);
     })
     .map(([key, count]) => ({ label: label(key), value: count }));
+}
+
+/** A count with its noun: "1 run", "3 runs". */
+export function counted(count: number, one: string, many = `${one}s`): string {
+  return `${formatNumber(count)} ${count === 1 ? one : many}`;
 }
 
 /** A run duration, or a dash while it has none. */
@@ -109,4 +115,29 @@ export function FilterSelect({ label, anyLabel, value, options, onChange }: {
       </select>
     </div>
   );
+}
+
+/**
+ * A cursor-paged admin list as the rows and the loading, error and paging props
+ * its `DataTable` takes. `fetchPage` gets the cursor of the page to load.
+ */
+export function usePagedTable<T>(queryKey: readonly unknown[], fetchPage: (cursor: string | null) => Promise<{ items: T[]; nextCursor: string | null }>) {
+  const list = useInfiniteQuery({
+    queryKey,
+    queryFn: ({ pageParam }) => fetchPage(pageParam),
+    initialPageParam: null as string | null,
+    getNextPageParam: (page) => page.nextCursor,
+  });
+  const rows = useMemo(() => list.data?.pages.flatMap((page) => page.items), [list.data]);
+  return {
+    rows,
+    isLoading: list.isLoading,
+    error: list.error,
+    onRetry: () => { void list.refetch(); },
+    pagination: {
+      hasMore: !!list.hasNextPage,
+      isLoadingMore: list.isFetchingNextPage,
+      onLoadMore: () => { void list.fetchNextPage(); },
+    },
+  };
 }

@@ -34,8 +34,22 @@ describe("chart primitives", () => {
     expect(document.getElementById(svg.getAttribute("aria-describedby")!)?.textContent).toBe("Runs started each day");
     expect(svg.querySelectorAll("path")).toHaveLength(2);
     expect(svg.querySelector("path")?.getAttribute("class")).toContain("stroke-chart-1");
-    const cells = [...container.querySelectorAll("table.sr-only tbody tr")].map((row) => row.textContent);
+    const cells = [...container.querySelectorAll(".sr-only table tbody tr")].map((row) => row.textContent);
     expect(cells).toEqual(["Mon31", "Tue50"]);
+  });
+
+  it("breaks the line where nothing was recorded, and never reads the gap as zero", () => {
+    const points = [4, 2, null, null, 3, null, 0].map((value, index) => ({ label: `T${index}`, value }));
+    act(() => root.render(<LineChart title="Latency" series={[{ name: "Latency", points }]} />));
+    const path = container.querySelector("path")!.getAttribute("d")!;
+    // Three separate strokes: a line, a lone point drawn as a dot, and a real zero on the baseline.
+    expect(path.split("M").filter(Boolean).map((part) => part.trim())).toEqual([
+      "0.00 0.00 L16.67 20.00",
+      "66.67 10.00 L66.67 10.00",
+      "100.00 40.00 L100.00 40.00",
+    ]);
+    const cells = [...container.querySelectorAll(".sr-only table tbody td")].map((cell) => cell.textContent);
+    expect(cells).toEqual(["4", "2", "No data", "No data", "3", "No data", "0"]);
   });
 
   it("draws one labelled bar per value on a chart token", () => {

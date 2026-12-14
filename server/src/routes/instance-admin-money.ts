@@ -26,6 +26,29 @@ export interface InstanceAdminMoneyOptions {
   paymentProvider?: string | null;
 }
 
+/** 401 signed out, 403 without the permission. */
+export function requirePermission(req: Request, permission: InstancePermission) {
+  assertAuthenticated(req);
+  assertInstancePermission(req, permission);
+}
+
+export function parseQuery<T>(schema: { safeParse: (input: unknown) => { success: true; data: T } | { success: false; error: { issues: unknown } } }, req: Request, label: string): T {
+  const parsed = schema.safeParse(req.query);
+  if (!parsed.success) throw badRequest(`Invalid ${label} query`, parsed.error.issues);
+  return parsed.data;
+}
+
+/** Turn a bad cursor or range into a 400. */
+export async function guarded<T>(load: () => Promise<T>): Promise<T> {
+  try {
+    return await load();
+  } catch (err) {
+    if (err instanceof InvalidWorkCursorError) throw badRequest("Invalid cursor");
+    if (err instanceof InvalidMoneyRangeError) throw badRequest(err.message, { code: "invalid_range" });
+    throw err;
+  }
+}
+
 /**
  * The Admin Console's money and models pages
  * (doc/plans/2026-12-13-orqestra-admin-console.md §4.5, phase 4): orders and
@@ -39,27 +62,6 @@ export function instanceAdminMoneyRoutes(db: Db, opts: InstanceAdminMoneyOptions
   const money = adminMoneyService(db);
   const env = opts.env ?? process.env;
   const paymentProvider = opts.paymentProvider === undefined ? paymentProviderFromEnv(env)?.name ?? null : opts.paymentProvider;
-
-  function requirePermission(req: Request, permission: InstancePermission) {
-    assertAuthenticated(req);
-    assertInstancePermission(req, permission);
-  }
-
-  function parseQuery<T>(schema: { safeParse: (input: unknown) => { success: true; data: T } | { success: false; error: { issues: unknown } } }, req: Request, label: string): T {
-    const parsed = schema.safeParse(req.query);
-    if (!parsed.success) throw badRequest(`Invalid ${label} query`, parsed.error.issues);
-    return parsed.data;
-  }
-
-  async function guarded<T>(load: () => Promise<T>): Promise<T> {
-    try {
-      return await load();
-    } catch (err) {
-      if (err instanceof InvalidWorkCursorError) throw badRequest("Invalid cursor");
-      if (err instanceof InvalidMoneyRangeError) throw badRequest(err.message, { code: "invalid_range" });
-      throw err;
-    }
-  }
 
   /* ---------------- Orders and plans ---------------- */
 

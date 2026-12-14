@@ -192,6 +192,9 @@ import { instanceAdminRoutes } from "./routes/instance-admin.js";
 import { instanceAdminPeopleRoutes } from "./routes/instance-admin-people.js";
 import { instanceAdminWorkRoutes } from "./routes/instance-admin-work.js";
 import { instanceAdminMoneyRoutes } from "./routes/instance-admin-money.js";
+import { instanceAdminOverviewRoutes } from "./routes/instance-admin-overview.js";
+import { instanceAdminReportRoutes } from "./routes/instance-admin-reports.js";
+import { createInstanceHealthSampler, instanceHealthSamplerMiddleware } from "./services/instance-health-samples.js";
 import { activityRoutes } from "./routes/activity.js";
 import { dashboardRoutes } from "./routes/dashboard.js";
 import { attentionRoutes } from "./routes/attention.js";
@@ -719,6 +722,8 @@ export async function createApp(
   // REPLACES whatever actor the request otherwise resolved to, and only on
   // the one endpoint it authorizes (see the middleware for the contract).
   app.use(cloudControlMiddleware());
+  // After the actor is known: counts signed-in requests for the health history and starts no timer.
+  app.use("/api", instanceHealthSamplerMiddleware(createInstanceHealthSampler(db)));
   app.use(authorizationReadScope);
   app.use(runnerCallOutcomeMiddleware(db));
   app.use(connectionEventWakeRoutes(db));
@@ -842,6 +847,8 @@ export async function createApp(
   api.use(instanceAdminPeopleRoutes(db));
   api.use(instanceAdminWorkRoutes(db, { heartbeat: headlessHeartbeat }));
   api.use(instanceAdminMoneyRoutes(db, { prices: openRouterPrices }));
+  api.use(instanceAdminOverviewRoutes(db, { databaseBackupHealth: opts.databaseBackupHealth }));
+  api.use(instanceAdminReportRoutes(db));
   api.use(builtInAgentRoutes(db));
   api.use(missionRoutes(db, opts.storageService));
   api.use(summarySlotRoutes(db));

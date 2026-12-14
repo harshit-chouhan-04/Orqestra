@@ -352,6 +352,9 @@ describeEmbeddedPostgres("Admin Console work and runs", () => {
       expect(page2.body.items.map((row: { id: string }) => row.id)).toEqual([r1.id]);
       expect(page2.body.nextCursor).toBeNull();
       expect((await request(app).get("/api/instance/admin/runs").query({ status: "x".repeat(41) })).status).toBe(400);
+      const timedOut = await addRun(ws, { status: "timed_out", createdAt: new Date(base + 4) });
+      const unsuccessful = await request(app).get("/api/instance/admin/runs").query({ companyId: ws.company.id, status: "failed_or_timed_out" });
+      expect(unsuccessful.body.items.map((row: { id: string }) => row.id)).toEqual([timedOut.id, r2.id]);
     });
 
     it("summarizes runs now and over the last day", async () => {

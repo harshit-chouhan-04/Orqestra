@@ -169,9 +169,12 @@ and computed in SQL, not in memory.
 
 ### 4.6 Health history
 
-- A sleep-aware sampler stores a small health sample every 5 minutes while the
-  instance is awake: DB round-trip, queued and running runs, live workers,
-  failed jobs in the window, error count from the in-memory metrics.
+- A sampler stores a small health sample at most every 5 minutes per server
+  process: DB round-trip, queued and running runs, live servers, and the
+  signed-in API requests and 5xx responses counted in memory since the last one.
+- Sampling is activity-driven: a finished signed-in request starts a sample when
+  one is due. A timer would keep an idle instance and its database awake
+  (`rules/sleep-aware-background-work.mdc`), so idle time is a gap in the charts.
 - Keep 30 days. Trend charts read it; current state reads live checks.
 
 ### 4.7 Later (not in the first release)

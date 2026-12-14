@@ -49,7 +49,8 @@ const PROVIDER_COLUMNS: readonly DataTableColumn<AdminProviderRow>[] = [
   { id: "lastUsed", header: "Last used", mono: true, cell: (row) => (row.lastUsedAt ? formatDateTime(row.lastUsedAt) : <Muted>Not in this range</Muted>) },
 ];
 
-function Panel({ title, children, action }: { title: string; children: ReactNode; action?: ReactNode }) {
+/** A titled card of facts, with one thing on the right of its heading. */
+export function Panel({ title, children, action }: { title: string; children: ReactNode; action?: ReactNode }) {
   return (
     <Card elevation="low" className="flex flex-col gap-3 p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
